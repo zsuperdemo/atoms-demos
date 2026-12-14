@@ -101,3 +101,25 @@
 - 测试环境依赖: E2E harness 按 D4 口径用 /opt/atoms-pg 手工集群 (atomspg
   用户); 本轮环境重建步骤 (复制 embedded-pg native + ldconfig 注册 lib)
   已实测可复现。
+
+## P3 批次 (2026-12-14 落地中)
+
+1. **N11 @ 指定/切换智能体 (P3-1, 已落地)**: LEAD_AGENTS 枚举与契约
+   (createRunInput.leadAgent, RunDTO 从 runs.state 投影); 需求文本 @智能体
+   前缀解析 (如 @Bob), 未指定默认 mike; 路由步与叙述归属 lead; Web 面:
+   需求表单 @ 候选弹窗 + lead 徽标、时间线 lead 标注、澄清检测不再绑死
+   mike。E2E (tests/e2e-p3.ts) 14 项 ALL GREEN: @Bob 文本指定、默认
+   mike、leadAgent=emma 字段、leadAgent=qa 边界 422 VALIDATION_FAILED。
+2. **全量回归复跑 (2026-12-14 23:05 轮, P3-1 后)**: server/web/shared
+   typecheck 全 0; P0 集成 ALL PASSED; codegen 快照 ALL PASSED;
+   Provider 契约 ALL GREEN; QA 合成 ALL GREEN; 扫描单元 ALL GREEN;
+   P1 E2E 96 / P2 E2E 34 / P3 E2E 14 全部 exit 0。简单核在 P3-1 后仍全绿。
+   环境注记: 本机 pnpm 二进制缺失 (VM 重建后), 本轮经各包
+   node_modules/.bin 直跑 tsx/tsc 完成回归, 结果等价; pnpm 恢复待后续轮次处理。
+
+未决 (P3 范围内, 按 22:28 范围令过滤后):
+- N13 模板文件存储最小面 / N14 生成应用邮箱+会话认证 / N15 项目缩略图:
+  属生成应用模板面, 待按核心面优先级排期 (非核心链阻塞项)。
+- N16 发布安全扫描门已随 P2-4 落地 (扫描门本体), P3 发布子系统
+  (slug 子域名/暂停取消发布/独立部署地址) 属范围令砍除面, 不做。
+- 分享链接/数据库浏览/自定义域名/压测设施: 22:28 令明确不做, 不排期。
