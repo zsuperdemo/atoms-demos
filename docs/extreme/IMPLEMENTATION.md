@@ -74,3 +74,20 @@
   前按路径认领池进程清理 (实测教训: 池进程按设计在 stop 后存活,
   测试/复现脚本退出会留孤儿占满端口区间)。
 - 回归: 15 套件全绿 (新增 sandbox.pool)。
+
+## B4 LLM 流式透传 — 完成
+
+- 机制: 端口加 DraftProgress 回调 (只报累计字数不报原文);
+  FastCodeProvider 传回调时走 stream + include_usage, SSE 分片拼装,
+  usage 取流末尾分片; 上游忽略 stream 返回 JSON 时兜底解析; 超时
+  覆盖读流全程。Fake 供应商同形状四分位回调。runner progressSink
+  节流 (>=400 字或 >=800ms) 转 step.progress 事件 (新事件类型,
+  shared 协议 + SSE 订阅 + 人话时间线同批交付消费点: 「正在写产品
+  计划 · 已生成约 N 字」, 同步折叠只留最新一条, 终态让位)。
+- 实测前置探针: 网关流式实测可用 (SSE 200, usage 末尾分片齐全,
+  另带 prompt_tokens_details.cached_tokens — B5 观测面现成)。
+- 验收: provider.contract 新增流式拼装/usage/进度单调 + JSON 兜底
+  5 项; e2e.fastcode 默认配置 2 例全绿 (流式下 usage 落账完整:
+  calls=3, promptTokens 20056)。全量回归 15 套件全绿。
+- 边界: 流式不改变总生成时长 (LLM 段墙钟由上游决定), 收益在可观测
+  性 — 长步不再是黑盒等待; 端到端倍率不宣称。

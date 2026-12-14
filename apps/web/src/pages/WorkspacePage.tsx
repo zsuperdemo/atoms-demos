@@ -124,7 +124,7 @@ export function WorkspacePage({
         }
       } catch { /* 非数据帧忽略 */ }
     };
-    const types = ["run.created", "run.status", "step.started", "step.completed", "step.failed",
+    const types = ["run.created", "run.status", "step.started", "step.progress", "step.completed", "step.failed",
       "message.created", "artifact.created", "approval.required", "approval.decided",
       "approval.timeout", "sandbox.status", "preview.ready", "version.created", "run.completed", "file.uploaded",
       "qa.judged", "version.rolled_back", "publish.scanned", "publish.live"];
@@ -265,7 +265,12 @@ export function WorkspacePage({
   const leadKey = activeRun?.leadAgent ?? null;
   const previewUrl = detail?.preview.url ?? null;
   const inClarify = status === "answering" && messages.some((m) => m.content.startsWith("澄清一下"));
-  const timeline = events.map(humanizeEvent).filter((x) => x !== null);
+  const timelineAll = events.map(humanizeEvent).filter((x) => x !== null);
+  // B4 进度折叠: 同一步的进度条目只保留最新一条, 且该步已有更晚条目
+  // (完成/失败/后续进度) 时让位, 不让历史进度刷屏。
+  const lastIdxByStep = new Map<string, number>();
+  timelineAll.forEach((t, i) => { if (t.stepKey) lastIdxByStep.set(t.stepKey, i); });
+  const timeline = timelineAll.filter((t, i) => !t.progress || lastIdxByStep.get(t.stepKey ?? "") === i);
   // 历史上的「正在」条目在后续条目出现后即视为已完成, 不许永久转圈
   for (let i = 0; i < timeline.length - 1; i++) {
     if (timeline[i]!.state === "doing") timeline[i] = { ...timeline[i]!, state: "done" };

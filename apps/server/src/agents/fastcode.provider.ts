@@ -1,6 +1,6 @@
 import { AppError, type Prd, type Spec } from "@atoms/shared";
 import { resolveRoleModel, type AgentRole } from "../config/settings.js";
-import type { GeneratedFile, LLMProviderPort, ProviderDraft, UsageInfo } from "./ports.js";
+import type { DraftProgress, GeneratedFile, LLMProviderPort, ProviderDraft, UsageInfo } from "./ports.js";
 
 /** LLM 调用段 (B1 超时按段标定的段名): 与生成管线阶段一一对应。 */
 export type LlmSegment = "prd" | "spec" | "build" | "iteration";
@@ -51,6 +51,11 @@ interface ChatCompletion {
   usage?: { prompt_tokens?: number; completion_tokens?: number };
 }
 
+interface ChatStreamChunk {
+  choices?: { delta?: { content?: string } }[];
+  usage?: { prompt_tokens?: number; completion_tokens?: number } | null;
+}
+
 /**
  * FastCode 适配器 (用户 22:31 定案): 自建中转, OpenAI 兼容 /v1 chat completions。
  * base URL / API Key / 模型名全部经 Settings 注入 (E1: 业务代码不硬编码);
@@ -67,76 +72,141 @@ export class FastCodeProvider implements LLMProviderPort {
     return resolveRoleModel(this.cfg.roleModels ?? {}, this.cfg.model, role);
   }
 
+  /**
+   * B4 流式: 传入 onProgress 时以 stream 模式请求, SSE 分片逐段拼装,
+   * 累计字符数经回调上报 (节流在编排层); usage 取流末尾分片
+   * (stream_options.include_usage, 已实测网关支持)。上游忽略 stream
+   * 返回普通 JSON 时按非流式形状兜底解析。不传 onProgress 走原
+   * 非流式路径, 行为不变。超时覆盖全程 (含读流), 与 B1 按段标定同口径。
+   */
   private async chat(
     system: string, user: string, role: "emma" | "bob" | "alex", segment: LlmSegment,
+    onProgress?: DraftProgress,
   ): Promise<{ content: string; usage: UsageInfo }> {
     const model = this.modelForRole(role);
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), this.cfg.timeouts[segment]);
-    let res: Response;
     try {
-      res = await fetch(`${this.cfg.baseUrl.replace(/\/$/, "")}/chat/completions`, {
-        method: "POST",
-        headers: {
-          "content-type": "application/json",
-          authorization: `Bearer ${this.cfg.apiKey}`,
-        },
-        body: JSON.stringify({
+      let res: Response;
+      try {
+        res = await fetch(`${this.cfg.baseUrl.replace(/\/$/, "")}/chat/completions`, {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            authorization: `Bearer ${this.cfg.apiKey}`,
+          },
+          body: JSON.stringify({
+            model,
+            messages: [
+              { role: "system", content: system },
+              { role: "user", content: user },
+            ],
+            temperature: 0.2,
+            ...(onProgress ? { stream: true, stream_options: { include_usage: true } } : {}),
+          }),
+          signal: ctrl.signal,
+        });
+      } catch (e) {
+        throw new AppError("LLM_UPSTREAM", `FastCode 请求失败: ${e instanceof Error ? e.message : String(e)}`);
+      }
+      if (!res.ok) {
+        const text = await res.text().catch(() => "");
+        throw new AppError("LLM_UPSTREAM", `FastCode 上游 HTTP ${res.status}: ${text.slice(0, 200)}`);
+      }
+      const ctype = res.headers.get("content-type") ?? "";
+      if (!onProgress || !ctype.includes("text/event-stream") || !res.body) {
+        const json = (await res.json().catch(() => null)) as ChatCompletion | null;
+        const content = json?.choices?.[0]?.message?.content;
+        if (typeof content !== "string" || content.length === 0) {
+          throw new AppError("LLM_UPSTREAM", "FastCode 响应缺少 choices[0].message.content");
+        }
+        onProgress?.({ chars: content.length });
+        return {
+          content,
+          usage: {
+            model,
+            promptTokens: json?.usage?.prompt_tokens ?? null,
+            completionTokens: json?.usage?.completion_tokens ?? null,
+          },
+        };
+      }
+      // SSE 分片拼装: data 行 JSON, delta.content 增量, usage 在末尾分片
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buf = "";
+      let content = "";
+      let usage: { prompt_tokens?: number; completion_tokens?: number } | null = null;
+      const handleLine = (line: string): void => {
+        if (!line.startsWith("data:")) return;
+        const payload = line.slice(5).trim();
+        if (payload === "" || payload === "[DONE]") return;
+        let chunk: ChatStreamChunk;
+        try {
+          chunk = JSON.parse(payload) as ChatStreamChunk;
+        } catch {
+          throw new AppError("LLM_UPSTREAM", "FastCode 流式分片不是合法 JSON");
+        }
+        const delta = chunk.choices?.[0]?.delta?.content;
+        if (typeof delta === "string" && delta.length > 0) {
+          content += delta;
+          onProgress({ chars: content.length });
+        }
+        if (chunk.usage) usage = chunk.usage;
+      };
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buf += decoder.decode(value, { stream: true });
+        let idx = buf.indexOf("\n");
+        while (idx >= 0) {
+          handleLine(buf.slice(0, idx).trim());
+          buf = buf.slice(idx + 1);
+          idx = buf.indexOf("\n");
+        }
+      }
+      if (buf.trim()) handleLine(buf.trim());
+      if (content.length === 0) {
+        throw new AppError("LLM_UPSTREAM", "FastCode 流式响应无内容分片");
+      }
+      // usage 只在 handleLine 闭包内赋值, TS 控制流收窄为 null — 经
+      // 显式断言读回 (运行时以流末尾分片为准)。
+      const finalUsage = usage as { prompt_tokens?: number; completion_tokens?: number } | null;
+      return {
+        content,
+        usage: {
           model,
-          messages: [
-            { role: "system", content: system },
-            { role: "user", content: user },
-          ],
-          temperature: 0.2,
-        }),
-        signal: ctrl.signal,
-      });
-    } catch (e) {
-      throw new AppError("LLM_UPSTREAM", `FastCode 请求失败: ${e instanceof Error ? e.message : String(e)}`);
+          promptTokens: finalUsage?.prompt_tokens ?? null,
+          completionTokens: finalUsage?.completion_tokens ?? null,
+        },
+      };
     } finally {
       clearTimeout(timer);
     }
-    if (!res.ok) {
-      const text = await res.text().catch(() => "");
-      throw new AppError("LLM_UPSTREAM", `FastCode 上游 HTTP ${res.status}: ${text.slice(0, 200)}`);
-    }
-    const json = (await res.json().catch(() => null)) as ChatCompletion | null;
-    const content = json?.choices?.[0]?.message?.content;
-    if (typeof content !== "string" || content.length === 0) {
-      throw new AppError("LLM_UPSTREAM", "FastCode 响应缺少 choices[0].message.content");
-    }
-    return {
-      content,
-      usage: {
-        model,
-        promptTokens: json?.usage?.prompt_tokens ?? null,
-        completionTokens: json?.usage?.completion_tokens ?? null,
-      },
-    };
   }
 
-  async draftPrd(requirement: string): Promise<ProviderDraft<unknown>> {
-    const { content, usage } = await this.chat(PRD_SYSTEM, `需求: ${requirement}`, "emma", "prd");
+  async draftPrd(requirement: string, onProgress?: DraftProgress): Promise<ProviderDraft<unknown>> {
+    const { content, usage } = await this.chat(PRD_SYSTEM, `需求: ${requirement}`, "emma", "prd", onProgress);
     return { value: extractJson(content), usage };
   }
 
-  async draftIterationPrd(base: Prd, requirement: string): Promise<ProviderDraft<unknown>> {
+  async draftIterationPrd(base: Prd, requirement: string, onProgress?: DraftProgress): Promise<ProviderDraft<unknown>> {
     const { content, usage } = await this.chat(
       ITERATE_SYSTEM,
       `现有 PRD: ${JSON.stringify(base)}\n变更需求: ${requirement}`,
       "emma",
       "iteration",
+      onProgress,
     );
     return { value: extractJson(content), usage };
   }
 
-  async draftSpec(prd: Prd): Promise<ProviderDraft<unknown>> {
-    const { content, usage } = await this.chat(SPEC_SYSTEM, `PRD: ${JSON.stringify(prd)}`, "bob", "spec");
+  async draftSpec(prd: Prd, onProgress?: DraftProgress): Promise<ProviderDraft<unknown>> {
+    const { content, usage } = await this.chat(SPEC_SYSTEM, `PRD: ${JSON.stringify(prd)}`, "bob", "spec", onProgress);
     return { value: extractJson(content), usage };
   }
 
-  async draftAppPage(spec: Spec): Promise<ProviderDraft<GeneratedFile>> {
-    const { content, usage } = await this.chat(PAGE_SYSTEM, `Spec: ${JSON.stringify(spec)}`, "alex", "build");
+  async draftAppPage(spec: Spec, onProgress?: DraftProgress): Promise<ProviderDraft<GeneratedFile>> {
+    const { content, usage } = await this.chat(PAGE_SYSTEM, `Spec: ${JSON.stringify(spec)}`, "alex", "build", onProgress);
     const html = content.replace(/```(?:html)?/g, "").trim();
     if (!html.includes("<")) throw new AppError("LLM_UPSTREAM", "上游返回的页面不是 HTML");
     return { value: { path: "web/index.html", content: html }, usage };

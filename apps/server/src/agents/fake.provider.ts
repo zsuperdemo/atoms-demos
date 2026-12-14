@@ -1,5 +1,12 @@
 import type { FieldSpec, Prd, Spec } from "@atoms/shared";
-import type { GeneratedFile, LLMProviderPort, ProviderDraft } from "./ports.js";
+import type { DraftProgress, GeneratedFile, LLMProviderPort, ProviderDraft } from "./ports.js";
+
+/** B4 流式形态 (测试替身): 确定性地按四分位报告累计字符数, 与真实
+ * 供应商的增量回调同形状, 供编排层进度事件链路在 Fake 面可测。 */
+function reportSlices(onProgress: DraftProgress | undefined, total: number): void {
+  if (!onProgress) return;
+  for (const f of [0.25, 0.5, 0.75, 1]) onProgress({ chars: Math.round(total * f) });
+}
 
 /**
  * DeterministicFakeProvider — 测试替身, 不是智能实现。
@@ -113,7 +120,7 @@ function pickTemplate(requirement: string): EntityTemplate {
 export class DeterministicFakeProvider implements LLMProviderPort {
   readonly id = "fake-deterministic";
 
-  async draftPrd(requirement: string): Promise<ProviderDraft<unknown>> {
+  async draftPrd(requirement: string, onProgress?: DraftProgress): Promise<ProviderDraft<unknown>> {
     const tpl = pickTemplate(requirement);
     const prd: Prd = {
       version: 1,
@@ -132,6 +139,7 @@ export class DeterministicFakeProvider implements LLMProviderPort {
         `WHEN 用户删除一条${tpl.entityLabel}, THE APP SHALL 在列表中移除且刷新后不复现`,
       ],
     };
+    reportSlices(onProgress, JSON.stringify(prd).length);
     return { value: prd };
   }
 
@@ -142,7 +150,7 @@ export class DeterministicFakeProvider implements LLMProviderPort {
    * 展示名取「展示名 X」或「X 字段」前的中文词, 缺失回落字段名。
    * 解析不到新字段时原样返回基线 PRD (不伪造增量, 由调用方按字段差集发现无变化)。
    */
-  async draftIterationPrd(base: Prd, requirement: string): Promise<ProviderDraft<unknown>> {
+  async draftIterationPrd(base: Prd, requirement: string, onProgress?: DraftProgress): Promise<ProviderDraft<unknown>> {
     // 破坏性增量 (G-04 夹具口径): 「删除/去掉/移除字段 X」删字段;
     // 「X 改成/改为 <类型词>」改字段类型。命中任一即按破坏性增量产出,
     // 由 runner 的 awaiting_destructive 门处置, 不走下方新增字段路径。
@@ -162,12 +170,17 @@ export class DeterministicFakeProvider implements LLMProviderPort {
           f.name === typeMatch[1] ? { ...f, type: typeMap[typeMatch[2]!]! } : f);
       }
       prd.summary = `${base.summary} 本次迭代: ${requirement.trim()}`;
+      reportSlices(onProgress, JSON.stringify(prd).length);
       return { value: prd };
     }
     const existing = new Set(base.entity.fields.map((f) => f.name));
     const candidates = requirement.match(/[a-z][a-z0-9_]{1,47}/g) ?? [];
     const name = candidates.find((c) => !existing.has(c) && !["api", "items", "id"].includes(c));
-    if (!name) return { value: structuredClone(base) };
+    if (!name) {
+      const clone = structuredClone(base);
+      reportSlices(onProgress, JSON.stringify(clone).length);
+      return { value: clone };
+    }
     const type: FieldSpec["type"] =
       /整数/.test(requirement) ? "integer"
       : /小数|金额/.test(requirement) ? "decimal"
@@ -180,10 +193,11 @@ export class DeterministicFakeProvider implements LLMProviderPort {
     prd.entity.fields = [...prd.entity.fields, { name, label, type, required: false }];
     prd.features = [...prd.features, `新增字段「${label}」的录入与展示`];
     prd.summary = `${base.summary} 本次迭代: ${requirement.trim()}`;
+    reportSlices(onProgress, JSON.stringify(prd).length);
     return { value: prd };
   }
 
-  async draftSpec(prd: Prd): Promise<ProviderDraft<unknown>> {
+  async draftSpec(prd: Prd, onProgress?: DraftProgress): Promise<ProviderDraft<unknown>> {
     const tpl = pickTemplate(prd.title + prd.summary);
     const table = prd.entity.name.endsWith("s") ? prd.entity.name : `${prd.entity.name}s`;
     const spec: Spec = {
@@ -209,10 +223,11 @@ export class DeterministicFakeProvider implements LLMProviderPort {
       ],
       deps: { packages: [] },
     };
+    reportSlices(onProgress, JSON.stringify(spec).length);
     return { value: spec };
   }
 
-  async draftAppPage(spec: Spec): Promise<ProviderDraft<GeneratedFile>> {
+  async draftAppPage(spec: Spec, onProgress?: DraftProgress): Promise<ProviderDraft<GeneratedFile>> {
     const { entity, design, appName } = spec.core;
     const inputs = entity.fields
       .map((f) => {
@@ -372,6 +387,7 @@ load();
 </body>
 </html>
 `;
+    reportSlices(onProgress, content.length);
     return { value: { path: "web/index.html", content } };
   }
 }

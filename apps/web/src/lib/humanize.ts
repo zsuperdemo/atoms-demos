@@ -145,6 +145,10 @@ export interface TimelineEntry {
   agent: string | null;
   state: "doing" | "done" | "failed" | "waiting" | "info";
   ts: string;
+  /** 步骤键 (step.* 事件): 供时间线折叠进度条目 */
+  stepKey?: string;
+  /** 流式进度条目 (B4): 同一步只保留最新一条, 终态条目出现即让位 */
+  progress?: boolean;
 }
 
 /** 事件 → 人话条目; 返回 null 表示该事件不进普通视图 (对话已覆盖或纯记录类) */
@@ -158,11 +162,22 @@ export function humanizeEvent(e: EventEnvelope): TimelineEntry | null {
       return mk(req ? `开始了：${req}` : "开始了", "doing", typeof d.leadAgent === "string" ? d.leadAgent : e.agent);
     }
     case "step.started": return stepSentence(String(d.stepKey ?? ""), "started", e.agent)
-      ? mk(stepSentence(String(d.stepKey ?? ""), "started", e.agent)!, "doing") : null;
+      ? { ...mk(stepSentence(String(d.stepKey ?? ""), "started", e.agent)!, "doing"), stepKey: String(d.stepKey ?? "") } : null;
+    case "step.progress": {
+      // B4 流式进度: 呈现为阶段进行中的增量状态 (已生成字数), 不呈现原文
+      const base = stepSentence(String(d.stepKey ?? ""), "started", e.agent);
+      if (!base) return null;
+      const chars = typeof d.chars === "number" ? d.chars : 0;
+      return {
+        ...mk(`${base} · 已生成约 ${chars.toLocaleString("zh-CN")} 字`, "doing"),
+        stepKey: String(d.stepKey ?? ""),
+        progress: true,
+      };
+    }
     case "step.completed": return stepSentence(String(d.stepKey ?? ""), "completed", e.agent)
-      ? mk(stepSentence(String(d.stepKey ?? ""), "completed", e.agent)!, "done") : null;
+      ? { ...mk(stepSentence(String(d.stepKey ?? ""), "completed", e.agent)!, "done"), stepKey: String(d.stepKey ?? "") } : null;
     case "step.failed": return stepSentence(String(d.stepKey ?? ""), "failed", e.agent)
-      ? mk(stepSentence(String(d.stepKey ?? ""), "failed", e.agent)!, "failed") : null;
+      ? { ...mk(stepSentence(String(d.stepKey ?? ""), "failed", e.agent)!, "failed"), stepKey: String(d.stepKey ?? "") } : null;
     case "artifact.created":
       if (d.kind === "prd") return mk("产品计划已经存好", "done", "emma");
       if (d.kind === "spec") return mk("搭建方案已经存好", "done", "bob");

@@ -199,6 +199,76 @@ async function main(): Promise<void> {
     },
   );
 
+  // B4 流式: SSE 分片拼装 + 末尾 usage + 进度回调单调递增
+  {
+    const prdJson = JSON.stringify({
+      version: 1, title: "流式待办", summary: "s",
+      entity: { name: "task", label: "任务", fields: [{ name: "title", label: "标题", type: "text", required: true }] },
+      features: [], acceptance: [],
+    });
+    const third = Math.ceil(prdJson.length / 3);
+    const parts = [prdJson.slice(0, third), prdJson.slice(third, third * 2), prdJson.slice(third * 2)];
+    const server: Server = createServer((req, res) => {
+      const chunks: Buffer[] = [];
+      req.on("data", (c: Buffer) => chunks.push(c));
+      req.on("end", () => {
+        const body = JSON.parse(Buffer.concat(chunks).toString("utf8")) as Record<string, unknown>;
+        check("流式请求带 stream=true", body.stream === true, JSON.stringify(body.stream));
+        res.writeHead(200, { "content-type": "text/event-stream" });
+        for (const p of parts) {
+          res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: p } }] })}\n\n`);
+        }
+        res.write(`data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: "stop" }], usage: { prompt_tokens: 111, completion_tokens: 222 } })}\n\n`);
+        res.end("data: [DONE]\n\n");
+      });
+    });
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+    try {
+      const addr = server.address() as { port: number };
+      const p = new FastCodeProvider({
+        baseUrl: `http://127.0.0.1:${addr.port}/v1`, apiKey: "k", model: "m",
+        timeouts: { prd: 5_000, spec: 5_000, build: 5_000, iteration: 5_000 },
+      });
+      const seen: number[] = [];
+      const draft = await p.draftPrd("待办", ({ chars }) => seen.push(chars));
+      const value = draft.value as { title?: string };
+      check("流式分片拼装后 JSON 可解析", value.title === "流式待办", JSON.stringify(value).slice(0, 60));
+      check("流式 usage 取末尾分片", draft.usage?.promptTokens === 111 && draft.usage?.completionTokens === 222,
+        JSON.stringify(draft.usage));
+      check("进度回调单调递增且终点为全文长度",
+        seen.length >= 3 && seen.every((v, i) => i === 0 || v > seen[i - 1]!) && seen.at(-1) === prdJson.length,
+        JSON.stringify(seen));
+    } finally {
+      server.close();
+    }
+  }
+
+  // B4 流式降级: 上游忽略 stream 返回普通 JSON 时按非流式形状兜底
+  await withStub(
+    () => ({
+      status: 200,
+      body: {
+        choices: [{ message: { content: JSON.stringify({
+          version: 1, title: "降级待办", summary: "s",
+          entity: { name: "task", label: "任务", fields: [{ name: "title", label: "标题", type: "text", required: true }] },
+          features: [], acceptance: [],
+        }) } }],
+        usage: { prompt_tokens: 10, completion_tokens: 20 },
+      },
+    }),
+    async (baseUrl) => {
+      const p = new FastCodeProvider({
+        baseUrl, apiKey: "k", model: "m",
+        timeouts: { prd: 5_000, spec: 5_000, build: 5_000, iteration: 5_000 },
+      });
+      const seen: number[] = [];
+      const draft = await p.draftPrd("待办", ({ chars }) => seen.push(chars));
+      const value = draft.value as { title?: string };
+      check("流式降级 JSON 兜底解析", value.title === "降级待办", JSON.stringify(value).slice(0, 60));
+      check("流式降级进度回调恰一次 (全文长度)", seen.length === 1 && seen[0]! > 0, JSON.stringify(seen));
+    },
+  );
+
   // 注册表: fastcode 无 key 拒绝构造; fake 为默认
   const baseEnv = {
     DATABASE_URL: "postgres://u:p@127.0.0.1:1/db",

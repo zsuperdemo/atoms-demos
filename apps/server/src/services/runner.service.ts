@@ -23,7 +23,7 @@ import type { RunsRepo } from "../db/repositories/runs.repo.js";
 import type { EventsRepo } from "../db/repositories/events.repo.js";
 import type { AppDataRepo } from "../db/repositories/appdata.repo.js";
 import type { EventBusPort } from "../events/bus.js";
-import type { LLMProviderPort } from "../agents/ports.js";
+import type { DraftProgress, LLMProviderPort } from "../agents/ports.js";
 import type { QaJudgePort } from "../agents/qa.js";
 import { routeRequirement } from "../agents/mike.js";
 import {
@@ -120,6 +120,24 @@ export class RunnerService {
   ): Promise<void> {
     const env = await this.deps.events.append({ projectId, runId, type, agent, data });
     this.deps.bus.publish(env);
+  }
+
+  /**
+   * B4 流式进度汇: 供应商增量回调 → step.progress 事件。节流口径:
+   * 累计字数每多 400 字或距上次满 800ms 才发一条 (一条 run 的三个
+   * LLM 步合计至多数十条, 不淹事件流); 只报字数不报原文。
+   */
+  private progressSink(run: RunDTO, stepKey: string, agent: "emma" | "bob" | "alex"): DraftProgress {
+    let lastChars = 0;
+    let lastAt = 0;
+    return ({ chars }) => {
+      const now = Date.now();
+      if (chars - lastChars < 400 && now - lastAt < 800) return;
+      lastChars = chars;
+      lastAt = now;
+      void this.emit(run.projectId, run.id, "step.progress", agent, { stepKey, chars })
+        .catch(() => undefined);
+    };
   }
 
   private async setStatus(run: RunDTO, status: RunStatus): Promise<void> {
@@ -333,9 +351,10 @@ export class RunnerService {
     for (let attempt = 0; attempt < 2; attempt++) {
       try {
         const content = await this.step(run, `emma.prd.${attempt}`, "emma", "llm", async () => {
+          const sink = this.progressSink(run, `emma.prd.${attempt}`, "emma");
           const draft = basePrd
-            ? await this.deps.provider.draftIterationPrd(basePrd, run.requirement ?? "")
-            : await this.deps.provider.draftPrd(run.requirement ?? "");
+            ? await this.deps.provider.draftIterationPrd(basePrd, run.requirement ?? "", sink)
+            : await this.deps.provider.draftPrd(run.requirement ?? "", sink);
           this.noteUsage(run.id, draft.usage);
           const parsed = prdSchema.parse(draft.value);
           if (basePrd && parsed.entity.name !== basePrd.entity.name) {
@@ -373,7 +392,7 @@ export class RunnerService {
     for (let attempt = 0; attempt < 2 && !spec; attempt++) {
       try {
         spec = await this.step(run, `bob.spec.${attempt}`, "bob", "llm", async () => {
-          const draft = await this.deps.provider.draftSpec(prd);
+          const draft = await this.deps.provider.draftSpec(prd, this.progressSink(run, `bob.spec.${attempt}`, "bob"));
           this.noteUsage(run.id, draft.usage);
           const parsed = specSchema.parse(draft.value);
           if (base && parsed.core.entity.table !== base.spec.core.entity.table) {
@@ -705,7 +724,7 @@ export class RunnerService {
     const projectId = run.projectId;
     const generated = await this.step(run, "alex.build", "alex", "tool", async () => {
       const cg = runCodegen(projectId, spec);
-      const pageDraft = await this.deps.provider.draftAppPage(spec);
+      const pageDraft = await this.deps.provider.draftAppPage(spec, this.progressSink(run, "alex.build", "alex"));
       this.noteUsage(run.id, pageDraft.usage);
       const files = [...cg.files, pageDraft.value];
       const appDir = await this.deps.sandbox.writeAppFiles(projectId, files);
@@ -830,7 +849,7 @@ export class RunnerService {
     });
     await this.emit(run.projectId, run.id, "message.created", "alex", { role: "agent" });
     const restarted = await this.step(run, "alex.repair", "alex", "llm", async () => {
-      const pageDraft = await this.deps.provider.draftAppPage(spec);
+      const pageDraft = await this.deps.provider.draftAppPage(spec, this.progressSink(run, "alex.repair", "alex"));
       this.noteUsage(run.id, pageDraft.usage);
       await this.deps.sandbox.writeAppFiles(run.projectId, [pageDraft.value]);
       const started = await this.deps.sandbox.restart(run.projectId, {

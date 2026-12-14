@@ -5,6 +5,7 @@ export type EventType =
   | "run.created"
   | "run.status"
   | "step.started"
+  | "step.progress"
   | "step.completed"
   | "step.failed"
   | "message.created"
