@@ -162,4 +162,38 @@ sandbox.log 账目相邻但未被处理。
 
 ## 修复执行记录 (收尾回填)
 
-(逐 commit 回填: 编号 → commit → 新增测试 → 先红后绿证据)
+测试载体: 新增套件 `apps/server/tests/review.fable.ts` (H1–H9 共九节),
+已注册进 `scripts/test-all.mjs` 的 SUITES (随 338965a 落地)。各节均按
+先红后绿执行: 先写断言复现缺陷形态, 再修实现转绿; 下表记 commit 与
+断言规模, 红态证据在各节落地时的运行输出中留痕 (本文件不复述全文)。
+
+| commit | 覆盖编号 | 新增测试 | 结果 |
+|---|---|---|---|
+| 338965a fix(runner) | F1-1..F1-13 | H1 节 21 项 (先红 15) | 全绿; runner.gaps/qa.synth 回归绿 |
+| 501bdff fix(sandbox) | F3-1..F3-16 | H3 节 13 项 | 全绿; sandbox.pool 回归绿 |
+| 81a4706 fix(bus/probes) | F1b-1..F1b-5, F1b-10 | H2 节 5 项 | 全绿 |
+| 45c4dc8 fix(data) | F2-1..F2-11 | H4 节 15 项 (真实 PG) | 全绿; integration 回归绿 |
+| 9facfcd fix(scan/publish) | F4-2, F4-3, F4-4≡F6-5, F6-6, F6-7 | H5 节 10 项 | 全绿; scan.unit 回归绿 |
+| 7e0e3be fix(provider) | F6-1..F6-4 | H6 节 5 项 (stub 上游) | 全绿; provider.contract 回归绿 |
+| edaadf4 fix(settings/auth) | F6-8..F6-11, F4-10(a) | H7 节 9 项 | 全绿; settings.unit 回归绿 |
+| 383b0e3 fix(http) | F4-1, F4-6, F4-7, F4-8, F4-9, F5-6 (服务端) | H8 节 8 项 (真实服务) | 全绿 |
+| 2b48427 fix(web) | F5-1..F5-13, F4-5, F4-11 | H9 节 3 项 (纯函数) + web tsc | 全绿; 其余前端项以代码复核 + 既有 ui 套件回归为验收面 |
+
+修复口径备忘 (与审查原文建议有出入处, 以实现为准):
+- F2-2 publishVersion: 单语句 CTE 方案经 H4 实测会误撞
+  deployments_one_live 部分唯一索引, 改专用连接显式事务。
+- F2-9 可选数值字段空白串: 定案归一为 null (未填), 不拒绝整行。
+- F4-6 校验失败的 HTTP 状态: 沿用既有错误目录 VALIDATION_FAILED=422,
+  缺陷本体 (500/静默放行) 已消除, 不改目录口径。
+- F6-11 落库 csrf_hash 降为签发留痕, 校验真源收敛到现派生比对。
+
+未修复项: 驳回 3 项 (F1b-8, F1b-9, F5-14) 与存疑 6 项 (F1b-11,
+F2-12, F2-6 updateState 子项, F4-10(b), F6-12, F2-4 软删复用子项)
+按定性结论不进修复队列, 残余清单见上文存疑节。
+
+全量回归 (收尾): 另有 1093f47 fix(fitness) 收口审查修复与架构门的
+三处冲突 (R6 config 层依赖 / R8 日志单点 / TS6059 rootDir)。
+`scripts/test-all.mjs` 终局实跑: 21 个门/套件全 PASS, 464 项检查,
+TEST:ALL ALL GREEN (含 ui-fullchain 69 项与 review.fable 88 项)。
+ui-fullchain2 未注册进 test-all (他线套件, 本线未动); 其关键点由
+ui-fullchain 与 e2e 系列覆盖, 未单独复跑 — 该面标 UNOBSERVED。
