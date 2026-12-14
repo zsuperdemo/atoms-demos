@@ -9,6 +9,18 @@ import {
   relativeTime, stageIndex, statusSentence, versionCheckWord, STAGES,
 } from "../lib/humanize.js";
 
+function CheckGlyph() {
+  return (
+    <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 6.5 4.8 9 10 3" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" /></svg>
+  );
+}
+
+function CrossGlyph() {
+  return (
+    <svg width="11" height="11" viewBox="0 0 12 12" aria-hidden="true"><path d="M3 3l6 6M9 3l-6 6" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" /></svg>
+  );
+}
+
 const EXAMPLES = ["做一个待办清单应用", "做一个记账本应用", "做一个图书管理应用", "做一个留言板应用"];
 const TERMINAL = ["succeeded", "succeeded_with_issues", "failed", "cancelled"];
 
@@ -272,7 +284,7 @@ export function WorkspacePage({
               ? "done" : i === curStage ? "active" : "todo";
             return (
               <li key={s.key} className={`stage-${state}`}>
-                <span className="stage-dot" aria-hidden="true">{state === "done" ? "✓" : ""}</span>
+                <span className="stage-dot" aria-hidden="true">{state === "done" ? <CheckGlyph /> : ""}</span>
                 <span>{s.label}</span>
               </li>
             );
@@ -475,12 +487,12 @@ export function WorkspacePage({
                 {t.agent
                   ? <Avatar agentKey={t.agent} size={26} />
                   : <span className={`tl-state state-${t.state}`} aria-hidden="true">
-                      {t.state === "done" ? "✓" : t.state === "failed" ? "✕" : t.state === "waiting" ? "!" : "•"}
+                      {t.state === "done" ? <CheckGlyph /> : t.state === "failed" ? <CrossGlyph /> : t.state === "waiting" ? "!" : "•"}
                     </span>}
               </span>
               <span className="tl-text">
                 {t.agent && <span className={`tl-state state-${t.state}`} aria-hidden="true">
-                  {t.state === "doing" ? <span className="spinner" /> : t.state === "done" ? "✓" : t.state === "failed" ? "✕" : t.state === "waiting" ? "!" : "•"}
+                  {t.state === "doing" ? <span className="spinner" /> : t.state === "done" ? <CheckGlyph /> : t.state === "failed" ? <CrossGlyph /> : t.state === "waiting" ? "!" : "•"}
                 </span>}
                 {t.text}
               </span>
@@ -530,7 +542,7 @@ export function WorkspacePage({
             <div className="section-label">发布</div>
             {detail?.publish ? (
               <div className="publish-live">
-                <span className="live-badge" aria-hidden="true">✓</span>
+                <span className="live-badge" aria-hidden="true"><CheckGlyph /></span>
                 <div>
                   <div className="live-title">已经发布成功</div>
                   <p className="small">
