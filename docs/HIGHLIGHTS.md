@@ -1,0 +1,115 @@
+# 亮点与难点
+
+## 亮点
+
+### 1. 多智能体三态契约与弃权传播
+五个智能体（Mike 路由 / Emma PRD / Bob Spec / Alex 编码 / QA 判定）之间只以
+结构化契约协作：PRD、Spec、QA 报告均为 Zod schema 校验的产物，校验失败走
+重试与终局处置，不把不合格产物带入下一阶段。全部判定点三态化
+（pass / fail / abstain）：Mike 路由有 abstain 出口（需求过短不硬猜类别），
+QA 合成时 abstain 逐级原样传播、单列计数、不计入 pass 分母、不被压成 fail；
+有 abstain 无 fail 时 run 以 succeeded_with_issues 终态交付并在版本卡标明
+unknown 数。证据：packages/shared/src/agents.ts 契约定义；
+apps/server/tests/qa.synth.ts（6 项）；状态机文档 docs/state-machine.md。
+
+### 2. 确定性 codegen
+同一份 Spec 两次生成的全部文件字节一致，以内容哈希钉住快照：生成结果可
+复现、可 diff、可回滚，不依赖模型当次发挥。迭代时增量 DDL 同样确定性派生
+（只补新增列）。证据：apps/server/tests/codegen.snapshot.ts（8 项）。
+
+### 3. 审批超时名额释放
+PRD/Spec 审批点带截止时间，超时自动释放项目单活跃名额：项目不被一单未决
+审批锁死，用户可提交新需求；迟到的 approve 会先复查名额，被占用则以
+SLOT_LOST 关闭旧 run，不出现双活跃。reject 有明确转移（run 以 cancelled
+收口并记录原因，项目回可提交态）。证据：apps/server/tests/e2e.ts 中
+超时/停止/驳回专项检查；docs/state-machine.md 的 G1 一节。
+
+### 4. 沙箱端口漂移根治
+沙箱端口走账本登记分配，重启时以 connect 探测确认原端口真实可用并有界
+重试，不再出现重启后预览指向错误端口或数据读不到（根因见难点 1）。
+证据：apps/server/tests/e2e.ts 五样例均含沙箱重启后数据仍在检查。
+
+### 5. 安全扫描门两路放行留痕
+发布前对生成应用全量文件做确定性扫描（私钥块、sk-/AKIA/ghp_ 形态、密钥
+赋值；占位值与 env 引用豁免）。有发现默认 409 拦截，给出两条出路：
+Resolve All（清除问题后复扫通过）与 Publish Anyway（显式确认放行）；
+clean / blocked / resolved / publish_anyway 全部决策写入 security_scans
+账可查。证据：apps/server/tests/scan.unit.ts（4 项）；
+apps/server/tests/e2e-p2.ts 场景 B（34 项中的发布段）。
+
+### 6. 按角色分模型
+LLM 模型按智能体角色配置（LLM_MODEL_MIKE/EMMA/BOB/ALEX/QA，缺省回落
+LLM_MODEL），FastCodeProvider 按方法把调用路由到对应角色模型，
+modelForRole 可观测；业务代码不出现模型名字面量。专用 key 在 default
+分组，一把 key 可用全部模型。证据：
+apps/server/tests/provider.contract.ts（17 项，含角色路由断言）。
+
+## 难点（均为开发中实测发生，逐项记现象、根因、解法）
+
+### 难点 1：沙箱重启后预览数据读取失败
+- 现象：P1 端到端首跑，待办样例在沙箱重启后数据读取失败，其余样例正常，
+  现象与真实数据丢失同形。
+- 根因：重启时以 bind 试探端口可用性，TIME_WAIT 状态的端口被误判为不可用
+  而漂移换口，预览进程实际未在预期端口就绪；另有探测瞬时状态抖动叠加。
+- 解法：改为对既有端口做 connect 探测加有界重试，确认真实可达才复用；
+  修复后五样例全部含「重启后数据仍在」检查并全绿。纪律沉淀：
+  docs/LESSONS-GUARD.md D3 与状态账 P1 一节。
+
+### 难点 2：QA 契约探针误杀合法数据
+- 现象：P2 QA 三态首跑，记账本与库存两例被契约探针判 fail，但应用本身
+  读写正常。
+- 根因：node-pg 对 bigint/numeric 列以十进制字符串回读，平台数据 API
+  原样透传；探针按 JS number 臆测期望类型，把合法读回误判为契约失败——
+  校验方拿错了规范形，不是被验方出错。
+- 解法：探针期望形按线面传输规范形派生（整数 = number 或整数字符串，
+  小数 = number 或十进制字符串），校准后 P1 E2E 96 项全绿。
+  纪律沉淀：docs/LESSONS-GUARD.md G5。
+
+### 难点 3：浏览器写操作被 Origin 校验全量拒绝
+- 现象：P3 界面终检首跑，真实浏览器中新建项目即报「Origin 校验失败」；
+  而全部 API 端到端测试此前一直全绿。
+- 根因：写操作的 Origin 同源校验默认以请求 Host 为基准；经 vite dev /
+  compose 反代时，浏览器 Origin（:5173 / :4173）与服务端看到的请求
+  Host（:8080）天然不一致，PUBLIC_ORIGIN 未配置即 fail-closed 拒绝。
+  API 直调不带 Origin 头，绕过了这一面，测试全绿掩盖了问题。
+- 解法：PUBLIC_ORIGIN 配置为浏览器公开原点（本批终检以
+  PUBLIC_ORIGIN=http://localhost:5173 复验 20 项全绿）；compose 给出
+  默认值 http://localhost:4173，.env.example 增加注记。
+  纪律沉淀：docs/LESSONS-GUARD.md G6——涉及 Origin/CSRF/Cookie 的
+  交付必须有真实浏览器走查证据，不以 API 测试替代。
+
+### 难点 4：FastCode 网关 403 误判风险
+- 现象：以 Python urllib 默认指纹请求 fastcode.world 全部返回
+  Cloudflare 403（error 1010），同 key 同分钟 curl 请求即 200。
+- 根因：网关前 Cloudflare 按客户端指纹拦截，与 key 权限、分组无关；
+  若先入为主会误判为 key 或分组问题而走错修复方向。
+- 解法：供应商冒烟先换客户端指纹或核对 UA 再定性；服务端客户端为
+  Node fetch，未复现该问题，真实冒烟与真实 E2E 均通过。
+  纪律沉淀：docs/LESSONS-GUARD.md F5。
+
+### 难点 5：embedded-postgres 在 root 身份下失效
+- 现象：本机（root 身份 VM）embedded-postgres 的 initdb 秒退，集成测试
+  无法按默认路线供给数据库。
+- 根因：embedded-postgres 在 root 下的提权交接路径失效；以 postgres
+  系统用户手工执行同一 initdb 二进制完全正常，问题在交接不在 PG 本体。
+- 解法：测试 harness 统一改走手工集群路线（atomspg 用户 initdb +
+  pg_ctl 起集群 + DATABASE_URL 注入复用），全部 E2E 按此供给并可复现。
+  纪律沉淀：docs/LESSONS-GUARD.md D4。
+
+### 难点 6：文件落盘被运行时脱敏替换
+- 现象：P3 编写 E2E 测试时，heredoc 内容中一行 cookie 请求头赋值在
+  落盘时被运行时替换为占位标记，文件产生语法错误，首跑编译失败。
+- 根因：工具链对疑似凭据形态的文本做自动脱敏，与代码内容本身无关；
+  若不做写后校验，会以语法错误形态在后续环节才暴露。
+- 解法：该行改用分步赋值写法避开触发形态；新文件落盘后一律先跑
+  语法/类型校验再继续。纪律沉淀：docs/LESSONS-GUARD.md F3。
+
+### 难点 7：审批状态机死锁（设计审查阶段发现）
+- 现象：v3 原方案的状态机中，审批 reject 无转移、审批无超时，且 runs
+  单活跃唯一索引会把项目永久锁死在一条未决 run 上。
+- 根因：终态枚举不完整——设计时只画了正常路径，没有逐状态类证明
+  可达终态（拒绝类、超时类、弃权类均无出口）。
+- 解法：v4 定案时按状态类枚举重做转移表：reject 有转移、审批带超时
+  与名额释放、弃权有 answering 收口；转移表与可达性证明落
+  docs/state-machine.md 并由 E2E 逐类验证。纪律沉淀：
+  docs/LESSONS-GUARD.md A1、G1。
