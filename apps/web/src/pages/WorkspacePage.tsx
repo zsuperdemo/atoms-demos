@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type {
   ApprovalDTO, ArtifactDTO, EventEnvelope, FileDTO, MessageDTO,
   ProjectDetailDTO, ProjectSummaryDTO, RunDTO,
@@ -69,7 +69,19 @@ export function WorkspacePage({
   const runIdRef = useRef<string | null>(null);
 
   const activeRun = runDetail?.run ?? detail?.activeRun ?? null;
-  const status = activeRun?.status ?? null;
+  // 终态恢复: 无进行中 run 时, 状态从事件重放中最后一条 run.status/run.completed 派生。
+  // detail.activeRun 只含进行中 run, 已完成项目重新进入时若只看 activeRun 会误显
+  // 「还没有开始」且阶段刻度全未完成 (UI 全链路 X03 实测缺陷, 呈现层修复, 不动后端契约)
+  const replayedStatus = useMemo(() => {
+    for (let i = events.length - 1; i >= 0; i--) {
+      const e = events[i];
+      if (e && (e.type === "run.status" || e.type === "run.completed")) {
+        return (e.data as { status?: string } | null)?.status ?? null;
+      }
+    }
+    return null;
+  }, [events]);
+  const status = activeRun?.status ?? replayedStatus;
   const pendingApproval = runDetail?.approvals.find((a) => a.decision === null) ?? null;
   const prdArtifact = runDetail?.artifacts.find((a) => a.kind === "prd");
   const specArtifact = runDetail?.artifacts.find((a) => a.kind === "spec");
