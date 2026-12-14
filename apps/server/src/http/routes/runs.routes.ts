@@ -35,6 +35,11 @@ export function runRoutes(deps: AppDeps) {
     const latestVersion = await appData.latestVersion(project.id);
     const versions = await appData.listVersions(project.id);
     const live = await appData.latestLiveDeployment(project.id);
+    // E-08: 账本先取 — open 清单与 scanAlert 共用 (alert 只算未被清单
+    // 跟踪的 critical, 避免同一发现双面重复提示)。
+    const ledger = await appData.listFindingLedger(project.id);
+    const openRows = ledger.filter((l) => l.state === "open");
+    const openHashes = new Set(openRows.map((l) => l.hash));
     const detail: ProjectDetailDTO = {
       project,
       preview: previewRow
@@ -48,9 +53,27 @@ export function runRoutes(deps: AppDeps) {
       publish: live
         ? { versionNo: live.versionNo, url: live.url, publishedAt: (live.liveAt ?? live.createdAt).toISOString() }
         : null,
-      // E-08 治理面在 PublishService/账本落地后填充 (本步先给空面占位)
-      openFindings: [],
-      scanAlert: null,
+      // E-08 治理面: 待复扫清单取项目账本 open 项; scanAlert 取 live
+      // 版本最近一次被拦扫描中未被清单跟踪的 critical (发布后复扫新
+      // 命中的呈现面) — 仅当 live 版本仍是当前最新版时成立。
+      openFindings: openRows.map(({ file, rule, snippet, severity, category, hash }) =>
+        ({ file, rule, snippet, severity, category, hash })),
+      scanAlert: await (async () => {
+        if (!live || live.versionNo !== project.currentVersionNo) return null;
+        // 口径: 只看 live 版本最近一次扫描 (listSecurityScans 为时间升序,
+        // 取末条) — 它代表当前代码面的最新评估; 历史被拦扫描描述的是
+        // 旧代码面, 不据此长期挂提示。最近一次为 blocked 且含未被
+        // 清单跟踪的 critical 时才呈提示。
+        const scans = (await appData.listSecurityScans(project.id))
+          .filter((s) => s.versionNo === live.versionNo);
+        const latest = scans[scans.length - 1];
+        if (!latest || latest.decision !== "blocked" || !Array.isArray(latest.findings)) return null;
+        const untracked = (latest.findings as { severity?: string; hash?: string }[])
+          .filter((f) => f.severity === "critical" && !(f.hash && openHashes.has(f.hash)));
+        return untracked.length > 0
+          ? { versionNo: live.versionNo, criticalCount: untracked.length }
+          : null;
+      })(),
     };
     return c.json({ data: detail });
   });
@@ -150,14 +173,29 @@ export function runRoutes(deps: AppDeps) {
     if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {
       throw new AppError("VALIDATION_FAILED", "请求体须为 JSON 对象");
     }
-    const body = raw as { versionNo?: unknown; confirmAnyway?: unknown };
+    const body = raw as { versionNo?: unknown; confirmAnyway?: unknown; anywayReason?: unknown; anywayNote?: unknown };
     if (body.versionNo !== undefined
       && (typeof body.versionNo !== "number" || !Number.isInteger(body.versionNo) || body.versionNo < 1)) {
       throw new AppError("VALIDATION_FAILED", "versionNo 须为正整数");
     }
+    // E-08 放行理由形状校验: 枚举外的值与超长补充在边界拒绝 (服务层
+    // 再校验「放行必须带理由」的语义面, 双层口径与 F4-6 同向)。
+    const REASONS = ["fix-later", "false-positive", "urgent"];
+    if (body.anywayReason !== undefined
+      && (typeof body.anywayReason !== "string" || !REASONS.includes(body.anywayReason))) {
+      throw new AppError("VALIDATION_FAILED", "anywayReason 须为 fix-later / false-positive / urgent 之一");
+    }
+    if (body.anywayNote !== undefined
+      && (typeof body.anywayNote !== "string" || body.anywayNote.length > 500)) {
+      throw new AppError("VALIDATION_FAILED", "anywayNote 须为不超过 500 字的字符串");
+    }
     const result = await deps.publish.publish(project.id, {
       versionNo: typeof body.versionNo === "number" ? body.versionNo : undefined,
       confirmAnyway: body.confirmAnyway === true,
+      anywayReason: typeof body.anywayReason === "string"
+        ? body.anywayReason as "fix-later" | "false-positive" | "urgent"
+        : undefined,
+      anywayNote: typeof body.anywayNote === "string" ? body.anywayNote : undefined,
     });
     return c.json({ data: { publish: result } }, result.status === "blocked" ? 409 : 200);
   });

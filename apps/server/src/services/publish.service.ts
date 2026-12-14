@@ -1,6 +1,6 @@
 import { readdir, readFile, stat } from "node:fs/promises";
 import path from "node:path";
-import { AppError, type PublishResultDTO, type ScanFindingDTO } from "@atoms/shared";
+import { AppError, type PublishAnywayReason, type PublishResultDTO, type ScanFindingDTO } from "@atoms/shared";
 import type { Settings } from "../config/settings.js";
 import type { AppDataRepo } from "../db/repositories/appdata.repo.js";
 import type { EventsRepo } from "../db/repositories/events.repo.js";
@@ -93,6 +93,13 @@ async function collectAppFiles(
  * - 取证不完整 (scan-incomplete) 与 critical 同级且不可放行
  *   (fail-closed, 审查 F4-3 口径不变)。
  * 扫描无发现记 clean。
+ *
+ * 放行治理 (E-08): 放行必须带理由枚举 (fix-later/false-positive/
+ * urgent), 记录绑本次扫描与版本; 放行的发现进项目账本 —
+ * false-positive 记 baselined (后续扫描按指纹过滤不再报), 其余记
+ * open 形成待复扫清单; 每次扫描后对账: open 项不在本次原始发现中
+ * 即销账。已发布版本被复扫命中 critical 时结果带 liveAlert 提示
+ * (不自动下线)。
  */
 export class PublishService {
   constructor(private readonly deps: PublishDeps) {}
@@ -104,7 +111,12 @@ export class PublishService {
 
   async publish(
     projectId: string,
-    opts: { versionNo?: number; confirmAnyway?: boolean },
+    opts: {
+      versionNo?: number;
+      confirmAnyway?: boolean;
+      anywayReason?: PublishAnywayReason;
+      anywayNote?: string;
+    },
   ): Promise<PublishResultDTO> {
     // 审查 F4-2: 扫描对象恒为当前 workdir (即最新版本的代码面), 与任意
     // 历史 versionNo 无绑定 — 发布旧版本号会把新代码的扫描结论贴到旧版
@@ -117,7 +129,7 @@ export class PublishService {
 
     const appDir = path.join(this.deps.sandbox.workdirFor(projectId), "app");
     const { files, incomplete } = await collectAppFiles(appDir);
-    const findings = scanAppFiles(files, {
+    const rawFindings = scanAppFiles(files, {
       projectId,
       ownSecrets: await this.deps.ownSecrets(projectId),
       entropyThreshold: this.deps.settings.scan.entropyThreshold,
@@ -126,12 +138,31 @@ export class PublishService {
     // scan-incomplete 发现形态呈现 (critical/scan-coverage), confirmAnyway
     // 亦不可越过 — 证据不全时不许人工放行, 先补齐可扫描面。
     for (const gap of incomplete) {
-      findings.push({
+      rawFindings.push({
         file: "(scan)", rule: "scan-incomplete", snippet: gap,
         severity: "critical", category: "scan-coverage",
         hash: findingHash("scan-incomplete", "(scan)", gap),
       });
     }
+
+    // E-08 账本对账 (每次扫描后执行, 与本次发布结论无关):
+    // - baselined (已确认误报) 按指纹过滤, 不再进入本次发现面;
+    // - open (待复扫) 项不在本次原始发现中 = 已修复, 销账删除。
+    const ledger = await this.deps.appData.listFindingLedger(projectId);
+    const baselined = new Set(ledger.filter((l) => l.state === "baselined").map((l) => l.hash));
+    const rawHashes = new Set(rawFindings.map((f) => f.hash));
+    const staleOpen = ledger
+      .filter((l) => l.state === "open" && !rawHashes.has(l.hash))
+      .map((l) => l.hash);
+    if (staleOpen.length > 0) {
+      await this.deps.appData.deleteFindingLedger(projectId, staleOpen);
+    }
+    const findings = rawFindings.filter((f) => !baselined.has(f.hash));
+    const openNow = async (): Promise<ScanFindingDTO[]> =>
+      (await this.deps.appData.listFindingLedger(projectId))
+        .filter((l) => l.state === "open")
+        .map(({ file, rule, snippet, severity, category, hash }) =>
+          ({ file, rule, snippet, severity, category, hash }));
 
     const critical = findings.filter((f) => f.severity === "critical");
     // 发布后复扫提示 (E-08): 当前 live 版本正是被扫版本且命中 critical 时,
@@ -151,13 +182,23 @@ export class PublishService {
       });
       return {
         status: "blocked", versionNo: version.no, url: null, scanId, findings,
-        decision: "blocked", openFindings: [], liveAlert, anywayReason: null,
+        decision: "blocked", openFindings: await openNow(), liveAlert, anywayReason: null,
       };
     }
 
     let decision: "clean" | "publish_anyway" | "resolved" | "warnings";
+    let anywayReason: PublishAnywayReason | null = null;
     if (critical.length > 0) {
+      // E-08: 放行必须带理由枚举, 自由文本仅作补充; 无理由直接拒绝,
+      // 不落扫描记录 (未发生的放行不留痕)。
+      if (!opts.anywayReason) {
+        throw new AppError("VALIDATION_FAILED", "仍然发布需要先选择一个理由");
+      }
+      if (opts.anywayNote !== undefined && opts.anywayNote.length > 500) {
+        throw new AppError("VALIDATION_FAILED", "补充说明太长了 (最多 500 字)");
+      }
       decision = "publish_anyway";
+      anywayReason = opts.anywayReason;
     } else if (findings.length > 0) {
       // E-07: 无 critical 时不阻断 — high 及以下随发布留痕 (warnings)
       decision = "warnings";
@@ -169,17 +210,30 @@ export class PublishService {
     }
     const scanId = await this.deps.appData.recordSecurityScan({
       projectId, versionNo: version.no, findings, decision,
+      anywayReason, anywayNote: opts.anywayNote ?? null,
     });
+    if (decision === "publish_anyway" && anywayReason) {
+      // 放行发现入账: 只记被放行的 critical (即本次被拦下的那批) —
+      // 同批的 high 及以下本就不阻断, 不进待复扫清单。
+      // false-positive → baselined (以后不再报);
+      // fix-later/urgent → open (待复扫清单, 修复后复扫自动销账)。
+      await this.deps.appData.upsertFindingLedger({
+        projectId, findings: critical,
+        state: anywayReason === "false-positive" ? "baselined" : "open",
+        reason: anywayReason, note: opts.anywayNote ?? null,
+        scanId, versionNo: version.no,
+      });
+    }
     await this.emit(projectId, "publish.scanned", {
       versionNo: version.no, decision, findings: findings.length,
-      critical: critical.length,
+      critical: critical.length, anywayReason,
     });
     const url = version.previewUrl;
     await this.deps.appData.publishVersion(projectId, version.no, url);
     await this.emit(projectId, "publish.live", { versionNo: version.no, url, decision });
     return {
       status: "live", versionNo: version.no, url, scanId, findings, decision,
-      openFindings: [], liveAlert, anywayReason: null,
+      openFindings: await openNow(), liveAlert, anywayReason,
     };
   }
 }

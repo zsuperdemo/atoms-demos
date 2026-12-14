@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type {
   ApprovalDTO, ArtifactDTO, EventEnvelope, FileDTO, MessageDTO,
-  ProjectDetailDTO, ProjectSummaryDTO, RunDTO, ScanFindingDTO,
+  ProjectDetailDTO, ProjectSummaryDTO, PublishAnywayReason, RunDTO, ScanFindingDTO,
 } from "@atoms/shared";
 import { EVENT_TYPES } from "@atoms/shared/events";
 import { LEAD_AGENTS, RUN_TERMINAL_STATUSES } from "@atoms/shared";
@@ -115,6 +115,9 @@ export function WorkspacePage({
   // E-07 分级发布: 无 critical 直接发布时, 发现以「需要留意」清单随
   // 成功面呈现 (decision = warnings); 干净发布则为空。
   const [publishWarnings, setPublishWarnings] = useState<ScanFindingDTO[] | null>(null);
+  // E-08 放行治理: 理由必选 (未选时确认发布按钮禁用), 补充说明选填。
+  const [anywayReason, setAnywayReason] = useState<PublishAnywayReason | null>(null);
+  const [anywayNote, setAnywayNote] = useState("");
   const [previewNonce, setPreviewNonce] = useState(0);
   // 发布庆祝门: 首次加载即已存在的发布不庆祝; 本会话内发布从无到有
   // 只庆祝一次, 动画结束摘除 celebrate (反馈序一次性口径)。
@@ -408,13 +411,23 @@ export function WorkspacePage({
       // 「仍然发布」必须绑定被拦截的那一版 (审查 F5-3): 旧实现不带
       // versionNo, 服务端按当前最新版发布 — 拦截后又生成新版本时,
       // 用户确认的是旧版的风险, 发布的却是没检查过的新版。
-      const result = await api.publish(project.id, { confirmAnyway, versionNo });
+      // E-08: 放行同时带理由枚举与补充说明 (理由未选时按钮禁用,
+      // 到不了这里; 服务端再校验一层)。
+      const result = await api.publish(project.id, {
+        confirmAnyway, versionNo,
+        anywayReason: confirmAnyway ? anywayReason ?? undefined : undefined,
+        anywayNote: confirmAnyway && anywayNote.trim() ? anywayNote.trim() : undefined,
+      });
       if (result.status === "blocked") {
         setPublishBlocked({ versionNo: result.versionNo, findings: result.findings });
         setPublishWarnings(null);
       } else {
         setPublishBlocked(null);
-        setPublishWarnings(result.findings.length > 0 ? result.findings : null);
+        setAnywayReason(null);
+        setAnywayNote("");
+        // warnings 直发的发现进提醒清单; publish_anyway 的发现已入
+        // 待复扫清单 (detail.openFindings), 不在此重复呈现。
+        setPublishWarnings(result.decision === "warnings" && result.findings.length > 0 ? result.findings : null);
       }
       await refresh();
     } catch (err) {
@@ -866,6 +879,31 @@ export function WorkspacePage({
                 </button>
               </>
             )}
+            {detail?.scanAlert && (
+              <div className="publish-blocked" role="alert">
+                <p>已经发布的版本里发现了 {detail.scanAlert.criticalCount} 处严重问题, 建议尽快处理。</p>
+                <p className="small muted">应用还在正常提供服务, 不会自动下线; 处理后重新发布即可。</p>
+              </div>
+            )}
+
+            {detail && detail.openFindings.length > 0 && (
+              <div className="publish-warnings" role="status">
+                <p>有 {detail.openFindings.length} 处问题等着处理 (之前发布时先放行了):</p>
+                <ul className="small findings">
+                  {detail.openFindings.map((f, i) => (
+                    <li key={i}>
+                      {scanSeverityWord(f.severity)} · {scanRuleWord(f.rule)} · {f.file.split("/").pop() ?? f.file}
+                      <details className="finding-tech">
+                        <summary className="small muted">技术细节</summary>
+                        <span className="mono small muted">{f.file} · {f.snippet}</span>
+                      </details>
+                    </li>
+                  ))}
+                </ul>
+                <p className="small muted">处理掉之后, 下次发布检查时会自动从这份清单里划掉。</p>
+              </div>
+            )}
+
             {publishBlocked && (
               <div className="publish-blocked" role="alert">
                 <p>发布前检查发现 {publishBlocked.findings.length} 处需要注意的地方, 先拦下了第 {publishBlocked.versionNo} 版的发布：</p>
@@ -884,10 +922,37 @@ export function WorkspacePage({
                   <button type="button" className="btn-secondary" disabled={busy} onClick={() => void publish(false)}>
                     我已处理, 重新检查
                   </button>
-                  <button type="button" className="btn-text danger" disabled={busy} onClick={() => void publish(true, publishBlocked.versionNo)}>
-                    了解风险, 仍然发布第 {publishBlocked.versionNo} 版
-                  </button>
                 </div>
+                {publishBlocked.findings.some((f) => f.rule === "scan-incomplete") ? (
+                  <p className="small muted">有内容没能完成检查, 补齐之后才能发布 — 这一项不能跳过。</p>
+                ) : (
+                  <div className="anyway-box">
+                    <p className="small">仍然要发布的话, 先选一个理由:</p>
+                    <div className="anyway-reasons" role="radiogroup" aria-label="放行理由">
+                      {([
+                        ["fix-later", "先发布, 之后我会处理"],
+                        ["false-positive", "这不是问题, 是误报"],
+                        ["urgent", "急着用, 先发布"],
+                      ] as [PublishAnywayReason, string][]).map(([value, label]) => (
+                        <label key={value} className="anyway-reason">
+                          <input type="radio" name="anyway-reason" value={value}
+                            checked={anywayReason === value}
+                            onChange={() => setAnywayReason(value)} />
+                          {label}
+                        </label>
+                      ))}
+                    </div>
+                    <input className="anyway-note" type="text" maxLength={500}
+                      placeholder="补充说明 (可不填)" aria-label="放行补充说明"
+                      value={anywayNote} onChange={(e) => setAnywayNote(e.target.value)} />
+                    <div className="row-gap">
+                      <button type="button" className="btn-text danger" disabled={busy || !anywayReason}
+                        onClick={() => void publish(true, publishBlocked.versionNo)}>
+                        确认仍然发布
+                      </button>
+                    </div>
+                  </div>
+                )}
               </div>
             )}
 

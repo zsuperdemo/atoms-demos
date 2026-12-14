@@ -946,6 +946,9 @@ async function sectionScanPublish(): Promise<void> {
       recordSecurityScan: async (input: unknown) => { scans.push(input); return "scan-1"; },
       listSecurityScans: async () => [],
       latestLiveDeployment: async () => null,
+      listFindingLedger: async () => [],
+      upsertFindingLedger: async () => undefined,
+      deleteFindingLedger: async () => undefined,
       publishVersion: async (_p: string, no: number) => { published.push(no); },
     };
     const pub = new PublishService({

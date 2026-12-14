@@ -1,5 +1,5 @@
 import type { Db } from "../pool.js";
-import { AppError, type Spec, type VersionDTO } from "@atoms/shared";
+import { AppError, type PublishAnywayReason, type ScanFindingDTO, type Spec, type VersionDTO } from "@atoms/shared";
 import { appSchemaName } from "../../codegen/codegen.js";
 
 type Entity = Spec["core"]["entity"];
@@ -9,6 +9,17 @@ interface VersionRow {
   no: number; summary: string; branch: string | null; test_result: unknown;
   preview_url: string | null; commit_sha: string; run_id: string | null;
   anchor_message_id: string | null; created_at: Date;
+}
+
+/** E-08 账本行 (scan_finding_ledger 的 repo 内部形状; 对外 DTO 只取
+ * ScanFindingDTO 字段, state/reason 为治理内态)。 */
+export interface FindingLedgerRow extends ScanFindingDTO {
+  state: "open" | "baselined";
+  reason: PublishAnywayReason;
+  note: string | null;
+  versionNo: number;
+  scanId: string | null;
+  createdAt: string;
 }
 
 const toVersionDTO = (r: VersionRow): VersionDTO => ({
@@ -211,13 +222,79 @@ export class AppDataRepo {
     versionNo: number;
     findings: unknown;
     decision: "clean" | "blocked" | "publish_anyway" | "resolved" | "warnings";
+    /** E-08: 放行留痕 — 仅 decision = publish_anyway 时由服务层带入 */
+    anywayReason?: PublishAnywayReason | null;
+    anywayNote?: string | null;
   }): Promise<string> {
     const { rows } = await this.db.query<{ id: string }>(
-      `insert into security_scans (project_id, version_no, findings, decision)
-       values ($1, $2, $3::jsonb, $4) returning id`,
-      [input.projectId, input.versionNo, JSON.stringify(input.findings), input.decision],
+      `insert into security_scans (project_id, version_no, findings, decision, anyway_reason, anyway_note)
+       values ($1, $2, $3::jsonb, $4, $5, $6) returning id`,
+      [input.projectId, input.versionNo, JSON.stringify(input.findings), input.decision,
+        input.anywayReason ?? null, input.anywayNote ?? null],
     );
     return rows[0]!.id;
+  }
+
+  /**
+   * E-08 发现账本 (scan_finding_ledger): 放行过的发现按指纹登记 —
+   * open = 待复扫清单 (fix-later/urgent), baselined = 已确认误报
+   * (false-positive, 后续扫描按指纹过滤)。销账 = 行删除, 由服务层在
+   * 每次扫描后以「open 项不在本次原始发现中」对账执行。
+   */
+  async upsertFindingLedger(input: {
+    projectId: string;
+    findings: ScanFindingDTO[];
+    state: "open" | "baselined";
+    reason: PublishAnywayReason;
+    note: string | null;
+    scanId: string;
+    versionNo: number;
+  }): Promise<void> {
+    for (const f of input.findings) {
+      await this.db.query(
+        `insert into scan_finding_ledger
+           (project_id, finding_hash, rule, file, snippet, severity, category,
+            state, reason, note, version_no, scan_id)
+         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+         on conflict (project_id, finding_hash) do update set
+           state = excluded.state, reason = excluded.reason,
+           note = excluded.note, version_no = excluded.version_no,
+           scan_id = excluded.scan_id, updated_at = now()`,
+        [input.projectId, f.hash, f.rule, f.file, f.snippet, f.severity, f.category,
+          input.state, input.reason, input.note, input.versionNo, input.scanId],
+      );
+    }
+  }
+
+  async listFindingLedger(projectId: string): Promise<FindingLedgerRow[]> {
+    const { rows } = await this.db.query<{
+      finding_hash: string; rule: string; file: string; snippet: string;
+      severity: ScanFindingDTO["severity"]; category: ScanFindingDTO["category"];
+      state: "open" | "baselined"; reason: PublishAnywayReason;
+      note: string | null; version_no: number; scan_id: string | null;
+      created_at: Date;
+    }>(
+      `select finding_hash, rule, file, snippet, severity, category, state,
+              reason, note, version_no, scan_id, created_at
+         from scan_finding_ledger where project_id = $1
+        order by created_at asc`,
+      [projectId],
+    );
+    return rows.map((r) => ({
+      hash: r.finding_hash, rule: r.rule, file: r.file, snippet: r.snippet,
+      severity: r.severity, category: r.category, state: r.state,
+      reason: r.reason, note: r.note, versionNo: r.version_no,
+      scanId: r.scan_id, createdAt: r.created_at.toISOString(),
+    }));
+  }
+
+  /** 销账: 删除指定指纹的账本行 (open 复扫通过时由服务层调用)。 */
+  async deleteFindingLedger(projectId: string, hashes: string[]): Promise<void> {
+    if (hashes.length === 0) return;
+    await this.db.query(
+      "delete from scan_finding_ledger where project_id = $1 and finding_hash = any($2)",
+      [projectId, hashes],
+    );
   }
 
   async listSecurityScans(projectId: string): Promise<{ id: string; versionNo: number; findings: unknown; decision: string; createdAt: string }[]> {

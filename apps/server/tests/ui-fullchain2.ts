@@ -128,7 +128,7 @@ async function clickText(text: string, s?: string, exact = false): Promise<boole
   return cdp.ev<boolean>(`(() => {
     // 不可见元素 (display:none 等) 的 innerText 在 headless 下仍可能非空, 必须先按可见性过滤,
     // 否则会误点隐藏的「取消编辑」之类按钮 (A04 实测: 点编辑实际命中隐藏的取消编辑)
-    const els = [...document.querySelectorAll('button, a, [role="tab"], li')].filter((e) => e.getClientRects().length > 0);
+    const els = [...document.querySelectorAll('button, a, [role="tab"], li, label')].filter((e) => e.getClientRects().length > 0);
     const t = ${JSON.stringify(text)};
     const match = (e) => ${exact ? "e.innerText && e.innerText.trim() === t" : "e.innerText && e.innerText.includes(t)"};
     // 优先真正的可点元素 (button/a/tab), 避免点中包裹层 li — 点 li 不会触发子 button 的 onClick
@@ -656,9 +656,14 @@ async function scenarioPublishAnyway(): Promise<void> {
   await sleep(800);
   await clickTextRetry("发布应用");
   await waitText("先拦下了", 60000);
-  await clickTextRetry("了解风险, 仍然发布");
+  // E-08: 放行改为先选理由 (fix-later) 再确认发布
+  await clickText("先发布, 之后我会处理");
+  await sleep(300);
+  await clickTextRetry("确认仍然发布");
   const live = await waitText("已经发布成功", 60000);
-  await record("R11", live, "点「了解风险, 仍然发布」后转已发布成功面", await shot("F-anyway"));
+  await record("R11", live, "选放行理由后点「确认仍然发布」转已发布成功面", await shot("F-anyway"));
+  const t = await bodyText();
+  await record("R13", live && t.includes("等着处理"), "放行后版本页签呈现待复扫清单 (fix-later 留 open)", await shot("F-open-list"));
 }
 
 // ---------------- 场景 G: 澄清回合 ----------------

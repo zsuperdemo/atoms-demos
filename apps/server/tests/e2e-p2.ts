@@ -25,6 +25,8 @@ interface DetailShape {
   latestVersionNo: number | null;
   versions: { no: number; anchorMessageId: string | null; summary: string }[];
   publish: { versionNo: number; url: string | null } | null;
+  openFindings: { rule: string; hash: string }[];
+  scanAlert: { versionNo: number; criticalCount: number } | null;
 }
 
 async function detail(s: Session, pid: string): Promise<DetailShape> {
@@ -159,13 +161,17 @@ async function scenarioB(s: Session, pg: Client): Promise<void> {
     (f) => f.rule === "sk-key-literal" || f.rule === "secret-assignment",
   ), JSON.stringify(pub2.json.data.publish.findings));
 
-  const pub3 = await api<{ data: { publish: { status: string; decision: string } } }>(
-    s, "POST", `/api/projects/${pid}/publish`, { confirmAnyway: true },
+  const pub3 = await api<{ data: { publish: { status: string; decision: string; anywayReason: string | null; openFindings: { rule: string }[] } } }>(
+    s, "POST", `/api/projects/${pid}/publish`, { confirmAnyway: true, anywayReason: "urgent" },
   );
   check("Publish Anyway 200 live", pub3.status === 200 && pub3.json.data.publish.status === "live",
     JSON.stringify(pub3.json).slice(0, 200));
   check("Publish Anyway decision 留痕", pub3.json.data.publish.decision === "publish_anyway",
     pub3.json.data.publish.decision);
+  check("E-08 放行理由留痕 urgent", pub3.json.data.publish.anywayReason === "urgent",
+    String(pub3.json.data.publish.anywayReason));
+  check("E-08 urgent 放行发现入待复扫清单", pub3.json.data.publish.openFindings.length >= 1,
+    JSON.stringify(pub3.json.data.publish.openFindings));
   const scans = await pg.query(
     "select decision from security_scans where project_id = $1 order by created_at asc", [pid],
   );
@@ -182,6 +188,9 @@ async function scenarioB(s: Session, pg: Client): Promise<void> {
   check("清除后复扫发布 live/resolved", pub4.status === 200
     && pub4.json.data.publish.status === "live" && pub4.json.data.publish.decision === "resolved",
     JSON.stringify(pub4.json).slice(0, 200));
+  d = await detail(s, pid);
+  check("E-08 复扫通过后待复扫清单自动销账", d.openFindings.length === 0,
+    JSON.stringify(d.openFindings));
   d = await detail(s, pid);
   check("发布面仍为版本 1", d.publish?.versionNo === 1, JSON.stringify(d.publish));
 
@@ -204,6 +213,107 @@ async function scenarioB(s: Session, pg: Client): Promise<void> {
   check("security_scans 账含 warnings",
     scans2.rows.map((r) => (r as { decision: string }).decision).includes("warnings"));
   await unlink(warnPath);
+}
+
+async function scenarioGovernance(s: Session, pg: Client): Promise<void> {
+  console.log("\n[scenario B2] 放行治理 (E-08)");
+  const proj = await api<{ data: { project: { id: string } } }>(
+    s, "POST", "/api/projects", { clientId: crypto.randomUUID(), name: "P2-放行治理" },
+  );
+  const pid = proj.json.data.project.id;
+  const r1 = await createRunAuto(s, pid, "做一个课程表应用, 记录课程和时间");
+  const st1 = await waitRunStatus(s, pid, r1.json.data.run.id, ["succeeded"]);
+  check("治理项目 run succeeded", st1 === "succeeded", st1);
+  if (st1 !== "succeeded") return;
+
+  const fakeKey = "sk-" + "cafebabecafebabecafebabe99";
+  const leakPath = path.join(PROJECTS_DIR, pid, "app", "web", "leaked.js");
+  await writeFile(leakPath, `const K = "${fakeKey}";\n`);
+
+  const pub = (body: Record<string, unknown>) =>
+    api<{ data: { publish: { status: string; decision: string; anywayReason: string | null; findings: { rule: string }[]; openFindings: { rule: string }[] } }; error?: { code?: string } }>(
+      s, "POST", `/api/projects/${pid}/publish`, body,
+    );
+
+  // 无理由放行: 服务层拒绝 (422 VALIDATION_FAILED), 不落发布
+  const noReason = await pub({ confirmAnyway: true });
+  check("E-08 无理由放行被拒 422", noReason.status === 422
+    && noReason.json.error?.code === "VALIDATION_FAILED", JSON.stringify(noReason.json).slice(0, 200));
+  // 枚举外理由: 路由形状校验拒绝
+  const badReason = await pub({ confirmAnyway: true, anywayReason: "whatever" });
+  check("E-08 枚举外理由被拒 422", badReason.status === 422, JSON.stringify(badReason.json).slice(0, 160));
+
+  // fix-later 放行: live + 清单留 open
+  const rel = await pub({ confirmAnyway: true, anywayReason: "fix-later", anywayNote: "先上线演示" });
+  check("E-08 fix-later 放行 live/publish_anyway", rel.status === 200
+    && rel.json.data.publish.status === "live" && rel.json.data.publish.decision === "publish_anyway",
+    JSON.stringify(rel.json).slice(0, 240));
+  let d = await detail(s, pid);
+  check("E-08 detail 待复扫清单含该发现", d.openFindings.some((f) => f.rule === "sk-key-literal"),
+    JSON.stringify(d.openFindings));
+  const ledgerRows = await pg.query(
+    "select state, reason, version_no from scan_finding_ledger where project_id = $1", [pid],
+  );
+  check("E-08 账本行 open/fix-later/绑版本 1", ledgerRows.rows.length >= 1
+    && (ledgerRows.rows[0] as { state: string }).state === "open"
+    && (ledgerRows.rows[0] as { reason: string }).reason === "fix-later"
+    && (ledgerRows.rows[0] as { version_no: number }).version_no === 1,
+    JSON.stringify(ledgerRows.rows));
+
+  // 问题仍在时再发布: 仍被拦, 清单保持 (发布前先呈的服务端对应面)
+  const again = await pub({});
+  check("E-08 问题未修再发布仍 blocked", again.status === 409, JSON.stringify(again.json).slice(0, 160));
+  d = await detail(s, pid);
+  check("E-08 清单在复扫未过时保持", d.openFindings.length >= 1, JSON.stringify(d.openFindings));
+
+  // 修掉问题: 复扫销账
+  await unlink(leakPath);
+  const fixed = await pub({});
+  check("E-08 修复后发布 live", fixed.status === 200 && fixed.json.data.publish.status === "live",
+    JSON.stringify(fixed.json).slice(0, 200));
+  d = await detail(s, pid);
+  check("E-08 修复后清单销账为空", d.openFindings.length === 0, JSON.stringify(d.openFindings));
+
+  // false-positive: 同一问题放行后进 baseline, 文件仍在也不再报
+  await writeFile(leakPath, `const K = "${fakeKey}";\n`);
+  const blk = await pub({});
+  check("E-08 误报登记前同一问题仍被拦", blk.status === 409, JSON.stringify(blk.json).slice(0, 160));
+  const fp = await pub({ confirmAnyway: true, anywayReason: "false-positive" });
+  check("E-08 false-positive 放行 live", fp.status === 200 && fp.json.data.publish.status === "live",
+    JSON.stringify(fp.json).slice(0, 200));
+  d = await detail(s, pid);
+  check("E-08 误报项不进待复扫清单", d.openFindings.length === 0, JSON.stringify(d.openFindings));
+  const after = await pub({});
+  check("E-08 baseline 生效: 同一问题不再报 (findings 为空)", after.status === 200
+    && after.json.data.publish.status === "live" && after.json.data.publish.findings.length === 0,
+    JSON.stringify(after.json).slice(0, 240));
+  await unlink(leakPath);
+
+  // 发布后复扫 (E-08 第 4 项): 已发布版本被新发现的 critical 命中时,
+  // detail.scanAlert 呈待处理提示 (不自动下线, 发布面保留); 该发现
+  // 经 fix-later 入待复扫清单后, alert 不再双面重复提示。
+  const leak2Path = path.join(PROJECTS_DIR, pid, "app", "web", "leaked2.js");
+  const fakeKey2 = "sk-" + "deedbeefdeedbeefdeedbeef42";
+  await writeFile(leak2Path, `const K2 = "${fakeKey2}";\n`);
+  const rescan = await pub({});
+  check("E-08 发布后复扫新 critical 仍被拦", rescan.status === 409, JSON.stringify(rescan.json).slice(0, 160));
+  d = await detail(s, pid);
+  check("E-08 scanAlert 呈提示且发布面保留", d.scanAlert !== null
+    && d.scanAlert.versionNo === 1 && d.scanAlert.criticalCount >= 1 && d.publish !== null,
+    JSON.stringify(d.scanAlert));
+  const rel2 = await pub({ confirmAnyway: true, anywayReason: "fix-later" });
+  check("E-08 新发现 fix-later 放行 live", rel2.status === 200 && rel2.json.data.publish.status === "live",
+    JSON.stringify(rel2.json).slice(0, 200));
+  d = await detail(s, pid);
+  check("E-08 入清单后 scanAlert 不再重复提示", d.scanAlert === null
+    && d.openFindings.some((f) => f.rule === "sk-key-literal"),
+    JSON.stringify({ alert: d.scanAlert, open: d.openFindings.length }));
+  await unlink(leak2Path);
+  const cleaned = await pub({});
+  d = await detail(s, pid);
+  check("E-08 全部修复后清单与提示双清", cleaned.status === 200
+    && d.openFindings.length === 0 && d.scanAlert === null,
+    JSON.stringify({ open: d.openFindings.length, alert: d.scanAlert }));
 }
 
 interface RunDetailShape {
@@ -322,6 +432,12 @@ async function main(): Promise<void> {
     }
     try {
       await scenarioB(s, pg);
+    try {
+      await scenarioGovernance(s, pg);
+    } catch (e) {
+      bump();
+      console.log(`  FAIL scenario B2 threw: ${e instanceof Error ? e.message : String(e)}`);
+    }
     } catch (e) {
       bump();
       console.log(`  FAIL scenario B threw: ${e instanceof Error ? e.message : String(e)}`);
