@@ -1,0 +1,292 @@
+import { randomUUID } from "node:crypto";
+import type { Db } from "../pool.js";
+import {
+  AppError,
+  RUN_TERMINAL_STATUSES,
+  type ApprovalDTO,
+  type ArtifactDTO,
+  type MessageDTO,
+  type RunDTO,
+  type RunStatus,
+} from "@atoms/shared";
+
+interface RunRow {
+  id: string;
+  project_id: string;
+  kind: RunDTO["kind"];
+  status: RunStatus;
+  requirement: string | null;
+  slot_released: boolean;
+  error: unknown;
+  created_at: Date;
+  started_at: Date | null;
+  ended_at: Date | null;
+}
+
+const toRunDTO = (r: RunRow): RunDTO => ({
+  id: r.id,
+  projectId: r.project_id,
+  kind: r.kind,
+  status: r.status,
+  requirement: r.requirement,
+  slotReleased: r.slot_released,
+  error: r.error ?? null,
+  createdAt: r.created_at.toISOString(),
+  startedAt: r.started_at?.toISOString() ?? null,
+  endedAt: r.ended_at?.toISOString() ?? null,
+});
+
+const isUniqueViolation = (e: unknown, constraint: string): boolean =>
+  typeof e === "object" && e !== null && (e as { code?: string; constraint?: string }).code === "23505" &&
+  (e as { constraint?: string }).constraint === constraint;
+
+export class RunsRepo {
+  constructor(private readonly db: Db) {}
+
+  async create(input: {
+    projectId: string;
+    kind: RunDTO["kind"];
+    requirement: string;
+    clientId: string;
+    budgetCny: number;
+  }): Promise<RunDTO> {
+    try {
+      const { rows } = await this.db.query<RunRow>(
+        `insert into runs (project_id, kind, status, requirement, client_id, budget_cny)
+         values ($1, $2, 'queued', $3, $4, $5) returning *`,
+        [input.projectId, input.kind, input.requirement, input.clientId, input.budgetCny],
+      );
+      return toRunDTO(rows[0]!);
+    } catch (e) {
+      // E3 幂等: 同 clientId 重复提交返回既有 run
+      if (isUniqueViolation(e, "runs_client_id_per_project")) {
+        const existing = await this.findByClientId(input.projectId, input.clientId);
+        if (existing) return existing;
+      }
+      if (isUniqueViolation(e, "runs_one_active_per_project")) {
+        throw new AppError("RUN_ACTIVE", "该项目已有进行中的生成任务");
+      }
+      throw e;
+    }
+  }
+
+  async findByClientId(projectId: string, clientId: string): Promise<RunDTO | null> {
+    const { rows } = await this.db.query<RunRow>(
+      "select * from runs where project_id = $1 and client_id = $2",
+      [projectId, clientId],
+    );
+    return rows[0] ? toRunDTO(rows[0]) : null;
+  }
+
+  async get(id: string): Promise<RunDTO | null> {
+    const { rows } = await this.db.query<RunRow>("select * from runs where id = $1", [id]);
+    return rows[0] ? toRunDTO(rows[0]) : null;
+  }
+
+  async getActive(projectId: string): Promise<RunDTO | null> {
+    const { rows } = await this.db.query<RunRow>(
+      `select * from runs where project_id = $1 and not slot_released
+         and status not in ('succeeded','succeeded_with_issues','failed','cancelled')
+       order by created_at desc limit 1`,
+      [projectId],
+    );
+    return rows[0] ? toRunDTO(rows[0]) : null;
+  }
+
+  async setStatus(id: string, status: RunStatus, error?: unknown): Promise<void> {
+    const terminal = (RUN_TERMINAL_STATUSES as readonly string[]).includes(status);
+    await this.db.query(
+      `update runs set status = $2,
+         started_at = coalesce(started_at, case when $2 <> 'queued' then now() else null end),
+         ended_at = case when $3 then now() else ended_at end,
+         error = coalesce($4::jsonb, error)
+       where id = $1`,
+      [id, status, terminal, error === undefined ? null : JSON.stringify(error)],
+    );
+  }
+
+  async markSlotReleased(id: string): Promise<void> {
+    await this.db.query("update runs set slot_released = true where id = $1", [id]);
+  }
+
+  // ---- messages ----
+  async appendMessage(input: {
+    projectId: string;
+    runId: string | null;
+    role: MessageDTO["role"];
+    agent: MessageDTO["agent"];
+    content: string;
+  }): Promise<MessageDTO> {
+    const { rows } = await this.db.query<{
+      id: string; project_id: string; run_id: string | null;
+      role: MessageDTO["role"]; agent: MessageDTO["agent"]; content: string; created_at: Date;
+    }>(
+      `insert into messages (id, project_id, run_id, role, agent, content)
+       values ($1, $2, $3, $4, $5, $6) returning *`,
+      [randomUUID(), input.projectId, input.runId, input.role, input.agent, input.content],
+    );
+    const r = rows[0]!;
+    return {
+      id: r.id, projectId: r.project_id, runId: r.run_id, role: r.role,
+      agent: r.agent, content: r.content, createdAt: r.created_at.toISOString(),
+    };
+  }
+
+  async listMessages(projectId: string, limit = 200): Promise<MessageDTO[]> {
+    const { rows } = await this.db.query<{
+      id: string; project_id: string; run_id: string | null;
+      role: MessageDTO["role"]; agent: MessageDTO["agent"]; content: string; created_at: Date;
+    }>(
+      "select * from messages where project_id = $1 order by created_at asc limit $2",
+      [projectId, limit],
+    );
+    return rows.map((r) => ({
+      id: r.id, projectId: r.project_id, runId: r.run_id, role: r.role,
+      agent: r.agent, content: r.content, createdAt: r.created_at.toISOString(),
+    }));
+  }
+
+  // ---- artifacts ----
+  async createArtifact(input: {
+    projectId: string;
+    runId: string;
+    kind: ArtifactDTO["kind"];
+    content: unknown;
+  }): Promise<ArtifactDTO> {
+    const { rows } = await this.db.query<{
+      id: string; run_id: string; kind: ArtifactDTO["kind"]; version: number; content: unknown; created_at: Date;
+    }>(
+      `insert into artifacts (project_id, run_id, kind, version, content)
+       select $1, $2, $3, coalesce(max(version), 0) + 1, $4::jsonb
+         from artifacts where project_id = $1 and kind = $3
+       returning *`,
+      [input.projectId, input.runId, input.kind, JSON.stringify(input.content)],
+    );
+    const r = rows[0]!;
+    return { id: r.id, runId: r.run_id, kind: r.kind, version: r.version, content: r.content, createdAt: r.created_at.toISOString() };
+  }
+
+  async listArtifacts(runId: string): Promise<ArtifactDTO[]> {
+    const { rows } = await this.db.query<{
+      id: string; run_id: string; kind: ArtifactDTO["kind"]; version: number; content: unknown; created_at: Date;
+    }>(
+      "select * from artifacts where run_id = $1 order by created_at asc",
+      [runId],
+    );
+    return rows.map((r) => ({
+      id: r.id, runId: r.run_id, kind: r.kind, version: r.version, content: r.content, createdAt: r.created_at.toISOString(),
+    }));
+  }
+
+  async latestArtifact(projectId: string, kind: ArtifactDTO["kind"]): Promise<ArtifactDTO | null> {
+    const { rows } = await this.db.query<{
+      id: string; run_id: string; kind: ArtifactDTO["kind"]; version: number; content: unknown; created_at: Date;
+    }>(
+      "select * from artifacts where project_id = $1 and kind = $2 order by version desc limit 1",
+      [projectId, kind],
+    );
+    const r = rows[0];
+    return r ? { id: r.id, runId: r.run_id, kind: r.kind, version: r.version, content: r.content, createdAt: r.created_at.toISOString() } : null;
+  }
+
+  // ---- approvals ----
+  async createApproval(input: {
+    runId: string;
+    kind: ApprovalDTO["kind"];
+    artifactId: string | null;
+    deadlineAt: Date;
+  }): Promise<ApprovalDTO> {
+    const { rows } = await this.db.query<{
+      id: string; run_id: string; kind: ApprovalDTO["kind"]; artifact_id: string | null;
+      decision: ApprovalDTO["decision"]; feedback: string | null; auto: boolean;
+      deadline_at: Date | null; decided_at: Date | null; created_at: Date;
+    }>(
+      `insert into approvals (run_id, kind, artifact_id, deadline_at)
+       values ($1, $2, $3, $4) returning *`,
+      [input.runId, input.kind, input.artifactId, input.deadlineAt],
+    );
+    return toApprovalDTO(rows[0]!);
+  }
+
+  async getApproval(id: string): Promise<ApprovalDTO | null> {
+    const { rows } = await this.db.query<{
+      id: string; run_id: string; kind: ApprovalDTO["kind"]; artifact_id: string | null;
+      decision: ApprovalDTO["decision"]; feedback: string | null; auto: boolean;
+      deadline_at: Date | null; decided_at: Date | null; created_at: Date;
+    }>("select * from approvals where id = $1", [id]);
+    return rows[0] ? toApprovalDTO(rows[0]) : null;
+  }
+
+  async listApprovals(runId: string): Promise<ApprovalDTO[]> {
+    const { rows } = await this.db.query<{
+      id: string; run_id: string; kind: ApprovalDTO["kind"]; artifact_id: string | null;
+      decision: ApprovalDTO["decision"]; feedback: string | null; auto: boolean;
+      deadline_at: Date | null; decided_at: Date | null; created_at: Date;
+    }>("select * from approvals where run_id = $1 order by created_at asc", [runId]);
+    return rows.map(toApprovalDTO);
+  }
+
+  /** 决策落账: 只许对未决策单落账, 重复决策返回 null (调用方给 409)。 */
+  async decideApproval(id: string, decision: "approve" | "reject", feedback: string | null, auto: boolean): Promise<ApprovalDTO | null> {
+    const { rows } = await this.db.query<{
+      id: string; run_id: string; kind: ApprovalDTO["kind"]; artifact_id: string | null;
+      decision: ApprovalDTO["decision"]; feedback: string | null; auto: boolean;
+      deadline_at: Date | null; decided_at: Date | null; created_at: Date;
+    }>(
+      `update approvals set decision = $2, feedback = $3, auto = $4, decided_at = now()
+       where id = $1 and decision is null returning *`,
+      [id, decision, feedback, auto],
+    );
+    return rows[0] ? toApprovalDTO(rows[0]) : null;
+  }
+
+  /** 已超时未决策且 run 尚未释放名额的审批单 (G1 扫描面)。 */
+  async findTimedOutApprovals(): Promise<ApprovalDTO[]> {
+    const { rows } = await this.db.query<{
+      id: string; run_id: string; kind: ApprovalDTO["kind"]; artifact_id: string | null;
+      decision: ApprovalDTO["decision"]; feedback: string | null; auto: boolean;
+      deadline_at: Date | null; decided_at: Date | null; created_at: Date;
+    }>(
+      `select a.* from approvals a join runs r on r.id = a.run_id
+       where a.decision is null and a.deadline_at is not null and a.deadline_at < now()
+         and not r.slot_released
+         and r.status in ('awaiting_prd','awaiting_spec','awaiting_destructive')`,
+    );
+    return rows.map(toApprovalDTO);
+  }
+
+  // ---- run_steps ----
+  async recordStep(input: {
+    runId: string;
+    stepKey: string;
+    agent: string;
+    kind: "llm" | "tool" | "gate";
+    status: "started" | "completed" | "failed";
+    output?: unknown;
+    errorClass?: string | null;
+  }): Promise<void> {
+    await this.db.query(
+      `insert into run_steps (run_id, step_key, agent, kind, status, output, error_class, ended_at)
+       values ($1, $2, $3, $4, $5, $6::jsonb, $7, case when $5 = 'started' then null else now() end)
+       on conflict (run_id, step_key) do update
+         set status = excluded.status, output = excluded.output,
+             error_class = excluded.error_class, ended_at = excluded.ended_at`,
+      [input.runId, input.stepKey, input.agent, input.kind, input.status,
+       input.output === undefined ? null : JSON.stringify(input.output), input.errorClass ?? null],
+    );
+  }
+}
+
+function toApprovalDTO(r: {
+  id: string; run_id: string; kind: ApprovalDTO["kind"]; artifact_id: string | null;
+  decision: ApprovalDTO["decision"]; feedback: string | null; auto: boolean;
+  deadline_at: Date | null; decided_at: Date | null; created_at: Date;
+}): ApprovalDTO {
+  return {
+    id: r.id, runId: r.run_id, kind: r.kind, artifactId: r.artifact_id,
+    decision: r.decision, feedback: r.feedback, auto: r.auto,
+    deadlineAt: r.deadline_at?.toISOString() ?? null,
+    decidedAt: r.decided_at?.toISOString() ?? null,
+    createdAt: r.created_at.toISOString(),
+  };
+}

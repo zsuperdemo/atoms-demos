@@ -13,6 +13,23 @@ export interface Settings {
   };
   db: { url: string };
   auth: { guestTtlDays: number };
+  pipeline: {
+    /** 审批点默认自动通过 (定案 2.2); 单个 run 可经请求覆盖 */
+    autoApprove: boolean;
+    /** 审批等待上限, 超时释放项目活跃名额 (定案 4.3 / G1) */
+    approvalTimeoutMs: number;
+    approvalSweepMs: number;
+  };
+  sandbox: {
+    /** 生成项目工作目录根 (子进程沙箱形态, 本批) */
+    projectsDir: string;
+    portStart: number;
+    portEnd: number;
+  };
+  llm: {
+    /** 供应商注册表键 (E1: 走注册表不硬编码); 本批只注册 fake */
+    provider: string;
+  };
   storage: {
     /** 32 字节 base64, 加密项目数据库密码 */
     masterKey: Buffer;
@@ -70,6 +87,17 @@ export function loadSettings(env: NodeJS.ProcessEnv = process.env): Settings {
     },
     db: { url: dbUrl },
     auth: { guestTtlDays: intIn(env, "GUEST_TTL_DAYS", 7, 1, 90, problems) },
+    pipeline: {
+      autoApprove: env["AUTO_APPROVE"] === "1",
+      approvalTimeoutMs: intIn(env, "APPROVAL_TIMEOUT_MS", 600_000, 1_000, 86_400_000, problems),
+      approvalSweepMs: intIn(env, "APPROVAL_SWEEP_MS", 1_000, 100, 60_000, problems),
+    },
+    sandbox: {
+      projectsDir: env["PROJECTS_DIR"] ?? "/tmp/atoms-projects",
+      portStart: intIn(env, "SANDBOX_PORT_START", 19_100, 1_024, 65_535, problems),
+      portEnd: intIn(env, "SANDBOX_PORT_END", 19_199, 1_024, 65_535, problems),
+    },
+    llm: { provider: env["LLM_PROVIDER"] ?? "fake" },
     storage: { masterKey },
   };
 
