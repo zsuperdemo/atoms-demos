@@ -21,7 +21,11 @@ providers/settings) 内的项只登记不实施, 待 B 线收尾后复核。
   check-tokens.mjs 对账检查接入 web build (防回归)。
 - Deletion Test: 别名删除后复杂性消失 (无调用方); 对账检查删除则
   漂移只能靠人工发现 — 检查保留。
-- 状态: 实施中 (第一轮首批)。
+- 状态: 已关闭 (commit 86f4dc7)。闭环: 基线 = 改动前三面实测;
+  迁移 = front matter 一行对齐 + 删 4 别名 (零调用方, 渲染面零变化);
+  复审 = var() 全量对照 used-not-defined 为空; 验证 = check-tokens
+  正例通过 + 人为漂移反例退出 1 + web typecheck 绿; 防回归 =
+  check-tokens 接入 web build 前置。
 
 ### EG-02 HMAC 实现两落点 (工具函数与公共设施面)
 - 证据: apps/server/src/lib/app-token.ts:1,4-12 内联 createHmac 与
@@ -34,7 +38,11 @@ providers/settings) 内的项只登记不实施, 待 B 线收尾后复核。
   timingSafeEqual); arch.fitness 加 R9 钉单点。
 - Deletion Test: app-token 层本身保留 (封装令牌语义, 删之扩散到两处
   调用方); 收敛的是其内部平行实现。
-- 状态: 实施中 (第一轮首批)。
+- 状态: 已关闭 (commit 见 PROGRESS)。闭环: 基线 = 改动前实现原文;
+  等价实证 = 200 组随机密钥/项目 id 令牌逐字节一致 + 1000 组校验
+  结果一致 (含截断/改大小写/空/null 反例); 验证 = arch.fitness
+  全绿 (含 R9) + server typecheck 绿 + R9 注入违规反例转红后恢复;
+  防回归 = arch.fitness R9。衔接: crypto.hmacHex 仍零调用, 归 X-06。
 
 ### EG-03 发布结果契约双定义 (API 与数据契约面)
 - 证据: 发布动作结果类型在服务端 apps/server/src/services/
