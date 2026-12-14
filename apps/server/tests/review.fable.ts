@@ -29,6 +29,8 @@ import { ProjectsRepo } from "../src/db/repositories/projects.repo.js";
 import { AppDataRepo } from "../src/db/repositories/appdata.repo.js";
 import { EventsRepo } from "../src/db/repositories/events.repo.js";
 import { runCodegen } from "../src/codegen/codegen.js";
+import { scanAppFiles } from "../src/security/scan.js";
+import { PublishService } from "../src/services/publish.service.js";
 import { DeterministicQaJudge } from "../src/agents/qa.js";
 import { loadSettings } from "../src/config/settings.js";
 
@@ -877,10 +879,98 @@ async function sectionDataPg(): Promise<void> {
   }
 }
 
+// ---------- H5 安全扫描与发布门 ----------
+async function sectionScanPublish(): Promise<void> {
+  console.log("== H5 扫描与发布 ==");
+  const SK = "sk-" + "3e623abc123def456ghi789jkl0";
+  // F6-5/F4-4: 首个匹配是占位时, 后续真密钥不得被豁免
+  {
+    const findings = scanAppFiles([{
+      path: "a.js",
+      content: `const api_key = "your-api-key-here"; const other_secret = "${"REAL" + "SECRET"}${"VALUE" + "99887766"}"; const token2 = "${SK}";`,
+    }]);
+    check("F6-5 占位在前后真密钥仍被检出 (遍历全部匹配)",
+      findings.some((f) => f.rule === "sk-key-literal"), JSON.stringify(findings.map((f) => f.rule)));
+  }
+  // F6-5: 键名含 test 字样不得豁免真密钥 (占位只对值部分判定)
+  {
+    const findings = scanAppFiles([{
+      path: "b.js",
+      content: `const test_password = "${"Real" + "Pass"}${"word" + "123456"}";`,
+    }]);
+    check("F6-5 键名含 test 不豁免真口令赋值",
+      findings.some((f) => f.rule === "secret-assignment"), JSON.stringify(findings));
+  }
+  // F6-6: 带引号键名 / 反引号值 / TS 标注 / Bearer / 连接串口令
+  {
+    const findings = scanAppFiles([
+      { path: "c.json", content: JSON.stringify({ "api_key": "Zx9Qw8Er7Ty6Ui5Op4As3D" }) },
+      { path: "d.ts", content: "const password: string = `Xk9mQ2wEr8TyUiOp23`;" },
+      { path: "e.js", content: `const h = "Authorization: Bearer abcdef0123456789ABCDEF";` },
+      { path: "f.js", content: `const url = "postgres://svc:S3cretPass@db.internal:5432/app";` },
+    ]);
+    const rules = new Set(findings.map((f) => f.rule));
+    check("F6-6 引号键名赋值命中", findings.some((f) => f.file === "c.json" && f.rule === "secret-assignment"), JSON.stringify(findings));
+    check("F6-6 TS 标注+反引号赋值命中", findings.some((f) => f.file === "d.ts" && f.rule === "secret-assignment"), JSON.stringify(findings));
+    check("F6-6 Bearer 字面量命中", rules.has("bearer-literal"), JSON.stringify(findings.map((f) => f.rule)));
+    check("F6-6 连接串口令命中", rules.has("connection-string-password"), JSON.stringify(findings.map((f) => f.rule)));
+  }
+  // F6-7: snippet 脱敏 — 任何发现的 snippet 不得含密钥本体
+  {
+    const findings = scanAppFiles([{ path: "g.js", content: `const k = "${SK}";` }]);
+    check("F6-7 snippet 不含密钥本体",
+      findings.length > 0 && findings.every((f) => !f.snippet.includes(SK.slice(4))),
+      JSON.stringify(findings));
+  }
+  // F4-2/F4-3: 发布只许最新版; 取证不完整 fail-closed
+  {
+    const wd = await mkdtemp(path.join(tmpdir(), "atoms-review-pub-"));
+    const appDir = path.join(wd, "app");
+    await mkdir(appDir, { recursive: true });
+    await writeFile(path.join(appDir, "index.js"), "console.log('ok')", "utf8");
+    const versions = [
+      { no: 1, summary: "v1", branch: null, testResult: null, previewUrl: "http://x/1", commitSha: "s1", runId: null, anchorMessageId: null, createdAt: "" },
+      { no: 2, summary: "v2", branch: null, testResult: null, previewUrl: "http://x/2", commitSha: "s2", runId: null, anchorMessageId: null, createdAt: "" },
+    ];
+    const scans: unknown[] = [];
+    const published: number[] = [];
+    const appData = {
+      latestVersion: async () => versions[1],
+      getVersion: async (_p: string, no: number) => versions.find((v) => v.no === no) ?? null,
+      recordSecurityScan: async (input: unknown) => { scans.push(input); return "scan-1"; },
+      listSecurityScans: async () => [],
+      publishVersion: async (_p: string, no: number) => { published.push(no); },
+    };
+    const pub = new PublishService({
+      appData: appData as never,
+      events: { append: async () => ({}) } as never,
+      bus: { publish: () => undefined } as never,
+      sandbox: { workdirFor: () => wd } as never,
+    });
+    let code: string | null = null;
+    try {
+      await pub.publish("proj", { versionNo: 1 });
+    } catch (e) {
+      code = e instanceof AppError ? e.code : "OTHER";
+    }
+    check("F4-2 发布旧版本被拒 (CONFLICT_VERSION)", code === "CONFLICT_VERSION", `code=${code}`);
+    const ok = await pub.publish("proj", { versionNo: 2 });
+    check("F4-2 发布最新版成功", ok.status === "live" && published.join() === "2", JSON.stringify(ok));
+    // 取证不完整: 放一个超限大文件, confirmAnyway 也不得放行
+    await writeFile(path.join(appDir, "big.js"), "x".repeat(600 * 1024), "utf8");
+    const blocked = await pub.publish("proj", { confirmAnyway: true });
+    check("F4-3 取证不完整时 confirmAnyway 仍拦截",
+      blocked.status === "blocked" && blocked.findings.some((f) => f.rule === "scan-incomplete"),
+      JSON.stringify(blocked.findings.map((f) => f.rule)));
+    await rm(wd, { recursive: true, force: true });
+  }
+}
+
 async function main(): Promise<void> {
   await sectionRunner();
   await sectionBusProbes();
   await sectionSandboxGit();
+  await sectionScanPublish();
   await sectionDataPg();
   console.log(failures === 0 ? "\nREVIEW FABLE ALL GREEN" : `\nREVIEW FABLE FAILURES: ${failures}`);
   process.exit(failures === 0 ? 0 : 1);

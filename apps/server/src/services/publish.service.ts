@@ -15,34 +15,62 @@ export interface PublishDeps {
 }
 
 const SKIP_EXTS = new Set([".png", ".jpg", ".jpeg", ".gif", ".ico", ".pdf", ".zip", ".woff", ".woff2"]);
+const SKIP_DIRS = new Set([".git", "node_modules"]);
 const MAX_FILE_BYTES = 512 * 1024;
 const MAX_FILES = 200;
 
-/** 收集生成应用文本文件 (相对 app 目录路径), 供安全扫描取证。 */
-async function collectAppFiles(appDir: string): Promise<{ path: string; content: string }[]> {
+/**
+ * 收集生成应用文本文件 (相对 app 目录路径), 供安全扫描取证。
+ * 审查 F4-3: 取证不完整必须显式上报 — 旧实现把目录读失败、超限跳过、
+ * 数量截断、单文件读失败全部静默, 扫描在残缺证据上给出「无发现」放行
+ * (fail-open)。incomplete 列出每项缺口, 调用方按 fail-closed 处置;
+ * .git/node_modules 不是应用源码, 跳过并单列口径 (不计入缺口)。
+ */
+async function collectAppFiles(
+  appDir: string,
+): Promise<{ files: { path: string; content: string }[]; incomplete: string[] }> {
   const out: { path: string; content: string }[] = [];
+  const incomplete: string[] = [];
   async function walk(dir: string): Promise<void> {
     if (out.length >= MAX_FILES) return;
     let entries;
     try {
       entries = await readdir(dir, { withFileTypes: true });
     } catch {
+      incomplete.push(`目录不可读: ${path.relative(appDir, dir) || "."}`);
       return;
     }
     for (const e of entries) {
       const full = path.join(dir, e.name);
-      if (e.isDirectory()) await walk(full);
-      else if (e.isFile()) {
+      if (e.isDirectory()) {
+        if (SKIP_DIRS.has(e.name)) continue;
+        await walk(full);
+      } else if (e.isFile()) {
         if (SKIP_EXTS.has(path.extname(e.name).toLowerCase())) continue;
+        if (out.length >= MAX_FILES) {
+          incomplete.push(`文件数超过扫描上限 ${MAX_FILES}, 其余文件未扫描`);
+          return;
+        }
         const st = await stat(full).catch(() => null);
-        if (!st || st.size > MAX_FILE_BYTES) continue;
-        const content = await readFile(full, "utf8").catch(() => "");
+        if (!st) {
+          incomplete.push(`文件不可读: ${path.relative(appDir, full)}`);
+          continue;
+        }
+        if (st.size > MAX_FILE_BYTES) {
+          incomplete.push(`文件超过扫描上限未扫描: ${path.relative(appDir, full)}`);
+          continue;
+        }
+        const content = await readFile(full, "utf8").catch(() => null);
+        if (content === null) {
+          incomplete.push(`文件读取失败: ${path.relative(appDir, full)}`);
+          continue;
+        }
         out.push({ path: path.relative(appDir, full), content });
       }
     }
   }
   await walk(appDir);
-  return out;
+  return { files: out, incomplete };
 }
 
 /**
@@ -64,16 +92,26 @@ export class PublishService {
     projectId: string,
     opts: { versionNo?: number; confirmAnyway?: boolean },
   ): Promise<PublishResultDTO> {
-    const version = opts.versionNo !== undefined
-      ? await this.deps.appData.getVersion(projectId, opts.versionNo)
-      : await this.deps.appData.latestVersion(projectId);
+    // 审查 F4-2: 扫描对象恒为当前 workdir (即最新版本的代码面), 与任意
+    // 历史 versionNo 无绑定 — 发布旧版本号会把新代码的扫描结论贴到旧版
+    // 头上并将其标 live。故只许发布最新版本, 指定旧号直接拒绝。
+    const version = await this.deps.appData.latestVersion(projectId);
     if (!version) throw new AppError("NOT_FOUND", "项目尚无可发布的版本");
+    if (opts.versionNo !== undefined && opts.versionNo !== version.no) {
+      throw new AppError("CONFLICT_VERSION", `只能发布最新版本 (当前最新为第 ${version.no} 版); 扫描对象为当前代码面, 与旧版本不对应`);
+    }
 
     const appDir = path.join(this.deps.sandbox.workdirFor(projectId), "app");
-    const files = await collectAppFiles(appDir);
+    const { files, incomplete } = await collectAppFiles(appDir);
     const findings = scanAppFiles(files);
+    // 审查 F4-3: 取证不完整与有发现同级拦截 (fail-closed): 缺口以
+    // scan-incomplete 发现形态呈现, confirmAnyway 亦不可越过 — 证据
+    // 不全时不许人工放行, 先补齐可扫描面。
+    for (const gap of incomplete) {
+      findings.push({ file: "(scan)", rule: "scan-incomplete", snippet: gap });
+    }
 
-    if (findings.length > 0 && !opts.confirmAnyway) {
+    if (findings.length > 0 && (!opts.confirmAnyway || incomplete.length > 0)) {
       const scanId = await this.deps.appData.recordSecurityScan({
         projectId, versionNo: version.no, findings, decision: "blocked",
       });
