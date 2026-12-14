@@ -244,7 +244,8 @@ export class DeterministicFakeProvider implements LLMProviderPort {
 <div class="wrap">
 <form id="f" class="card">
 ${inputs}
-  <button type="submit">新增${entity.label}</button>
+  <button type="submit" id="submitBtn">新增${entity.label}</button>
+  <button type="button" id="cancelEdit" class="secondary" style="display:none">取消编辑</button>
 </form>
 <div class="card table-card">
 <table>
@@ -287,14 +288,37 @@ async function load() {
       tr.appendChild(td);
     }
     const ops = document.createElement("td");
+    const edit = document.createElement("button");
+    edit.className = "secondary"; edit.textContent = "编辑";
+    edit.onclick = () => { startEdit(row); };
+    ops.appendChild(edit);
     const del = document.createElement("button");
     del.className = "secondary"; del.textContent = "删除";
-    del.onclick = async () => { await fetch("/api/items/" + row.id, { method: "DELETE" }); await load(); };
+    del.onclick = async () => { await fetch("/api/items/" + row.id, { method: "DELETE" }); if (editingId === row.id) { form.reset(); resetEdit(); } await load(); };
     ops.appendChild(del);
     tr.appendChild(ops);
     rowsEl.appendChild(tr);
   }
 }
+function startEdit(row) {
+  editingId = row.id;
+  for (const name of FIELDS) {
+    const el = form.elements[name];
+    if (!el) continue;
+    if (el.type === "checkbox") el.checked = !!row[name];
+    else el.value = row[name] === null || row[name] === undefined ? "" : String(row[name]);
+  }
+  document.getElementById("submitBtn").textContent = "保存修改";
+  document.getElementById("cancelEdit").style.display = "";
+  const first = form.querySelector("input, select, textarea");
+  if (first) first.focus();
+}
+function resetEdit() {
+  editingId = null;
+  document.getElementById("submitBtn").textContent = "新增${entity.label}";
+  document.getElementById("cancelEdit").style.display = "none";
+}
+document.getElementById("cancelEdit").addEventListener("click", () => { form.reset(); resetEdit(); });
 form.addEventListener("submit", async (ev) => {
   ev.preventDefault();
   const data = {};
@@ -304,9 +328,10 @@ form.addEventListener("submit", async (ev) => {
     else if (el.type === "number") data[name] = el.value === "" ? null : Number(el.value);
     else data[name] = el.value === "" ? null : el.value;
   }
-  const res = await fetch("/api/items", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(data) });
+  const res = await fetch(editingId ? "/api/items/" + editingId : "/api/items", { method: editingId ? "PUT" : "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(data) });
   if (!res.ok) { alert("保存失败"); return; }
   form.reset();
+  resetEdit();
   await load();
 });
 load();
