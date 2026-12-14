@@ -1,0 +1,121 @@
+* { box-sizing: border-box; }
+html, body, #root { height: 100%; }
+body {
+  margin: 0;
+  font-family: var(--font-sans);
+  font-size: var(--text-body);
+  color: var(--ink);
+  background: var(--surface);
+}
+button {
+  font: inherit;
+  height: var(--control-h);
+  padding: 0 var(--space-4);
+  border-radius: var(--radius-2);
+  border: 1px solid var(--outline-variant);
+  background: var(--surface-raised);
+  color: var(--ink);
+  cursor: pointer;
+}
+button.primary {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: #fff;
+  font-weight: 500;
+}
+button:focus-visible, input:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 1px;
+}
+input {
+  font: inherit;
+  height: var(--control-h);
+  padding: 0 var(--space-3);
+  border-radius: var(--radius-2);
+  border: 1px solid var(--outline-variant);
+  background: var(--surface-raised);
+  color: var(--ink);
+}
+.mono { font-family: var(--font-mono); }
+.muted { color: var(--ink-2); }
+.small { font-size: var(--text-body-sm); }
+.label { font-size: var(--text-label); color: var(--ink-3); }
+.error-text { color: var(--error); font-size: var(--text-body-sm); }
+
+.login-wrap {
+  min-height: 100%;
+  display: grid;
+  place-items: center;
+  padding: var(--space-6);
+}
+.login-card {
+  width: 360px;
+  background: var(--surface-raised);
+  box-shadow: var(--raised-ring);
+  border-radius: var(--radius-4);
+  padding: var(--space-8);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+.login-card h1 { font-size: var(--text-h1); font-weight: 600; margin: 0; }
+.login-card form { display: flex; flex-direction: column; gap: var(--space-3); }
+.divider { border-top: 1px solid var(--outline-variant); }
+
+.page { max-width: 960px; margin: 0 auto; padding: var(--space-8) var(--space-6); }
+.page-head {
+  display: flex; align-items: baseline; justify-content: space-between;
+  margin-bottom: var(--space-6);
+}
+.page-head h1 { font-size: var(--text-h1); font-weight: 600; margin: 0; }
+.empty {
+  border: 1px dashed var(--outline-variant);
+  border-radius: var(--radius-4);
+  padding: var(--space-12);
+  text-align: center;
+  color: var(--ink-2);
+  background: var(--surface-raised);
+}
+.create-row { display: flex; gap: var(--space-2); margin-bottom: var(--space-6); }
+.create-row input { flex: 1; }
+.project-row {
+  display: flex; align-items: center; justify-content: space-between;
+  height: var(--row-h);
+  padding: 0 var(--space-4);
+  background: var(--surface-raised);
+  box-shadow: var(--raised-ring);
+  border-radius: var(--radius-2);
+  margin-bottom: var(--space-2);
+  cursor: pointer;
+  border: 0; width: 100%; text-align: left;
+}
+.project-row:hover { background: var(--primary-container); }
+
+/* 工作区静态骨架 (P0): 三栏 + 左缘阶段刻度 (签名时刻 SM-D1 的静态形态) */
+.workspace {
+  display: grid;
+  grid-template-columns: 300px 1fr 380px;
+  height: 100vh;
+}
+.ws-col { border-right: 1px solid var(--outline-variant); overflow: auto; padding: var(--space-4); }
+.ws-col:last-child { border-right: 0; }
+.stage-scale { list-style: none; margin: var(--space-4) 0; padding: 0; }
+.stage-scale li {
+  display: flex; gap: var(--space-3); align-items: baseline;
+  padding: var(--space-2) 0;
+  border-left: 2px solid var(--outline-variant);
+  padding-left: var(--space-3);
+  color: var(--ink-3);
+  font-size: var(--text-body-sm);
+}
+.stage-scale li.active { border-left-color: var(--warning); color: var(--ink); }
+.ws-preview {
+  background: var(--surface-sunken);
+  border-radius: var(--radius-3);
+  height: 320px;
+  display: grid; place-items: center;
+  color: var(--ink-3);
+}
+@media (prefers-reduced-motion: reduce) {
+  * { animation: none !important; transition: none !important; }
+}

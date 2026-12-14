@@ -1,0 +1,45 @@
+/* calm-workbench 静场工作台 token (v4 定案 5.1; 预设原值, 待渲染验收后转定稿)
+   姿态 sovereign / Operate / software; 高密度档; 动效最低档。 */
+:root {
+  --primary: #13524e;
+  --primary-container: #dcebe8;
+  --error: #a13a2e;
+  --warning: #835417;
+  --surface: #f5f7f6;
+  --surface-raised: #ffffff;
+  --surface-sunken: #ecf0ef;
+  --neutral: #e8eceb;
+  --outline-variant: #d8dedd;
+  --ink: #17201e;
+  --ink-2: #43514d;
+  --ink-3: #63736e;
+
+  --font-sans: "IBM Plex Sans", "Noto Sans SC", -apple-system, "Segoe UI", sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, monospace;
+
+  --text-label: 12px;
+  --text-body-sm: 13px;
+  --text-body: 14px;
+  --text-h2: 16px;
+  --text-h1: 24px;
+
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-12: 48px;
+
+  --radius-0: 0;
+  --radius-1: 2px;
+  --radius-2: 4px;
+  --radius-3: 6px;
+  --radius-4: 8px;
+  --radius-full: 9999px;
+
+  --row-h: 40px;
+  --control-h: 32px;
+  --touch: 44px;
+  --raised-ring: 0 0 0 1px var(--outline-variant);
+}
