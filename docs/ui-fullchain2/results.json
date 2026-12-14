@@ -2,7 +2,7 @@
   {
     "id": "SMK01",
     "result": "pass",
-    "detail": "金路走通 (生成完成=true, 预览新增=true, 发布=true); 分段ms={\"stackReadyMs\":2862,\"homeMs\":612,\"generateMs\":4430,\"previewMs\":427,\"publishMs\":1229,\"totalMs\":6698}",
+    "detail": "金路走通 (生成完成=true, 预览新增=true, 发布=true); 分段ms={\"stackReadyMs\":3147,\"homeMs\":621,\"generateMs\":2875,\"previewMs\":428,\"publishMs\":1257,\"totalMs\":5181}",
     "shot": "shots/S-smoke-done.png"
   },
   {
@@ -112,7 +112,7 @@
   {
     "id": "M07",
     "result": "pass",
-    "detail": "确认方案后构建推进至完成 (途经动手搭建=true)"
+    "detail": "确认方案后构建推进至完成 (途经动手搭建=false)"
   },
   {
     "id": "M08",
@@ -348,7 +348,7 @@
   {
     "id": "X03",
     "result": "pass",
-    "detail": "生成中 (Bob 正在定搭建方案) 刷新后恢复并完成, 时间线 30 条, 当前 headline=做好了",
+    "detail": "生成中 (排队等待开始) 刷新后恢复并完成, 时间线 30 条, 当前 headline=做好了",
     "shot": "shots/J-reload.png"
   },
   {
@@ -360,7 +360,7 @@
   {
     "id": "N02",
     "result": "pass",
-    "detail": "进度条目: 时间线活捕=true (样例「A Alex 正在动手搭建 · 已生成约 3,537 字 刚刚」), 同时可见峰值=1 (折叠上限内), 详细记录含 step.progress=true, 全程完成=true",
+    "detail": "进度条目: 时间线活捕=true (样例「B Bob 正在安排数据怎么存放 · 已生成约 938 字 刚刚」), 同时可见峰值=3 (折叠上限内), 详细记录含 step.progress=true, 全程完成=true",
     "shot": "shots/N-streaming.png"
   },
   {
@@ -378,7 +378,7 @@
   {
     "id": "N01",
     "result": "pass",
-    "detail": "页眉原文「访客 · 今天的使用量约 ¥0.00 · 有 1 个正在生成」: 进行中呈现=true, 金额格式 (今天的使用量约 ¥X.XX)=true",
+    "detail": "页眉原文「访客 · 今天的使用量约 ¥0.00 · 有 3 个正在生成」: 进行中呈现=true, 金额格式 (今天的使用量约 ¥X.XX)=true",
     "shot": "shots/N-usage.png"
   },
   {
