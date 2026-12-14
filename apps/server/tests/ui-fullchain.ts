@@ -14,13 +14,15 @@ import { runMigrations } from "../src/db/migrate.js";
 const execFileP = promisify(execFile);
 const PG_BIN = "/opt/atoms-pg/native/bin";
 const PG_PORT = 55441;
-const DATA_DIR = "/tmp/atoms-pg-data-uifull";
+// scratch 迁盘面目录: /tmp 为 512MB tmpfs 且多线共用, 曾因写满触发 PG PANIC (run5/run8 环境面根因)
+const SCRATCH = "/home/hatch/workspace/.scratch-uifull";
+const DATA_DIR = `${SCRATCH}/pgdata`;
 const HTTP_PORT = 8080;
 const WEB_PORT = 5173;
 const CDP_PORT = 9223;
 const BASE = `http://127.0.0.1:${HTTP_PORT}`;
 const WEB = `http://localhost:${WEB_PORT}`;
-const PROJECTS_DIR = "/tmp/atoms-projects-uifull";
+const PROJECTS_DIR = `${SCRATCH}/projects`;
 const DB_URL = `postgres://postgres@127.0.0.1:${PG_PORT}/atoms_ui`;
 const ROOT = new URL("../../..", import.meta.url).pathname; // 仓库根
 const SHOTS = `${ROOT}docs/ui-fullchain/shots`;
@@ -490,7 +492,7 @@ async function scenarioIterateRollback(): Promise<void> {
   await sleep(800);
   await clickTextRetry("回到这一版");
   const hasV3 = await waitText("第 3 版", 60000);
-  const anchor = (await bodyText()).includes("已回滚到版本");
+  const anchor = (await bodyText()).includes("已经回到第") && (await bodyText()).includes("版了");
   await record("R06", hasV3 && anchor, `回滚后新增 restore 版本行 (对话锚点=${anchor})`, await shot("C-rollback"));
   // R07 回滚点再迭代
   const okV4 = await iterate("在待办应用里新增一个优先级字段 priority, 类型整数, 展示名 优先级");
@@ -552,6 +554,7 @@ async function scenarioPublishBlocked(): Promise<void> {
     const s = appS;
     await setField("input[name='item']", "午餐", s);
     await setField("input[name='amount']", "25.5", s);
+    await setField("input[name='category']", "餐饮", s);
     await setField("input[name='spent_on']", "2026-12-15", s);
     await cdp.ev<boolean>("(() => { const b = document.querySelector('form button[type=submit]'); if (b) { b.click(); return true; } return false; })()", s);
     const rowOk = await waitText("午餐", 20000, s);
@@ -838,6 +841,8 @@ async function main(): Promise<void> {
   } catch { /* 首轮无既有结果 */ }
   await rm(DATA_DIR, { recursive: true, force: true });
   await rm(PROJECTS_DIR, { recursive: true, force: true });
+  await mkdir(SCRATCH, { recursive: true });
+  await execFileP("chown", ["atomspg:atomspg", SCRATCH]).catch(() => undefined);
   await mkdir(DATA_DIR, { recursive: true });
   await mkdir(SHOTS, { recursive: true });
   await mkdir("/tmp/uifull-fixtures", { recursive: true });
@@ -846,7 +851,7 @@ async function main(): Promise<void> {
   await execFileP("chown", ["-R", "atomspg:atomspg", DATA_DIR]);
   const asPg = (bin: string, args: string[]) => execFileP("runuser", ["-u", "atomspg", "--", bin, ...args]);
   await asPg(`${PG_BIN}/initdb`, ["-D", DATA_DIR, "-U", "postgres", "--auth=trust", "--no-instructions"]);
-  await asPg(`${PG_BIN}/pg_ctl`, ["-D", DATA_DIR, "-o", `-p ${PG_PORT} -k /tmp`, "-l", "/tmp/atoms-pg-uifull.log", "start"]);
+  await asPg(`${PG_BIN}/pg_ctl`, ["-D", DATA_DIR, "-o", `-p ${PG_PORT} -k /tmp`, "-l", `${SCRATCH}/pg.log`, "start"]);
   const admin = new Client({ connectionString: `postgres://postgres@127.0.0.1:${PG_PORT}/postgres` });
   await admin.connect();
   await admin.query("create database atoms_ui");
@@ -877,7 +882,7 @@ async function main(): Promise<void> {
     }, "server");
     spawnBg(`${ROOT}apps/web/node_modules/.bin/vite`, ["--port", String(WEB_PORT), "--strictPort"], `${ROOT}apps/web`, {}, "vite");
     spawnBg(CHROME, ["--remote-debugging-port=" + CDP_PORT, "--remote-debugging-address=127.0.0.1",
-      "--no-sandbox", "--disable-gpu", "--window-size=1440,900", "--user-data-dir=/tmp/uifull-chrome",
+      "--no-sandbox", "--disable-gpu", "--window-size=1440,900", `--user-data-dir=${SCRATCH}/chrome`,
       "about:blank"], "/tmp", {}, "chrome");
 
     let healthy = false;
