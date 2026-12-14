@@ -1,0 +1,108 @@
+import { Hono, type Context } from "hono";
+import { getCookie, setCookie, deleteCookie } from "hono/cookie";
+import { randomUUID } from "node:crypto";
+import { AppError, type ErrorBody } from "@atoms/shared";
+import type { Settings } from "../config/settings.js";
+import type { AuthService, SessionContext } from "../services/auth.service.js";
+import type { ProjectsService } from "../services/projects.service.js";
+import { checkDb, type Db } from "../db/pool.js";
+import { authRoutes } from "./routes/auth.routes.js";
+import { projectRoutes } from "./routes/projects.routes.js";
+
+export interface AppDeps {
+  settings: Settings;
+  db: Db;
+  auth: AuthService;
+  projects: ProjectsService;
+}
+
+export interface AppEnv {
+  Variables: {
+    requestId: string;
+    session: SessionContext | null;
+  };
+}
+
+export type AppContext = Context<AppEnv>;
+
+export function createApp(deps: AppDeps) {
+  const app = new Hono<AppEnv>();
+  const { settings } = deps;
+
+  app.use("*", async (c, next) => {
+    c.set("requestId", randomUUID());
+    c.set("session", null);
+    const token = getCookie(c, settings.server.cookieName);
+    if (token) {
+      const session = await deps.auth.resolveSession(token);
+      if (session) c.set("session", session);
+    }
+    await next();
+  });
+
+  // CSRF (选型: 同步令牌 + Origin 同源校验双检, v3 第十二章口径)。
+  // 写操作 (非 GET) 且已有会话时: Origin 存在必须同源; 非认证入口必须带
+  // X-Atoms-CSRF 且与会话派生令牌匹配。认证入口 (login/register/guest)
+  // 在发会话前没有令牌, 只走同源校验。
+  app.use("/api/*", async (c, next) => {
+    if (c.req.method === "GET" || c.req.method === "HEAD") return next();
+    const session = c.get("session");
+    if (!session) return next(); // 未登录写请求由路由 requireSession 统一 401
+    const origin = c.req.header("origin");
+    if (origin) {
+      const u = new URL(c.req.url);
+      const expected = settings.server.publicOrigin ?? `${u.protocol}//${u.host}`;
+      if (origin !== expected) throw new AppError("FORBIDDEN", "Origin 校验失败");
+    }
+    const isAuthEntry = c.req.path.startsWith("/api/auth/");
+    if (!isAuthEntry && !deps.auth.verifyCsrf(session, c.req.header("x-atoms-csrf") ?? null)) {
+      throw new AppError("FORBIDDEN", "CSRF 令牌校验失败");
+    }
+    return next();
+  });
+
+  app.get("/healthz", (c) => c.json({ status: "ok" }));
+  app.get("/readyz", async (c) => {
+    const dbOk = await checkDb(deps.db);
+    if (!dbOk) return c.json({ status: "not_ready", db: false }, 503);
+    return c.json({ status: "ready", db: true });
+  });
+
+  app.route("/api/auth", authRoutes(deps));
+  app.route("/api", projectRoutes(deps));
+
+  app.onError((e, c) => {
+    const requestId = c.get("requestId") ?? "unknown";
+    if (e instanceof AppError) {
+      const body: ErrorBody = {
+        error: { code: e.code, message: e.message, details: e.details, requestId },
+      };
+      return c.json(body, e.http as never);
+    }
+    console.error(`[${requestId}] unhandled`, e);
+    const body: ErrorBody = { error: { code: "INTERNAL", message: "内部错误", requestId } };
+    return c.json(body, 500);
+  });
+
+  return app;
+}
+
+export function setSessionCookie(c: AppContext, settings: Settings, token: string) {
+  setCookie(c, settings.server.cookieName, token, {
+    httpOnly: true,
+    secure: settings.server.cookieSecure,
+    sameSite: "Lax",
+    path: "/",
+    maxAge: settings.server.sessionTtlDays * 86400,
+  });
+}
+
+export function clearSessionCookie(c: AppContext, settings: Settings) {
+  deleteCookie(c, settings.server.cookieName, { path: "/" });
+}
+
+export function requireSession(c: AppContext): SessionContext {
+  const session = c.get("session");
+  if (!session) throw new AppError("UNAUTHENTICATED", "未登录或会话已过期");
+  return session;
+}

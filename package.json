@@ -1,0 +1,24 @@
+{
+  "name": "atoms-demo",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@10.28.0",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "dev": "pnpm -r --parallel run dev",
+    "build": "pnpm -r run build",
+    "typecheck": "pnpm -r run typecheck",
+    "db:migrate": "pnpm --filter @atoms/server run db:migrate",
+    "test:integration": "pnpm --filter @atoms/server run test:integration"
+  },
+  "pnpm": {
+    "onlyBuiltDependencies": [
+      "argon2",
+      "embedded-postgres",
+      "esbuild"
+    ]
+  }
+}
