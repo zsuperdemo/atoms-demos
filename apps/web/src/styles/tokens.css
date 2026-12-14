@@ -27,6 +27,12 @@
   --ink-3: #5c665f;
   --muted: #5c665f;
   --error: #a62b1f;
+  /* 语义状态色 (DESIGN.md 语义色组; 与图标+文字并用, 不单独承载含义) */
+  --status-success: #2e7d46;
+  --status-progress: #13524e;
+  --status-warning: #9a5200;
+  --status-error: #a62b1f;
+  --status-neutral: #5c665f;
   --on-error: #ffffff;
   --error-container: #f9e8e4;
   --success: #2e7d46;

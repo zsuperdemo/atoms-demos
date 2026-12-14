@@ -167,32 +167,61 @@ components:
 
 ## Colors
 
-配比依据: 中性与纸面约占九成 (neutral + surface 家族), 深青主色约 3% (栏面、标题、激活态), 琥珀强调不超过 2% (主动作按钮、点亮状态、成功徽记), 错误色只在失败徽记出现。面积真源在 front matter 的 color-area 段。
-逐 token 用途:
-- primary: 深青品牌锚 — 栏面标题、激活态、链接、阶段刻度已完成段。
-- on-primary: primary 填充上的文字 (深青按钮与徽记)。
-- primary-container: 深青浅容器 — 选中态底、智能体分组底、刻度底槽。
-- on-primary-container: primary-container 上的文字。
-- secondary: 次级深青灰 — 次要标题与图标, 不单独成面。
-- tertiary: 暖琥珀填充 — 全站唯一主动作按钮、完成点亮边、成功徽记底。填充值。
-- on-tertiary: tertiary 填充上的深棕文字 (亮琥珀配深字, 保证对比)。
-- accent-text-light: 浅底上的琥珀文字值 — 链接级强调、「最新」徽记文字、主按钮 hover 底色。
-- accent-text-dark: 深底上的琥珀文字值 — 深青栏面上的强调字与光点。
-- neutral: 暖纸面页底 — 项目页与工作区主区背景。
-- surface: 卡片下层与分区底 — 对话区、时间线区背景。
-- surface-raised: 抬升面 — 卡片、输入框、设备框内页。
-- surface-sunken: 沉降面 — 详细记录区、代码与原始记录底。
-- outline: 结构描边 — 卡片外缘、输入框边 (三级边界中最明确一级)。
-- outline-variant: 弱分隔线 — 列表行间、卡内分区。
-- inverse-surface: 深青暗面 — 工作区左栏整栏、设备框描边。
-- on-inverse: inverse-surface 上的文字。
-- on-surface: 正文主文字。
-- on-surface-muted: 次级文字 — 时间、说明、占位提示。
-- error: 失败与危险状态 — 失败徽记、被拦截提示。
-- on-error: error 填充上的文字。
+配比依据 (60-30-10 构成, 面积真源在 front matter 的 color-area 段, 本段只登记构成与理由):
+| 构成 | 目标 | 本项目登记值 | 承担 token |
+| --- | --- | --- | --- |
+| 主导面 | 60% | 64% | neutral 暖纸面 + surface 分区底 |
+| 辅助面 | 30% | 30.5% | surface-raised 卡面 + inverse-surface 深青栏面 + surface-sunken + primary-container |
+| 强调面 | 10% | 5.5% | primary 填充 3% + tertiary 琥珀 2% + error 0.5% |
+强调面低于 10% 是有意登记: Operate 面执行「填充色每屏只标一个主动作」(better-colors), 且有 Raycast 先例 (其界面约 98% 无彩色, 强调色只作标点); 不许为凑 10% 扩大琥珀面积。
+冷暖平衡: 暖侧 = 纸面中性 (OKLCH 色相 84–89°) 与琥珀 (58–73°); 冷侧 = 深青主色 (188°) 与深青暗面; 暖底冷锚的对比构成全站色彩关系, 中性面不偏蓝灰 (与 Linear 2024 改版「向暖灰移」的方向一致)。
+明度阶梯 (中性 ramp, OKLCH L 实测; 每步有角色, 浅端步距细于中段 — better-colors 阶梯口径; 结构对照 Vercel Geist 灰阶的「每步一角色」: 100 默认底 / 200 悬停底 / 400 默认边 / 900 次级字 / 1000 主字, vercel.com/geist/colors 官方页 2026-12-14 查证):
+| 台阶 | 值 | OKLCH L | 角色 |
+| --- | --- | --- | --- |
+| surface-raised | #FFFFFF | 1.000 | 卡面、输入面 (最高台阶) |
+| surface | #FBF9F4 | 0.982 | 分区底 |
+| neutral | #F6F2EA | 0.962 | 页底 |
+| surface-sunken | #EFEADE | 0.938 | 沉降面、详细记录底 |
+| outline-variant | #E3DDCF | 0.897 | 弱分隔线 |
+| outline | #C9C2B2 | 0.815 | 结构描边 |
+| on-surface-muted | #5C665F | 0.499 | 次级文字 |
+| on-surface | #1C2422 | 0.252 | 正文 |
+| inverse-surface | #0D3532 | 0.300 | 深青暗面 (独立暗台阶, 不与浅阶梯混排) |
+逐 token 用途与出处 (出处为公开设计系统取值或公开拆解记录, 查证于 2026-12-14):
+- primary: 深青品牌锚 — 栏面标题、激活态、链接、阶段已完成段。出处: 与 Notion 语义 teal #0F7B6C (OKLCH H 180.0°) 同色相带 (本值 H 188.7°, 差 8.7°), 明度压低一档至 L 0.399 以承载白字 (实测对比 8.96:1); 角色结构对照 Geist teal 阶梯的实心填充步。
+- on-primary: primary 填充上的文字。出处: Geist「实心高对比填充配白字」的通用口径。
+- primary-container: 深青浅容器 — 选中态底、用户消息气泡、刻度底槽。出处: 由 primary 同色相同源派生 (微染路线)。
+- on-primary-container: primary-container 上的文字。出处: 同上派生。
+- secondary: 次级深青灰 — 次要标题与图标, 不单独成面。出处: primary 色相带内的降饱和步。
+- tertiary: 暖琥珀填充 — 全站唯一主动作按钮、完成点亮边、成功徽记底。填充值。出处: 位于 Notion 警告橙 #D9730D (H 55.7° / L 0.659) 与 Raycast 黄 #FFBC33 (H 80.1° / L 0.836) 之间的暖琥珀带中段 (本值 H 68.6° / L 0.733), 取「需要注意、请行动」的语义带, 不取两家品牌值本身。
+- on-tertiary: tertiary 填充上的深棕文字 (亮琥珀配深字, 实测对比 7.04:1)。出处: 对照 Raycast 强调填充的配字口径反面 — 其 #FF6363 配白字仅约 3:1, 本项目改深字保对比。
+- accent-text-light: 浅底上的琥珀文字值 — 「最新」徽记文字、主按钮 hover 底。出处: H 58.2° 与 Notion 警告橙同带 (差 2.5°), L 0.515 落入状态带 (见语义色组)。
+- accent-text-dark: 深底上的琥珀文字值 — 深青栏面上的强调字与呼吸光点。出处: H 73.3° 近 Raycast 黄带, L 0.805 保证深底对比 (对 inverse-surface 实测约 7:1)。
+- neutral: 暖纸面页底。出处: 与 Notion 暖中性同族 — 其页底 #F7F6F3 / 块底 #F1F1EF (L 0.958) 同为暖灰 (H 约 90°), 本值 H 84.6° / L 0.962, 暖度略增以配深青。
+- surface: 卡片下层与分区底。出处: 同 Notion 暖中性族, 位于其白面与页底之间的一步。
+- surface-raised: 抬升面 — 卡片、输入框、设备框内页。出处: 各参照面共同的最高台阶 (纯白)。
+- surface-sunken: 沉降面 — 详细记录区底。出处: 对照 Notion 块底 #F1F1EF 的角色, 明度再降一步与页底拉开。
+- outline: 结构描边 (三级边界中最明确一级)。出处: 角色对照 Geist gray 400「默认边」步。
+- outline-variant: 弱分隔线 — 列表行间、卡内分区。出处: 对照 Notion 边框 #E3E2E0 的角色与明度带 (L 约 0.90)。
+- inverse-surface: 深青暗面 — 工作区左栏整栏、设备框描边。出处: primary 同色相 (H 188.0°) 的暗步; 「侧栏比主区暗一档」为 Linear 2024 改版的公开口径 (doc-hub ui-research 记录), 本项目放大为整栏暗面以满足明暗分区令。
+- on-inverse: inverse-surface 上的文字。出处: 与 on-primary 同为深底白字口径。
+- on-surface: 正文主文字。出处: 对照 Notion 正文 #37352F (L 0.329, 暖黑) 与 Geist gray 1000「主字」步; 本值 L 0.252 更深一档, 保长文对比 (实测 15.85:1)。
+- on-surface-muted: 次级文字 — 时间、说明、占位提示。出处: 对照 Notion 次级字 #787774 (L 0.569) 与 Geist gray 900「次级字」步; 本值 L 0.499, 对 surface 实测 5.34:1。
+- error: 失败状态 — 失败徽记、被拦截提示。出处: 与 Notion 错误红 #E03E3E (H 25.4°) 同色相带 (本值 H 29.7°), 明度压入状态带 L 0.482。
+- on-error: error 填充上的文字。出处: 深红配白字的通用口径 (实测约 6:1)。
+语义色组 (五态; 独立成组, 与主色拉开色相距离且同明度带; 状态一律配图标与文字, 不只靠颜色 — better-accessibility):
+| 状态 | 值 | OKLCH H | OKLCH L | 呈现 |
+| --- | --- | --- | --- | --- |
+| 成功 | #2E7D46 | 150.5° | 0.527 | 对勾图标 + 「已完成 / 检查通过」文字 |
+| 进行中 | #13524E (= primary) | 188.7° | 0.399 | 转环图标 + 进行时句 |
+| 警告 / 待确认 | #9A5200 (= accent-text-light) | 58.2° | 0.515 | 感叹图标 + 「请你确认」文字 |
+| 失败 | #A62B1F (= error) | 29.7° | 0.482 | 叉号图标 + 「出了问题」文字 |
+| 中性 | #5C665F (= on-surface-muted) | 155.2° (C 0.016, 近无彩) | 0.499 | 圆点 + 状态词 |
+色相间距核验: 成功↔进行中 38.2°, 进行中↔警告 130.5°, 警告↔失败 28.5°, 均 ≥15° (better-colors 同色判定阈); 实心状态标记明度带 L 0.40–0.53。琥珀与警告同带是有意登记: 琥珀在本系统只有一个含义 — 「需要你行动」, 主动作按钮与待确认状态同义, 不构成一色二义。
+智能体身份色 (分类色, 非语义色): Mike #2E6DA4 (H 248.0°)、Emma #7A4E9E (H 307.8°)、Bob #13524E (H 188.7°)、Alex #3E7A3A (H 142.5°)、检查员 #A85B12 (H 56.6°); 五色明度齐落 L 0.51–0.55 同带, 色相两两间距 ≥44°, 只用于头像徽记区分身份, 不承担状态语义。
 强调色三值制分工: 填充值 tertiary (按钮与徽记底); 浅底文字值 accent-text-light; 深底文字值 accent-text-dark。
-中性派生路线: 微染 — 纸面与沉降面带暖黄微染, 与深青主色同源于品牌自选; 染色档登记为微染。
-主色出处: primary 深青为品牌自选登记 (承接既有版本主色 #13524E, 本轮精修保留); tertiary 琥珀为品牌自选登记 (与深青构成互补的暖强调, 只服务主动作与点亮)。
+中性派生路线: 微染 — 纸面与沉降面带暖黄微染; 染色档登记为微染。
+主色出处一句话: primary 与 tertiary 均为品牌自选登记, 但已按上表与参照色板做同色相带 / 同明度带校准, 非孤立自选。
 
 ## Typography
 
