@@ -63,8 +63,9 @@ interface ChatCompletion {
 }
 
 interface ChatStreamChunk {
-  choices?: { delta?: { content?: string } }[];
+  choices?: { delta?: { content?: string }; finish_reason?: string | null }[];
   usage?: UpstreamUsage | null;
+  error?: { code?: string | null; type?: string | null } | null;
 }
 
 function toUsageInfo(model: string, usage: UpstreamUsage | null | undefined): UsageInfo {
@@ -130,12 +131,22 @@ export class FastCodeProvider implements LLMProviderPort {
         throw new AppError("LLM_UPSTREAM", `FastCode 请求失败: ${e instanceof Error ? e.message : String(e)}`);
       }
       if (!res.ok) {
-        const text = await res.text().catch(() => "");
-        throw new AppError("LLM_UPSTREAM", `FastCode 上游 HTTP ${res.status}: ${text.slice(0, 200)}`);
+        // 审查 F6-4: 上游响应体不拼进错误消息 — 错误对象会落 run.error、
+        // 事件与日志, 上游体可能含回显的请求内容/内部细节; 只记状态码,
+        // 响应体在此消费掉以便连接复用。
+        await res.text().catch(() => "");
+        throw new AppError("LLM_UPSTREAM", `FastCode 上游 HTTP ${res.status}`);
       }
       const ctype = res.headers.get("content-type") ?? "";
       if (!onProgress || !ctype.includes("text/event-stream") || !res.body) {
-        const json = (await res.json().catch(() => null)) as ChatCompletion | null;
+        // 审查 F6-1: 读体阶段的异常 (含超时 AbortError) 与 fetch 阶段同
+        // 口径译为 LLM_UPSTREAM, 不让原始异常穿透到编排层。
+        let json: ChatCompletion | null;
+        try {
+          json = (await res.json()) as ChatCompletion | null;
+        } catch (e) {
+          throw new AppError("LLM_UPSTREAM", `FastCode 响应体读取失败: ${e instanceof Error ? e.name : String(e)}`);
+        }
         const content = json?.choices?.[0]?.message?.content;
         if (typeof content !== "string" || content.length === 0) {
           throw new AppError("LLM_UPSTREAM", "FastCode 响应缺少 choices[0].message.content");
@@ -149,35 +160,64 @@ export class FastCodeProvider implements LLMProviderPort {
       let buf = "";
       let content = "";
       let usage: UpstreamUsage | null = null;
+      let sawDone = false;
+      let finishReason: string | null = null;
       const handleLine = (line: string): void => {
         if (!line.startsWith("data:")) return;
         const payload = line.slice(5).trim();
-        if (payload === "" || payload === "[DONE]") return;
+        if (payload === "") return;
+        if (payload === "[DONE]") {
+          sawDone = true;
+          return;
+        }
         let chunk: ChatStreamChunk;
         try {
           chunk = JSON.parse(payload) as ChatStreamChunk;
         } catch {
           throw new AppError("LLM_UPSTREAM", "FastCode 流式分片不是合法 JSON");
         }
+        // 审查 F6-2: 流内 error 分片此前被静默丢弃, 后续内容缺失被当
+        // 正常截断处理 — 见 error 分片立即以 LLM_UPSTREAM 终局 (只记
+        // 上游给出的 code/type, 不带其 message 原文, 同 F6-4 口径)。
+        if (chunk.error) {
+          throw new AppError("LLM_UPSTREAM", `FastCode 流式 error 分片 (code=${chunk.error.code ?? "?"}, type=${chunk.error.type ?? "?"})`);
+        }
         const delta = chunk.choices?.[0]?.delta?.content;
         if (typeof delta === "string" && delta.length > 0) {
           content += delta;
           onProgress({ chars: content.length });
         }
+        const fr = chunk.choices?.[0]?.finish_reason;
+        if (typeof fr === "string" && fr.length > 0) finishReason = fr;
         if (chunk.usage) usage = chunk.usage;
       };
-      for (;;) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        buf += decoder.decode(value, { stream: true });
-        let idx = buf.indexOf("\n");
-        while (idx >= 0) {
-          handleLine(buf.slice(0, idx).trim());
-          buf = buf.slice(idx + 1);
-          idx = buf.indexOf("\n");
+      try {
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          buf += decoder.decode(value, { stream: true });
+          let idx = buf.indexOf("\n");
+          while (idx >= 0) {
+            handleLine(buf.slice(0, idx).trim());
+            buf = buf.slice(idx + 1);
+            idx = buf.indexOf("\n");
+          }
         }
+        if (buf.trim()) handleLine(buf.trim());
+      } catch (e) {
+        // 审查 F6-3: 读流异常先 cancel reader 释放连接再上抛, 且原始
+        // 异常 (含 AbortError) 统一译为 LLM_UPSTREAM (F6-1 同口径)。
+        await reader.cancel().catch(() => undefined);
+        if (e instanceof AppError) throw e;
+        throw new AppError("LLM_UPSTREAM", `FastCode 流式读取失败: ${e instanceof Error ? e.name : String(e)}`);
+      } finally {
+        reader.releaseLock();
       }
-      if (buf.trim()) handleLine(buf.trim());
+      // 审查 F6-2: 完整性校验 — 无 [DONE] 或无 finish_reason 的流按
+      // 截断处理, 不把半截内容当成功结果交给契约校验层。
+      if (!sawDone || finishReason === null) {
+        throw new AppError("LLM_UPSTREAM", `FastCode 流式响应疑似截断 (done=${sawDone}, finishReason=${finishReason ?? "null"})`);
+      }
       if (content.length === 0) {
         throw new AppError("LLM_UPSTREAM", "FastCode 流式响应无内容分片");
       }

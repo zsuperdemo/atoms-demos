@@ -31,6 +31,7 @@ import { EventsRepo } from "../src/db/repositories/events.repo.js";
 import { runCodegen } from "../src/codegen/codegen.js";
 import { scanAppFiles } from "../src/security/scan.js";
 import { PublishService } from "../src/services/publish.service.js";
+import { FastCodeProvider } from "../src/agents/fastcode.provider.js";
 import { DeterministicQaJudge } from "../src/agents/qa.js";
 import { loadSettings } from "../src/config/settings.js";
 
@@ -966,11 +967,93 @@ async function sectionScanPublish(): Promise<void> {
   }
 }
 
+// ---------- H6 LLM 供应商 (stub 上游) ----------
+async function sectionProvider(): Promise<void> {
+  console.log("== H6 供应商 ==");
+  let mode = "ok";
+  const srv = createServer((req, res) => {
+    if (mode === "http500") {
+      res.writeHead(500, { "content-type": "application/json" });
+      res.end(JSON.stringify({ error: "UPSTREAM_SECRET_MARKER_12345" }));
+      return;
+    }
+    if (mode === "badjson") {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end("this is not json{");
+      return;
+    }
+    res.writeHead(200, { "content-type": "text/event-stream" });
+    const chunk = (obj: unknown) => `data: ${JSON.stringify(obj)}\n\n`;
+    if (mode === "stream-truncated") {
+      res.end(chunk({ choices: [{ delta: { content: "{\"version\":1" }, finish_reason: null }] }));
+      return;
+    }
+    if (mode === "stream-error") {
+      res.end(
+        chunk({ choices: [{ delta: { content: "{" }, finish_reason: null }] }) +
+        chunk({ error: { code: "rate_limit", type: "throttle" } }) +
+        "data: [DONE]\n\n",
+      );
+      return;
+    }
+    // ok: 完整流 (内容分片 + finish_reason + usage + [DONE])
+    res.end(
+      chunk({ choices: [{ delta: { content: "{\"version\":1,\"title\":\"t\"}" }, finish_reason: null }] }) +
+      chunk({ choices: [{ delta: {}, finish_reason: "stop" }], usage: { prompt_tokens: 3, completion_tokens: 4 } }) +
+      "data: [DONE]\n\n",
+    );
+  });
+  await new Promise<void>((r) => srv.listen(0, "127.0.0.1", r));
+  const port = (srv.address() as { port: number }).port;
+  const provider = new FastCodeProvider({
+    baseUrl: `http://127.0.0.1:${port}`,
+    apiKey: "test-key",
+    model: "m1",
+    timeouts: { prd: 5_000, spec: 5_000, build: 5_000, iteration: 5_000 },
+  });
+  const attempt = async (): Promise<{ ok: boolean; code: string | null; message: string }> => {
+    try {
+      await provider.draftPrd("需求", () => undefined);
+      return { ok: true, code: null, message: "" };
+    } catch (e) {
+      return { ok: false, code: e instanceof AppError ? e.code : "OTHER", message: e instanceof Error ? e.message : String(e) };
+    }
+  };
+  mode = "ok";
+  {
+    const r = await attempt();
+    check("流式完整响应正常组装", r.ok, r.message);
+  }
+  mode = "stream-truncated";
+  {
+    const r = await attempt();
+    check("F6-2 无 [DONE]/finish_reason 的流按截断拒绝", !r.ok && r.code === "LLM_UPSTREAM", `${r.code}: ${r.message}`);
+  }
+  mode = "stream-error";
+  {
+    const r = await attempt();
+    check("F6-2 流内 error 分片被定罪而非丢弃", !r.ok && r.code === "LLM_UPSTREAM", `${r.code}: ${r.message}`);
+  }
+  mode = "http500";
+  {
+    const r = await attempt();
+    check("F6-4 上游错误体不拼入错误消息", !r.ok && r.code === "LLM_UPSTREAM" && !r.message.includes("UPSTREAM_SECRET_MARKER"),
+      r.message);
+  }
+  mode = "badjson";
+  {
+    const r = await attempt();
+    check("F6-1 非流式响应体解析失败译为 LLM_UPSTREAM", !r.ok && r.code === "LLM_UPSTREAM", `${r.code}: ${r.message}`);
+  }
+  await new Promise<void>((r) => srv.close(() => r()));
+}
+
 async function main(): Promise<void> {
   await sectionRunner();
   await sectionBusProbes();
   await sectionSandboxGit();
   await sectionScanPublish();
+  await sectionProvider();
   await sectionDataPg();
   console.log(failures === 0 ? "\nREVIEW FABLE ALL GREEN" : `\nREVIEW FABLE FAILURES: ${failures}`);
   process.exit(failures === 0 ? 0 : 1);
