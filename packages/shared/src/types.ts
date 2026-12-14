@@ -40,3 +40,61 @@ export interface MeDTO {
   csrfToken: string;
   quota: { dailyBudgetCny: number; usedCny: number; activeRuns: number };
 }
+
+export interface RunDTO {
+  id: string;
+  projectId: string;
+  kind: "create" | "iterate" | "fix" | "question";
+  status: RunStatus;
+  requirement: string | null;
+  slotReleased: boolean;
+  error: unknown;
+  createdAt: string;
+  startedAt: string | null;
+  endedAt: string | null;
+}
+
+export interface ArtifactDTO {
+  id: string;
+  runId: string;
+  kind: "prd" | "spec" | "qa_report";
+  version: number;
+  content: unknown;
+  createdAt: string;
+}
+
+export interface ApprovalDTO {
+  id: string;
+  runId: string;
+  kind: "prd" | "spec" | "destructive_migration";
+  artifactId: string | null;
+  decision: "approve" | "revise" | "reject" | null;
+  feedback: string | null;
+  auto: boolean;
+  deadlineAt: string | null;
+  decidedAt: string | null;
+  createdAt: string;
+}
+
+export interface MessageDTO {
+  id: string;
+  projectId: string;
+  runId: string | null;
+  role: "user" | "agent" | "system";
+  agent: "mike" | "emma" | "bob" | "alex" | "qa" | null;
+  content: string;
+  createdAt: string;
+}
+
+export interface PreviewDTO {
+  status: string;
+  url: string | null;
+  port: number | null;
+}
+
+export interface ProjectDetailDTO {
+  project: ProjectSummaryDTO;
+  preview: PreviewDTO;
+  activeRun: RunDTO | null;
+  latestVersionNo: number | null;
+}

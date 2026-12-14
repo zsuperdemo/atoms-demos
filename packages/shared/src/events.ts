@@ -1,5 +1,5 @@
 // 事件信封 (v4 定案 4.1): data 为判别联合, 按 type 收窄。
-// 本批 (P0) 只落信封与已知 type 的骨架, 生产者在 P1 接入。
+// 生产者与消费者同批交付 (LESSONS-GUARD B3): 平台前端时间线消费全部 type。
 
 export type EventType =
   | "run.created"
@@ -7,9 +7,14 @@ export type EventType =
   | "step.started"
   | "step.completed"
   | "step.failed"
-  | "approval.required"
   | "message.created"
+  | "artifact.created"
+  | "approval.required"
+  | "approval.decided"
+  | "approval.timeout"
   | "sandbox.status"
+  | "preview.ready"
+  | "version.created"
   | "run.completed";
 
 export interface EventEnvelope<T extends EventType = EventType, D = unknown> {
@@ -28,7 +33,22 @@ export interface RunStatusData {
   phase: string | null;
 }
 
+export interface ApprovalRequiredData {
+  approvalId: string;
+  kind: "prd" | "spec" | "destructive_migration";
+  artifactId: string | null;
+  deadlineAt: string | null;
+}
+
+export interface ApprovalDecidedData {
+  approvalId: string;
+  decision: "approve" | "revise" | "reject";
+  auto: boolean;
+}
+
 export type KnownEvent =
   | EventEnvelope<"run.status", RunStatusData>
   | EventEnvelope<"run.completed", RunStatusData>
+  | EventEnvelope<"approval.required", ApprovalRequiredData>
+  | EventEnvelope<"approval.decided", ApprovalDecidedData>
   | EventEnvelope<EventType, Record<string, unknown>>;

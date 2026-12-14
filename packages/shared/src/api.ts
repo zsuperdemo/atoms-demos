@@ -25,3 +25,18 @@ export type CreateProjectInput = z.infer<typeof createProjectInput>;
 export interface ApiOk<T> {
   data: T;
 }
+
+export const createRunInput = z.object({
+  /** 提交幂等键 (E3): 同项目同 clientId 重复提交返回同一 run */
+  clientId: z.string().uuid(),
+  requirement: z.string().min(1).max(2000),
+  /** 简单核审批自动通过开关 (定案 2.2: 审批点可自动跳过); 缺省走 Settings 默认 */
+  autoApprove: z.boolean().optional(),
+});
+export type CreateRunInput = z.infer<typeof createRunInput>;
+
+export const approvalDecisionInput = z.object({
+  decision: z.enum(["approve", "reject"]),
+  feedback: z.string().max(1000).optional(),
+});
+export type ApprovalDecisionInput = z.infer<typeof approvalDecisionInput>;
