@@ -14,6 +14,7 @@ import {
   type RunDTO,
   type RunStatus,
   type Spec,
+  type VersionDTO,
 } from "@atoms/shared";
 import type { Settings } from "../config/settings.js";
 import type { RunsRepo } from "../db/repositories/runs.repo.js";
@@ -23,7 +24,7 @@ import type { EventBusPort } from "../events/bus.js";
 import type { LLMProviderPort } from "../agents/ports.js";
 import type { QaJudgePort } from "../agents/qa.js";
 import { routeRequirement } from "../agents/mike.js";
-import { runCodegen } from "../codegen/codegen.js";
+import { runCodegen, codegenAddedColumnsSql } from "../codegen/codegen.js";
 import { appTokenFor } from "../lib/app-token.js";
 import type { SandboxDriverPort } from "../sandbox/sandbox.service.js";
 
@@ -117,9 +118,11 @@ export class RunnerService {
   ): Promise<RunDTO> {
     const existing = await this.deps.runs.findByClientId(projectId, input.clientId);
     if (existing) return existing;
+    // kind 由项目现状派生 (B2 单点): 已有版本 → 对话迭代 run (在基线上增量), 否则新建
+    const latest = await this.deps.appData.latestVersion(projectId);
     const run = await this.deps.runs.create({
       projectId,
-      kind: "create",
+      kind: latest ? "iterate" : "create",
       requirement: input.requirement,
       clientId: input.clientId,
       budgetCny: this.settings.pipeline.runBudgetCny,
@@ -147,7 +150,7 @@ export class RunnerService {
       if (!run || run.status !== "queued") return;
       await this.setStatus(run, "routing");
       const decision = await this.step(run, "mike.route", "mike", "llm", async () =>
-        routeRequirement(run.requirement ?? "", false),
+        routeRequirement(run.requirement ?? "", run.kind === "iterate"),
       );
       this.checkStop(run.id);
       if (decision.outcome === "route") {
@@ -185,18 +188,37 @@ export class RunnerService {
       }
 
       this.checkStop(run.id);
-      const prd = await this.producePrd(run);
+      const base = run.kind === "iterate" ? await this.baseContext(run.projectId) : null;
+      if (run.kind === "iterate" && !base) {
+        await this.failRun(run.id, new AppError("INTERNAL", "迭代基线缺失: 项目有版本但基线 PRD/Spec 工件不可读"));
+        return;
+      }
+      const prd = await this.producePrd(run, base?.prd ?? null);
       if (!prd) return;
       this.checkStop(run.id);
       const gate1 = await this.gate(run, "prd", prd.artifactId, autoApprove);
       if (gate1 === "waiting") return;
-      await this.specStage(run, prd.content, autoApprove);
+      await this.specStage(run, prd.content, autoApprove, base);
     } catch (e) {
       if (e instanceof StopSignal) await this.finalizeCancelled(runId, "USER_STOPPED");
       else await this.failRun(runId, e);
     } finally {
       this.executing.delete(runId);
     }
+  }
+
+  /** 迭代基线: 当前版本 (回滚以新行落账, 故最新版本即当前版本) 对应 run 的 PRD/Spec 工件。 */
+  private async baseContext(projectId: string): Promise<{ prd: Prd; spec: Spec; versionNo: number } | null> {
+    const version = await this.deps.appData.latestVersion(projectId);
+    if (!version?.runId) return null;
+    const artifacts = await this.deps.runs.listArtifacts(version.runId);
+    const prdArt = artifacts.find((a) => a.kind === "prd");
+    const specArt = artifacts.find((a) => a.kind === "spec");
+    if (!prdArt || !specArt) return null;
+    const prd = prdSchema.safeParse(prdArt.content);
+    const spec = specSchema.safeParse(specArt.content);
+    if (!prd.success || !spec.success) return null;
+    return { prd: prd.data, spec: spec.data, versionNo: version.no };
   }
 
   private async step<T>(
@@ -253,16 +275,24 @@ export class RunnerService {
     }
   }
 
-  /** Emma: PRD 产出 + 契约校验 (失败重试 1 次, 再败 CONTRACT_INVALID 终局; 降级阶梯 P2)。 */
-  private async producePrd(run: RunDTO): Promise<{ content: Prd; artifactId: string } | null> {
+  /** Emma: PRD 产出 + 契约校验 (失败重试 1 次, 再败 CONTRACT_INVALID 终局; 降级阶梯 P2)。
+   * 迭代形态 (basePrd 非空): 走 draftIterationPrd 在基线上增量; 实体名变更直接判契约失败
+   * (数据连续性硬约束, 不许换实体重建)。 */
+  private async producePrd(run: RunDTO, basePrd: Prd | null): Promise<{ content: Prd; artifactId: string } | null> {
     await this.setStatus(run, "planning_prd");
     let lastErr: unknown = null;
     for (let attempt = 0; attempt < 2; attempt++) {
       try {
         const content = await this.step(run, `emma.prd.${attempt}`, "emma", "llm", async () => {
-          const draft = await this.deps.provider.draftPrd(run.requirement ?? "");
+          const draft = basePrd && this.deps.provider.draftIterationPrd
+            ? await this.deps.provider.draftIterationPrd(basePrd, run.requirement ?? "")
+            : await this.deps.provider.draftPrd(run.requirement ?? "");
           this.noteUsage(run.id, draft.usage);
-          return prdSchema.parse(draft.value);
+          const parsed = prdSchema.parse(draft.value);
+          if (basePrd && parsed.entity.name !== basePrd.entity.name) {
+            throw new AppError("VALIDATION_FAILED", `迭代 PRD 实体名变更 (${basePrd.entity.name} -> ${parsed.entity.name}), 数据连续性不允许`);
+          }
+          return parsed;
         });
         const artifact = await this.deps.runs.createArtifact({
           projectId: run.projectId, runId: run.id, kind: "prd", content,
@@ -282,8 +312,11 @@ export class RunnerService {
     return null;
   }
 
-  /** Bob: Spec 产出 + 分段校验 (同 PRD 口径)。 */
-  private async specStage(run: RunDTO, prd: Prd, autoApprove: boolean): Promise<void> {
+  /** Bob: Spec 产出 + 分段校验 (同 PRD 口径)。迭代时数据表名以基线为准 (连续性归一)。 */
+  private async specStage(
+    run: RunDTO, prd: Prd, autoApprove: boolean,
+    base: { prd: Prd; spec: Spec; versionNo: number } | null,
+  ): Promise<void> {
     await this.setStatus(run, "planning_spec");
     let spec: Spec | null = null;
     let artifactId: string | null = null;
@@ -293,7 +326,14 @@ export class RunnerService {
         spec = await this.step(run, `bob.spec.${attempt}`, "bob", "llm", async () => {
           const draft = await this.deps.provider.draftSpec(prd);
           this.noteUsage(run.id, draft.usage);
-          return specSchema.parse(draft.value);
+          const parsed = specSchema.parse(draft.value);
+          if (base && parsed.core.entity.table !== base.spec.core.entity.table) {
+            return {
+              ...parsed,
+              core: { ...parsed.core, entity: { ...parsed.core.entity, table: base.spec.core.entity.table } },
+            };
+          }
+          return parsed;
         });
         const artifact = await this.deps.runs.createArtifact({
           projectId: run.projectId, runId: run.id, kind: "spec", content: spec,
@@ -316,7 +356,7 @@ export class RunnerService {
     const gate2 = await this.gate(run, "spec", artifactId, autoApprove);
     if (gate2 === "waiting") return;
     this.checkStop(run.id);
-    await this.buildStage(run, spec);
+    await this.buildStage(run, spec, base);
   }
 
   /** 审批门: 开单 → 自动批准直通 / 停 awaiting 等待决策。 */
@@ -375,12 +415,13 @@ export class RunnerService {
     void (async () => {
       try {
         this.checkStop(run.id);
-        const prd = await this.producePrd(run);
+        const base = run.kind === "iterate" ? await this.baseContext(run.projectId) : null;
+        const prd = await this.producePrd(run, base?.prd ?? null);
         if (!prd) return;
         this.checkStop(run.id);
         const gate1 = await this.gate(run, "prd", prd.artifactId, autoApprove);
         if (gate1 === "waiting") return;
-        await this.specStage(run, prd.content, autoApprove);
+        await this.specStage(run, prd.content, autoApprove, base);
       } catch (e) {
         if (e instanceof StopSignal) await this.finalizeCancelled(run.id, "USER_STOPPED");
         else await this.failRun(run.id, e);
@@ -471,14 +512,15 @@ export class RunnerService {
       try {
         const state = await this.deps.runs.getState(run.id);
         const autoApprove = state["autoApprove"] === true;
+        const base = run.kind === "iterate" ? await this.baseContext(run.projectId) : null;
         if (decided.kind === "prd") {
           const art = await this.deps.runs.latestArtifact(run.projectId, "prd");
           const prd = prdSchema.parse(art?.content);
-          await this.specStage(run, prd, autoApprove);
+          await this.specStage(run, prd, autoApprove, base);
         } else {
           const art = await this.deps.runs.latestArtifact(run.projectId, "spec");
           const spec = specSchema.parse(art?.content);
-          await this.buildStage(run, spec);
+          await this.buildStage(run, spec, base);
         }
       } catch (e) {
         if (e instanceof StopSignal) await this.finalizeCancelled(run.id, "USER_STOPPED");
@@ -489,7 +531,10 @@ export class RunnerService {
   }
 
   // ---------- building / verifying / delivering ----------
-  private async buildStage(run: RunDTO, spec: Spec): Promise<void> {
+  private async buildStage(
+    run: RunDTO, spec: Spec,
+    base: { prd: Prd; spec: Spec; versionNo: number } | null,
+  ): Promise<void> {
     await this.setStatus(run, "building");
     const projectId = run.projectId;
     const generated = await this.step(run, "alex.build", "alex", "tool", async () => {
@@ -499,6 +544,11 @@ export class RunnerService {
       const files = [...cg.files, pageDraft.value];
       const appDir = await this.deps.sandbox.writeAppFiles(projectId, files);
       await this.deps.appData.applySchemaSql(cg.schemaSql);
+      if (base) {
+        // 迭代增量: 只补新字段列, 既有数据行原样保留 (数据面不动口径)
+        const mig = codegenAddedColumnsSql(projectId, base.spec, spec);
+        if (mig) await this.deps.appData.applySchemaSql(mig);
+      }
       const settings = (await this.deps.appData.getProjectSettings(projectId)) ?? {};
       await this.deps.appData.updateProjectSettings(projectId, {
         ...settings,
@@ -535,7 +585,7 @@ export class RunnerService {
         detail: { smoke: verdictOf("smoke"), contract: verdictOf("contract"), ui: verdictOf("ui") },
       };
       const no = await this.deps.appData.createVersion({
-        projectId, commitSha: sha, migrationNo: 1, runId: run.id,
+        projectId, commitSha: sha, migrationNo: base ? base.versionNo + 1 : 1, runId: run.id,
         summary: `${spec.core.appName} — ${run.requirement ?? ""}`,
         branch, testResult, previewUrl: generated.previewUrl,
       });
@@ -708,6 +758,64 @@ export class RunnerService {
     await this.deps.appData.setProjectStatus(run.projectId, "error").catch(() => undefined);
   }
 
+  // ---------- 版本回滚 (P2 / N12) ----------
+  /**
+   * 回滚到目标版本: 只动代码面 — git 检出目标提交的 app 文件、恢复该版本
+   * 应用设置 (实体访问面)、重启沙箱, 并以 source=restore 新版本行落账;
+   * 数据面 (项目 schema 与既有数据行) 完全不动。新版本行锚点指向回滚消息,
+   * 后续对话迭代以该版本工件为基线 (baseContext 取最新版本) 继续。
+   */
+  async rollback(projectId: string, targetNo: number): Promise<VersionDTO> {
+    const target = await this.deps.appData.getVersion(projectId, targetNo);
+    if (!target) throw new AppError("NOT_FOUND", "目标版本不存在");
+    const active = await this.deps.runs.getActive(projectId);
+    if (active) throw new AppError("RUN_ACTIVE", "项目有进行中的 run, 不能回滚");
+    const latest = await this.deps.appData.latestVersion(projectId);
+    if (latest && latest.no === targetNo) {
+      throw new AppError("CONFLICT_VERSION", "目标版本已是当前版本");
+    }
+    const workdir = this.deps.sandbox.workdirFor(projectId);
+    await gitCheckoutPaths(workdir, target.commitSha, ["app"]);
+    if (target.runId) {
+      const artifacts = await this.deps.runs.listArtifacts(target.runId);
+      const specArt = artifacts.find((a) => a.kind === "spec");
+      const parsed = specArt ? specSchema.safeParse(specArt.content) : null;
+      if (parsed?.success) {
+        const settings = (await this.deps.appData.getProjectSettings(projectId)) ?? {};
+        await this.deps.appData.updateProjectSettings(projectId, {
+          ...settings,
+          app: { appName: parsed.data.core.appName, entity: parsed.data.core.entity },
+        });
+      }
+    }
+    const started = await this.deps.sandbox.restart(projectId, {
+      appToken: appTokenFor(this.settings.storage.masterKey, projectId),
+      platformInternalUrl: this.platformInternalUrl(),
+    });
+    const msg = await this.deps.runs.appendMessage({
+      projectId, runId: null, role: "system", agent: null,
+      content: `已回滚到版本 ${targetNo} (仅代码面, 数据保持不变)。可从该版本继续对话迭代。`,
+    });
+    await this.emit(projectId, null, "message.created", null, { role: "system" });
+    const sha = await gitCommitAll(workdir, `rollback: to version ${targetNo} (run ${target.runId ?? "n/a"})`);
+    const branch = await gitBranch(workdir);
+    const no = await this.deps.appData.createVersion({
+      projectId, commitSha: sha, migrationNo: latest?.no ?? targetNo, runId: target.runId,
+      summary: `回滚到版本 ${targetNo}: ${target.summary}`,
+      branch, testResult: target.testResult, previewUrl: started.previewUrl,
+      source: "restore", anchorMessageId: msg.id,
+    });
+    await this.deps.appData.setCurrentVersion(projectId, no);
+    await this.deps.appData.setProjectStatus(projectId, "ready");
+    await this.emit(projectId, null, "version.rolled_back", null, {
+      fromVersionNo: latest?.no ?? null, targetVersionNo: targetNo, newVersionNo: no,
+      anchorMessageId: msg.id,
+    });
+    await this.emit(projectId, null, "version.created", "alex", { versionNo: no });
+    const created = await this.deps.appData.getVersion(projectId, no);
+    return created!;
+  }
+
   // ---------- 审批超时扫描 (G1) ----------
   startSweeper(): void {
     if (this.sweepTimer) return;
@@ -746,6 +854,11 @@ export async function gitBranch(workdir: string): Promise<string | null> {
   } catch {
     return null;
   }
+}
+
+/** 把指定路径检出到目标提交的工作区状态 (回滚代码面; 不动 HEAD 与其他路径)。 */
+export async function gitCheckoutPaths(workdir: string, sha: string, paths: string[]): Promise<void> {
+  await execFileP("git", ["-C", workdir, "checkout", sha, "--", ...paths]);
 }
 
 export async function gitCommitAll(workdir: string, message: string): Promise<string> {

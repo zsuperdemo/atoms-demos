@@ -2,7 +2,7 @@
 // 同一 Spec 两次生成字节一致 + 内容哈希钉住; 更新哈希须人工复核 diff。
 import { createHash } from "node:crypto";
 import type { Spec } from "@atoms/shared";
-import { runCodegen, hashFiles } from "../src/codegen/codegen.js";
+import { runCodegen, hashFiles, codegenAddedColumnsSql } from "../src/codegen/codegen.js";
 
 const FIXTURE: Spec = {
   version: 1,
@@ -53,6 +53,16 @@ check("schema sql contains entity table", a.schemaSql.includes("create table if 
 check("schema sql has identity pk", a.schemaSql.includes("generated always as identity"));
 const manifest = JSON.parse(a.files.find((f) => f.path === "app.json")!.content) as { entity: { table: string } };
 check("manifest entity table = books", manifest.entity.table === "books");
+
+// 迭代增量列 (P2): 基线 Spec 上加一个字段 → 只派生该列的 ADD COLUMN; 无新增 → 空串
+const NEXT: Spec = structuredClone(FIXTURE);
+NEXT.core.entity.fields = [...NEXT.core.entity.fields, { name: "rating", label: "评分", type: "integer", required: false }];
+const mig = codegenAddedColumnsSql("abcd1234", FIXTURE, NEXT);
+check("added-columns sql contains only the new column",
+  mig.includes("alter table app_abcd1234.books add column if not exists rating bigint;")
+  && !mig.includes("title"), mig);
+check("added-columns sql empty when no new fields", codegenAddedColumnsSql("abcd1234", FIXTURE, FIXTURE) === "");
+check("added-columns deterministic", mig === codegenAddedColumnsSql("abcd1234", FIXTURE, NEXT));
 void createHash;
 console.log(failures === 0 ? "ALL CODEGEN CHECKS PASSED" : `${failures} CHECK(S) FAILED`);
 process.exit(failures === 0 ? 0 : 1);
