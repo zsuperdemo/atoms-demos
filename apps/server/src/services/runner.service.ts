@@ -18,7 +18,7 @@ import {
   type Spec,
   type VersionDTO,
 } from "@atoms/shared";
-import type { Settings } from "../config/settings.js";
+import { costCnyFor, type Settings } from "../config/settings.js";
 import type { RunsRepo } from "../db/repositories/runs.repo.js";
 import type { EventsRepo } from "../db/repositories/events.repo.js";
 import type { AppDataRepo } from "../db/repositories/appdata.repo.js";
@@ -296,9 +296,13 @@ export class RunnerService {
     this.usageByRun.delete(runId);
     this.stepCounts.delete(runId);
     if (!usage) return;
+    // G-05: 按 Settings 单价表折算记账金额, 与 token 用量同点落账
+    // (state.usage.costCny 明细 + runs.cost_cny 汇总列, sumCostToday 消费后者)
+    const costCny = costCnyFor(this.settings, usage.model, usage.promptTokens, usage.completionTokens);
     try {
       const state = await this.deps.runs.getState(runId);
-      await this.deps.runs.updateState(runId, { ...state, usage });
+      await this.deps.runs.updateState(runId, { ...state, usage: { ...usage, costCny } });
+      if (costCny > 0) await this.deps.runs.addCostCny(runId, costCny);
     } catch {
       // 记账失败不拦截生成 (用户 22:31 令): 静默放弃本次落账
     }

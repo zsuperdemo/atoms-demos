@@ -134,6 +134,11 @@ export class RunsRepo {
     await this.db.query("update runs set state = $2::jsonb where id = $1", [id, JSON.stringify(state)]);
   }
 
+  /** 记账金额落账 (G-05): usage 折算后累加进 runs.cost_cny, 供 sumCostToday 汇总。 */
+  async addCostCny(id: string, amount: number): Promise<void> {
+    await this.db.query("update runs set cost_cny = cost_cny + $2 where id = $1", [id, amount]);
+  }
+
   async markSlotReleased(id: string): Promise<void> {
     await this.db.query("update runs set slot_released = true where id = $1", [id]);
   }

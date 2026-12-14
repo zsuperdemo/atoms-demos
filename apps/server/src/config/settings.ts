@@ -10,6 +10,44 @@ export function modelForRole(settings: Settings, role: AgentRole): string {
   return settings.llm.roleModels[role] ?? settings.llm.model;
 }
 
+/** 默认单价表 (记账口径, 元/百万 token): 仅覆盖本项目在用的两个模型,
+ * 其余模型经 LLM_MODEL_PRICES 配置补入; 禁止在业务代码散落价格字面量 (B5)。 */
+const DEFAULT_MODEL_PRICES: Record<string, { promptPerMillion: number; completionPerMillion: number }> = {
+  "claude-haiku-4-5": { promptPerMillion: 7, completionPerMillion: 35 },
+  "claude-sonnet-5": { promptPerMillion: 21, completionPerMillion: 105 },
+};
+
+/** usage → 记账金额 (元): 表外模型返回 0 (token 记账不受影响)。 */
+export function costCnyFor(
+  settings: Settings, model: string, promptTokens: number, completionTokens: number,
+): number {
+  const p = settings.llm.prices[model];
+  if (!p) return 0;
+  return (promptTokens / 1_000_000) * p.promptPerMillion
+    + (completionTokens / 1_000_000) * p.completionPerMillion;
+}
+
+function priceTable(env: NodeJS.ProcessEnv, problems: string[]): Settings["llm"]["prices"] {
+  const raw = env["LLM_MODEL_PRICES"];
+  if (raw === undefined || raw === "") return { ...DEFAULT_MODEL_PRICES };
+  try {
+    const parsed = JSON.parse(raw) as Record<string, { promptPerMillion?: unknown; completionPerMillion?: unknown }>;
+    const out: Settings["llm"]["prices"] = {};
+    for (const [model, v] of Object.entries(parsed)) {
+      if (typeof v?.promptPerMillion !== "number" || typeof v?.completionPerMillion !== "number"
+        || v.promptPerMillion < 0 || v.completionPerMillion < 0) {
+        problems.push(`LLM_MODEL_PRICES: 模型 ${model} 的单价须为非负数 (promptPerMillion/completionPerMillion)`);
+        continue;
+      }
+      out[model] = { promptPerMillion: v.promptPerMillion, completionPerMillion: v.completionPerMillion };
+    }
+    return out;
+  } catch {
+    problems.push("LLM_MODEL_PRICES: 须为 JSON 对象");
+    return { ...DEFAULT_MODEL_PRICES };
+  }
+}
+
 export interface Settings {
   server: {
     host: string;
@@ -62,6 +100,11 @@ export interface Settings {
     roleModels: Partial<Record<AgentRole, string>>;
     /** 单次 LLM 请求超时 (防失控技术上限, 非额度) */
     requestTimeoutMs: number;
+    /** 模型单价表 (G-05 记账口径): 元 / 百万 token, 分 prompt/completion 两档;
+     * 只用于把 usage 折算为 runs.cost_cny 记账, 不拦截生成 (用户 22:31 令)。
+     * env LLM_MODEL_PRICES (JSON 对象) 整体覆盖默认表; 表外模型记账金额为 0,
+     * token 用量仍原样记入 run state。 */
+    prices: Record<string, { promptPerMillion: number; completionPerMillion: number }>;
   };
   storage: {
     /** 32 字节 base64, 加密项目数据库密码 */
@@ -148,6 +191,7 @@ export function loadSettings(env: NodeJS.ProcessEnv = process.env): Settings {
           .filter(([, v]) => typeof v === "string" && v.length > 0 && v.length <= 120),
       ) as Partial<Record<AgentRole, string>>,
       requestTimeoutMs: intIn(env, "LLM_REQUEST_TIMEOUT_MS", 60_000, 1_000, 600_000, problems),
+      prices: priceTable(env, problems),
     },
     storage: { masterKey },
   };

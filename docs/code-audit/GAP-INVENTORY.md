@@ -115,6 +115,11 @@ G-05/G-06 成本与 quota 链 > G-15 真实供应商新界面复验 > 其余留�
   cost_cny 并写入; 或明确废弃金额面、只保留 token 记账并同步删
   cost_cny 与 usedCny。前者与「记账」口径一致, 建议前者。
 - 成本: 小-中
+- 修复状态 (2026-12-15): 已修复 — Settings.llm.prices 单价表 (默认两模型,
+  env LLM_MODEL_PRICES JSON 整体覆盖, costCnyFor 单点折算); flushUsage
+  同点写 state.usage.costCny 明细 + RunsRepo.addCostCny 累加汇总列;
+  tests/runner.gaps.ts 记账场景钉住: cost_cny=0.42 非零、calls=3、
+  sumCostToday 非零。
 
 ### G-06 MeDTO.quota 无前端消费点
 
@@ -128,6 +133,8 @@ G-05/G-06 成本与 quota 链 > G-15 真实供应商新界面复验 > 其余留�
 - 处置: 与 G-05 同批裁决: 要么在界面合适处呈现 (如项目列表页角落
   用量提示), 要么从 MeDTO 与 me() 中摘除 quota 计算。
 - 成本: 小
+- 修复状态 (2026-12-15): 已修复 — 项目列表页页眉消费 quota: 进页刷新
+  me 后呈现「今天的使用量约 ¥X.XX」与进行中生成数 (人话文案, 无技术词)。
 
 ### G-07 jobs 表为死模式, 且状态机文档表述与代码不符
 

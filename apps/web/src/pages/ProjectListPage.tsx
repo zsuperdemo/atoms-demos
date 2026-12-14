@@ -12,12 +12,13 @@ const EXAMPLES: { title: string; desc: string; requirement: string }[] = [
 ];
 
 export function ProjectListPage({
-  me,
+  me: meProp,
   onOpen,
 }: {
   me: MeDTO;
   onOpen: (p: ProjectSummaryDTO) => void;
 }) {
+  const [me, setMe] = useState<MeDTO>(meProp);
   const [items, setItems] = useState<ProjectSummaryDTO[] | null>(null);
   const [idea, setIdea] = useState("");
   const [name, setName] = useState("");
@@ -35,6 +36,8 @@ export function ProjectListPage({
 
   useEffect(() => {
     void load();
+    // 用量呈现 (G-06): 进页刷新一次 me, 让今日用量与进行中数量是当前值而非进站快照
+    void api.me().then(setMe).catch(() => undefined);
   }, []);
 
   /** 一句话入口: 建项目 → 发起生成 → 进工作区 */
@@ -72,7 +75,11 @@ export function ProjectListPage({
       <header className="page-head">
         <span className="brand-mark" aria-hidden="true">A</span>
         <span className="brand-name">应用工坊</span>
-        <span className="small muted page-head-user">{me.user.name}</span>
+        <span className="small muted page-head-user">
+          {me.user.name}
+          {" · "}今天的使用量约 ¥{me.quota.usedCny.toFixed(2)}
+          {me.quota.activeRuns > 0 ? ` · 有 ${me.quota.activeRuns} 个正在生成` : ""}
+        </span>
       </header>
 
       <section className="hero" aria-label="一句话做应用">
