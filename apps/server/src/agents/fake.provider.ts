@@ -209,27 +209,50 @@ export class DeterministicFakeProvider implements LLMProviderPort {
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${appName}</title>
 <style>
-  body { font-family: system-ui, sans-serif; margin: 24px; color: #1a1d1f; }
-  h1 { font-size: 20px; color: ${design.primaryColor}; }
-  form { display: flex; flex-wrap: wrap; gap: 12px; align-items: end; margin-bottom: 16px; }
-  label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
-  input { padding: 6px 8px; border: 1px solid #c9ced1; border-radius: 4px; }
-  button { padding: 6px 14px; border: 0; border-radius: 4px; background: ${design.primaryColor}; color: #fff; cursor: pointer; }
-  button.secondary { background: #e8eaeb; color: #1a1d1f; }
+  * { box-sizing: border-box; }
+  body { font-family: system-ui, sans-serif; margin: 0; color: #232720; background: #f7f4ee; }
+  .band { background: ${design.primaryColor}; color: #fff; padding: 22px 24px; }
+  .band h1 { font-size: 21px; margin: 0; font-weight: 650; overflow-wrap: anywhere; }
+  .band p { margin: 4px 0 0; font-size: 13px; color: rgba(255, 255, 255, 0.85); }
+  .wrap { max-width: 880px; margin: 0 auto; padding: 20px 16px 36px; display: flex; flex-direction: column; gap: 16px; }
+  .card { background: #fff; border: 1px solid #e7e1d2; border-radius: 14px; box-shadow: 0 1px 2px rgba(35, 39, 32, 0.05), 0 8px 22px rgba(35, 39, 32, 0.06); }
+  form.card { padding: 20px; display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 14px; }
+  label { display: flex; flex-direction: column; gap: 6px; font-size: 13px; font-weight: 550; color: #4a4f45; overflow-wrap: anywhere; }
+  input { height: 40px; padding: 0 10px; border: 1px solid #d9d2c2; border-radius: 8px; font: inherit; font-size: 14px; color: #232720; background: #fff; width: 100%; }
+  input[type="checkbox"] { width: 20px; height: 20px; accent-color: ${design.primaryColor}; }
+  input:focus-visible { outline: 2px solid ${design.primaryColor}; outline-offset: 1px; }
+  form button[type="submit"] { grid-column: 1 / -1; height: 42px; border: 0; border-radius: 8px; background: ${design.primaryColor}; color: #fff; font-size: 15px; font-weight: 600; cursor: pointer; }
+  form button[type="submit"]:hover { filter: brightness(1.1); }
+  .table-card { padding: 6px 0; overflow-x: auto; }
   table { border-collapse: collapse; width: 100%; }
-  th, td { border-bottom: 1px solid #e8eaeb; padding: 6px 8px; text-align: left; font-size: 14px; }
+  th { font-size: 12px; letter-spacing: 0.05em; color: #6b7268; background: #fbfaf6; text-align: left; padding: 10px 14px; overflow-wrap: anywhere; }
+  td { border-top: 1px solid #eee9dc; padding: 10px 14px; text-align: left; font-size: 14px; overflow-wrap: anywhere; }
+  tbody tr:nth-child(even) { background: #faf7f0; }
+  tbody tr:hover { background: #f3efe3; }
+  .badge { display: inline-block; padding: 1px 9px; border-radius: 999px; font-size: 12px; font-weight: 600; }
+  .badge.yes { background: ${design.primaryColor}; color: #fff; }
+  .badge.no { background: #e8e2d4; color: #55504a; }
+  button.secondary { padding: 4px 12px; min-height: 32px; border: 1px solid #d9d2c2; border-radius: 8px; background: #fff; color: #55504a; cursor: pointer; font-size: 13px; }
+  td.empty { text-align: center; color: #6b7268; padding: 28px 14px; }
 </style>
 </head>
 <body>
-<h1>${appName}</h1>
-<form id="f">
+<header class="band">
+  <h1>${appName}</h1>
+  <p>在这里新增和查看${entity.label}</p>
+</header>
+<div class="wrap">
+<form id="f" class="card">
 ${inputs}
   <button type="submit">新增${entity.label}</button>
 </form>
+<div class="card table-card">
 <table>
   <thead><tr>${entity.fields.map((f) => `<th>${f.label}</th>`).join("")}<th>操作</th></tr></thead>
   <tbody id="rows"></tbody>
 </table>
+</div>
+</div>
 <script>
 const FIELDS = "${fieldNames}".split(",");
 const form = document.getElementById("f");
@@ -239,11 +262,28 @@ async function load() {
   const res = await fetch("/api/items");
   const body = await res.json();
   rowsEl.innerHTML = "";
+  if (body.data.items.length === 0) {
+    const tr = document.createElement("tr");
+    const td = document.createElement("td");
+    td.colSpan = FIELDS.length + 1;
+    td.className = "empty";
+    td.textContent = "还没有记录。在上面填好, 点新增就会出现在这里。";
+    tr.appendChild(td);
+    rowsEl.appendChild(tr);
+  }
   for (const row of body.data.items) {
     const tr = document.createElement("tr");
     for (const name of FIELDS) {
       const td = document.createElement("td");
-      td.textContent = row[name] === null || row[name] === undefined ? "" : String(row[name]);
+      const v = row[name];
+      if (typeof v === "boolean") {
+        const badge = document.createElement("span");
+        badge.className = "badge " + (v ? "yes" : "no");
+        badge.textContent = v ? "是" : "否";
+        td.appendChild(badge);
+      } else {
+        td.textContent = v === null || v === undefined ? "" : String(v);
+      }
       tr.appendChild(td);
     }
     const ops = document.createElement("td");
