@@ -118,6 +118,28 @@ async function clickText(text: string, s?: string, exact = false): Promise<boole
     return true;
   })()`, s);
 }
+/** 状态切换后元素可能迟到数百毫秒渲染, 单次点击落空不等于产品缺陷: 轮询重试点击 */
+async function clickTextRetry(text: string, timeoutMs = 25000, s?: string): Promise<boolean> {
+  const t0 = Date.now();
+  while (Date.now() - t0 < timeoutMs) {
+    if (await clickText(text, s)) return true;
+    await sleep(400);
+  }
+  return false;
+}
+/** 等待计划确认面的确认按钮真实渲染 (headline 先行, 卡片数据随后, 两者有时差) */
+async function waitApprovalCard(timeoutMs = 90000): Promise<boolean> {
+  const t0 = Date.now();
+  while (Date.now() - t0 < timeoutMs) {
+    const ok = await cdp.ev<boolean>(`(() => {
+      const c = document.querySelector('.approval-card');
+      return !!c && [...c.querySelectorAll('button')].some((b) => b.innerText.includes('确认, 开始搭建'));
+    })()`).catch(() => false);
+    if (ok) return true;
+    await sleep(400);
+  }
+  return false;
+}
 async function setField(selector: string, value: string, s?: string): Promise<boolean> {
   const ok = await cdp.ev<boolean>(`(() => {
     const el = document.querySelector(${JSON.stringify(selector)});
@@ -261,37 +283,37 @@ async function scenarioMainChain(): Promise<void> {
   // 终态收口 + 系统消息说明可改需求重新提交; 名额释放后可立即再发起。
   const resubmit = async (): Promise<boolean> => {
     await setField("textarea[aria-label='说出你想做的应用']", "做一个待办清单应用, 可以添加、完成和删除待办事项");
-    await clickText("开始生成");
-    return waitHeadline("产品计划写好了，请你确认", 90000);
+    await clickTextRetry("开始生成");
+    return waitApprovalCard(90000);
   };
-  // M04 分项驳回 PRD -> cancelled + 说明消息; 重新提交再达确认面
-  await clickText("这份不对, 重写");
+  // M04 分项驳回 PRD -> cancelled + 说明消息 (人话映射后文案为「产品计划没有通过」)
+  await clickTextRetry("这份不对, 重写");
   const rejPrd = await waitHeadline("已经停下来了", 60000);
-  const rejPrdMsg = (await bodyText()).includes("产品计划 已被拒绝") || (await bodyText()).includes("已被拒绝");
-  await record("M04", rejPrd && rejPrdMsg, "驳回计划后本轮收口, 呈现已被拒绝与可重新提交说明", await shot("B-reject-prd"));
+  const rejPrdMsg = await waitText("产品计划没有通过", 20000);
+  await record("M04", rejPrd && rejPrdMsg, "驳回计划后本轮收口, 呈现没有通过与可重新提交说明", await shot("B-reject-prd"));
   const rePrd = await resubmit();
   if (!rePrd) { await record("M03", false, "驳回后重新提交未再达计划确认面"); return; }
   // M03 确认 PRD -> Spec 面
-  await clickText("确认, 开始搭建");
-  const specFace = await waitHeadline("搭建方案定好了，请你确认", 90000);
+  await clickTextRetry("确认, 开始搭建");
+  const specFace = await waitHeadline("搭建方案定好了，请你确认", 90000) && await waitApprovalCard(30000);
   await record("M03", specFace, "确认计划后进入搭建方案确认面", await shot("B-approval-spec"));
-  // M05 驳回 Spec -> cancelled + 方案已被拒绝消息
-  await clickText("这份不对, 重写");
+  // M05 驳回 Spec -> cancelled + 方案没有通过消息
+  await clickTextRetry("这份不对, 重写");
   const rejSpec = await waitHeadline("已经停下来了", 60000);
-  const rejSpecMsg = (await bodyText()).includes("搭建方案 已被拒绝");
-  await record("M05", rejSpec && rejSpecMsg, "驳回方案后本轮收口, 消息指明被拒的是搭建方案");
+  const rejSpecMsg = await waitText("搭建方案没有通过", 20000);
+  await record("M05", rejSpec && rejSpecMsg, "驳回方案后本轮收口, 消息指明没有通过的是搭建方案");
   await resubmit();
-  await clickText("确认, 开始搭建");
-  await waitHeadline("搭建方案定好了，请你确认", 90000);
-  // M06 计划也要改 (target=prd) -> cancelled + 计划已被拒绝消息
-  await clickText("计划也要改");
+  await clickTextRetry("确认, 开始搭建");
+  await waitApprovalCard(90000);
+  // M06 计划也要改 (target=prd) -> cancelled + 计划没有通过消息
+  await clickTextRetry("计划也要改");
   const rejBack = await waitHeadline("已经停下来了", 60000);
-  const rejBackMsg = (await bodyText()).includes("产品计划 已被拒绝");
-  await record("M06", rejBack && rejBackMsg, "方案面点「计划也要改」后收口, 消息指明被拒的是产品计划");
+  const rejBackMsg = await waitText("产品计划没有通过", 20000);
+  await record("M06", rejBack && rejBackMsg, "方案面点「计划也要改」后收口, 消息指明没有通过的是产品计划");
   await resubmit();
-  await clickText("确认, 开始搭建");
-  await waitHeadline("搭建方案定好了，请你确认", 90000);
-  await clickText("确认, 开始搭建");
+  await clickTextRetry("确认, 开始搭建");
+  await waitApprovalCard(90000);
+  await clickTextRetry("确认, 开始搭建");
   const building = await waitHeadline("动手搭建", 60000).catch(() => false);
   const done = await waitHeadline("做好了", 240000);
   await record("M07", done, `确认方案后构建推进至完成 (途经动手搭建=${building})`);
@@ -508,12 +530,12 @@ async function scenarioPublishBlocked(): Promise<void> {
   const leak = await plantLeak(pid);
   await clickText("版本");
   await sleep(800);
-  await clickText("发布应用");
+  await clickTextRetry("发布应用");
   const blocked = await waitText("先拦下了", 60000);
   const findings = await cdp.ev<number>("document.querySelectorAll('.findings li').length");
   await record("R09", blocked && findings >= 1, `发布被拦面呈现 ${findings} 条发现与两处置按钮`, await shot("E-blocked"));
   await rm(leak, { force: true });
-  await clickText("我已处理, 重新检查");
+  await clickTextRetry("我已处理, 重新检查");
   const live = await waitText("已经发布成功", 60000);
   await record("R10", live, "清除问题后复扫转发布成功面");
 }
@@ -526,9 +548,9 @@ async function scenarioPublishAnyway(): Promise<void> {
   await plantLeak(pid);
   await clickText("版本");
   await sleep(800);
-  await clickText("发布应用");
+  await clickTextRetry("发布应用");
   await waitText("先拦下了", 60000);
-  await clickText("了解风险, 仍然发布");
+  await clickTextRetry("了解风险, 仍然发布");
   const live = await waitText("已经发布成功", 60000);
   await record("R11", live, "点「了解风险, 仍然发布」后转已发布成功面", await shot("F-anyway"));
 }
@@ -593,7 +615,7 @@ async function scenarioRail(): Promise<void> {
   await clickText("做一个记账本应用");
   const started = await waitText("开始了", 30000);
   await record("L05", started, "左栏示例 chip 点击即发起生成");
-  await clickText("停下来");
+  await clickTextRetry("停下来");
   const stopped = await waitHeadline("已经停下来了", 60000);
   await record("L13", stopped, "运行中点停下来后呈现已停下来状态", await shot("H-stopped"));
   // L11/L12 文件上传
