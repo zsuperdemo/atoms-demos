@@ -812,7 +812,9 @@ const SCENARIOS: Record<string, () => Promise<void>> = {
 const ORDER = ["home", "examples", "main", "iterate", "publish", "blocked", "anyway", "clarify", "rail", "exceptions", "mobile"];
 
 async function main(): Promise<void> {
-  const only = process.argv.find((a) => a.startsWith("--only="))?.slice(7).split(",") ?? ORDER;
+  const onlyArg = process.argv.find((a) => a.startsWith("--only="))?.slice(7)
+    ?? process.argv[process.argv.indexOf("--only") + 1];
+  const only = onlyArg && !onlyArg.startsWith("--") ? onlyArg.split(",") : ORDER;
   // 复测合并: 载入既有 results.json, 本轮结果按编号 upsert, 不覆盖其他场景的既有结论
   try {
     const prev = JSON.parse(await readFile(RESULTS, "utf8")) as PointResult[];
@@ -876,6 +878,8 @@ async function main(): Promise<void> {
 
     cdp = new Cdp();
     await cdp.connect();
+    // OOPIF (预览 iframe) 目标须先开发现, 否则 Target.getTargets 只返回 page 目标
+    await cdp.send("Target.setDiscoverTargets", { discover: true });
     const t = await cdp.send("Target.createTarget", { url: WEB + "/" }) as { targetId?: string };
     const att = await cdp.send("Target.attachToTarget", { targetId: t.targetId, flatten: true }) as { sessionId?: string };
     pageSession = att.sessionId;
