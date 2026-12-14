@@ -112,5 +112,28 @@ const inDir = (files: string[], sub: string) => files.filter((f) => f.includes(`
   check("R8 console 只在 log.ts/migrate.ts 出现", hits.length === 0, hits.join("; "));
 }
 
+// R9 密码学实现单点 (entropy EG-02): HMAC/加解密原语只许 lib/crypto.ts,
+// 其余模块 (含 lib/app-token.ts) 一律委托, 禁止内联 createHmac 等平行实现
+{
+  const hits: string[] = [];
+  for (const f of serverFiles) {
+    if (f.endsWith("lib/crypto.ts")) continue;
+    if (/createHmac|createCipheriv|createDecipheriv/.test(readFileSync(f, "utf8"))) hits.push(path.relative(repoRoot, f));
+  }
+  check("R9 createHmac/createCipheriv/createDecipheriv 只在 lib/crypto.ts 出现", hits.length === 0, hits.join("; "));
+}
+
+// R10 发布契约单点 (entropy EG-03): PublishResultDTO 与 ScanFindingDTO
+// 只许在 packages/shared 定义, server/web 只许 import 消费, 禁止本地再定义
+{
+  const hits: string[] = [];
+  for (const f of [...serverFiles, ...webFiles]) {
+    if (/interface\s+(PublishResult|PublishResultDTO|ScanFinding|ScanFindingDTO)\b/.test(readFileSync(f, "utf8"))) {
+      hits.push(path.relative(repoRoot, f));
+    }
+  }
+  check("R10 发布结果/扫描发现类型只在 shared 定义", hits.length === 0, hits.join("; "));
+}
+
 console.log(failures === 0 ? "\nARCH FITNESS ALL GREEN" : `\n${failures} FAILURES`);
 process.exit(failures === 0 ? 0 : 1);

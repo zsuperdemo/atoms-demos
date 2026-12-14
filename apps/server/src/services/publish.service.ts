@@ -1,21 +1,11 @@
 import { readdir, readFile, stat } from "node:fs/promises";
 import path from "node:path";
-import { AppError } from "@atoms/shared";
+import { AppError, type PublishResultDTO } from "@atoms/shared";
 import type { AppDataRepo } from "../db/repositories/appdata.repo.js";
 import type { EventsRepo } from "../db/repositories/events.repo.js";
 import type { EventBusPort } from "../events/bus.js";
 import type { SandboxDriverPort } from "../sandbox/sandbox.service.js";
-import { scanAppFiles, type ScanFinding } from "../security/scan.js";
-
-export interface PublishResult {
-  status: "live" | "blocked";
-  versionNo: number;
-  url: string | null;
-  scanId: string;
-  findings: ScanFinding[];
-  /** clean | blocked | publish_anyway | resolved (留痕口径见 migration 0004) */
-  decision: string;
-}
+import { scanAppFiles } from "../security/scan.js";
 
 export interface PublishDeps {
   appData: AppDataRepo;
@@ -73,7 +63,7 @@ export class PublishService {
   async publish(
     projectId: string,
     opts: { versionNo?: number; confirmAnyway?: boolean },
-  ): Promise<PublishResult> {
+  ): Promise<PublishResultDTO> {
     const version = opts.versionNo !== undefined
       ? await this.deps.appData.getVersion(projectId, opts.versionNo)
       : await this.deps.appData.latestVersion(projectId);

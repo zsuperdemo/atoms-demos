@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type {
   ApprovalDTO, ArtifactDTO, EventEnvelope, FileDTO, MessageDTO,
-  ProjectDetailDTO, ProjectSummaryDTO, RunDTO,
+  ProjectDetailDTO, ProjectSummaryDTO, RunDTO, ScanFindingDTO,
 } from "@atoms/shared";
 import { EVENT_TYPES } from "@atoms/shared/events";
 import { api, ApiClientError } from "../lib/api.js";
@@ -63,7 +63,7 @@ export function WorkspacePage({
   const [tab, setTab] = useState<"preview" | "version" | "records">("preview");
   const [device, setDevice] = useState<"desktop" | "tablet" | "mobile">("desktop");
   const [logs, setLogs] = useState<string[]>([]);
-  const [publishBlocked, setPublishBlocked] = useState<{ versionNo: number; findings: { file: string; rule: string; snippet: string }[] } | null>(null);
+  const [publishBlocked, setPublishBlocked] = useState<{ versionNo: number; findings: ScanFindingDTO[] } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const lastSeq = useRef(0);

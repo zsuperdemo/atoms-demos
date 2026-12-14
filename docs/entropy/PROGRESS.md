@@ -1,0 +1,115 @@
+# 治理进度 (entropy 治理轮)
+
+## 轮次记录
+
+### 第一轮 (2026-12-15): 建图 + 清单 + 首批
+
+- 基线: 主仓 HEAD 8276c91 (B5 落地时点; B6/B7 在主树施工中, 其文件
+  域 runner/sandbox/qa/providers/settings 本轮实施批次全部避开)。
+- 执行面: git worktree ~/workspace/atoms-demo-entropy, 分支 entropy-gov。
+  worktree 的 node_modules 以符号链接借主仓各包 (pnpm 二进制缺失的
+  环境绕行, 见 LESSONS-GUARD 既有口径); @atoms/shared 经主仓 dist
+  解析 — 本轮批次不改 shared 源码, 该绕行不影响结论面。
+- 基线行为证据 (改动前, worktree 内复跑): arch.fitness 全绿;
+  轻量套件组 settings.unit / qa.synth / scan.unit / page.render /
+  codegen.snapshot / provider.contract / pool.unit 逐套 ALL GREEN。
+  需 PG 集群的套件 (integration/e2e 系/runner.gaps/ui-fullchain)
+  未在 worktree 复跑: 其集群与端口属 B 线共享验证面, 按单写者纪律
+  不另起; 本轮批次的验证面以类型检查 + 静态适应度 + 等价性脚本 +
+  轻量套件组承担, 该边界如实登记。
+- 产出: MAP.md (架构地图/状态所有权/数据流)、TASK-POOL.md (新发现
+  EG-01..EG-05 + 衔接行 X-01..X-13 + 待确认 D-EG-1..3)、ADR-LOG.md
+  (ADR-EG-1/2)。
+- 首批: EG-01 + EG-02 (见下节逐批记录)。
+
+## 逐批记录
+
+(每批: 基线 -> 迁移 -> 删旧 -> 复审 -> 验证 -> 防回归约束, 逐批回写)
+
+### EG-01 设计 token SSOT 收敛 (commit 86f4dc7)
+- 基线: 三落点实测 — DESIGN front matter #EFEAE0 vs DESIGN Colors
+  表与 tokens.css #EFEADE; 4 别名 var() 全仓零消费实测。
+- 迁移与删旧: front matter 对齐 #EFEADE (ADR-EG-1, 渲染面零变化);
+  删 --muted/--success/--warning/--surface-muted 四个同值别名。
+- 复审与验证: check-tokens 正例通过; /tmp 副本注入漂移反例退出 1
+  (能抓); web typecheck 绿; 改动后轻量套件组与对账复跑全绿。
+- 防回归: apps/web/scripts/check-tokens.mjs 接入 web build 前置
+  (映射一致/同值组白名单/var 引用有定义 三检)。
+
+### EG-02 app-token HMAC 单点收敛
+- 基线: 改动前 app-token.ts 原文留存于等价脚本内作基线实现。
+- 迁移与删旧: appTokenFor 改委托 crypto.hmacSha256, verifyAppToken
+  改委托 crypto.hashEquals; 内联 createHmac/timingSafeEqual 删除。
+  app-token 模块保留 (Deletion Test: 删之令牌语义扩散到两处调用方)。
+- 复审与验证: 等价脚本 200 组令牌逐字节一致 + 1000 组校验结果
+  一致; arch.fitness R9 正例绿、向 app-token 注入 createHmac 反例
+  转红、还原后复绿; server typecheck 绿。
+- 防回归: arch.fitness R9 (密码学原语只许 lib/crypto.ts)。
+
+## 第一轮收尾对账
+
+- worktree 提交链: 62fb39b (基建) -> 86f4dc7 (EG-01) -> EG-02 ->
+  本回写提交; 主仓工作树未动 (仅只读 git log/status 取证)。
+- 全量回归口径对账: 基线 276 项中, 本轮在 worktree 实跑面 =
+  arch.fitness (9 规则) + 轻量套件组 7 套 + web/server typecheck +
+  check-tokens; 需 PG 集群的套件未复跑 (共享验证面单写者纪律,
+  见本文件第一轮记录的边界登记), 故不宣称 276 项全量复跑 — 本轮
+  批次的行为等价由等价脚本与静态门承担, 与批次风险面相称。
+- 下一轮候选: EG-03 (发布结果契约迁 shared, 下批首选);
+  EG-04/EG-05 待 B 线收尾后解锁。
+
+## 轮次记录 (续)
+
+### 第二轮 (2026-12-15): 无登录终局 (批次一) + 发布契约收敛 (批次二)
+
+- 基线: worktree HEAD 2921772 (第一轮收尾); 改动前基线复跑 —
+  arch.fitness + 轻量套件组 7 套全绿, server/web/shared 三面
+  typecheck 全绿 (本轮会话内实测)。
+- 批次一 EG-06 (用户 03:47 裁决优先): 见下节。
+
+## 逐批记录 (第二轮)
+
+### EG-06 账号体系终局摘除 (批次一)
+- 基线: 全仓 grep 落点清单 — 路由/service/hasher/shared 契约/web
+  api/装配 (index.ts 与 runner.gaps.ts 两处构造点)/integration
+  测试段/迁移 0001 的 password_hash 列, 逐项分类为账号本体与同名
+  无关 (沙箱 DB 口令、扫描词表)。
+- 迁移与删旧: 见 TASK-POOL EG-06 处置节与 ADR-EG-3; 测试改写 =
+  integration 删注册/登录 4 项检查、后续 CSRF/项目/幂等/列表/登出
+  段改由游客会话承担 (anonCookie), 匿名金路成为唯一会话来源;
+  runner.gaps 同步构造签名。
+- 复审与验证: 残留 grep 代码面清零 (同名无关逐项登记); shared
+  源码独立 outDir 构建产物中 registerInput 零命中 (防主仓旧 dist
+  掩盖); 改动后轻量套件组 7 套 + arch.fitness 全绿、三面
+  typecheck 绿; integration/runner.gaps 语法级检查通过 (需 PG,
+  按共享验证面单写者纪律未在 worktree 实跑, 不宣称该两套实跑)。
+- 防回归: 无账号体系属删除型收敛, 防回归面 = 本节残留 grep 清单
+  与 shared 契约面; 后续轮次扫描沿用同一 grep 口径复查。
+- 附带处置: pnpm-lock.yaml 的 argon2 三段条目已手工精准删除并过
+  YAML 解析校验; 其传递依赖 (@phc/format 等) 的孤儿条目待主仓
+  合并时以 pnpm install 终局对账 (worktree 环境无 pnpm 二进制)。
+
+### EG-03 发布结果契约收敛 (批次二)
+- 基线: 三落点实测 — publish.service 的 PublishResult (含 scanId)、
+  web api.ts 的 PublishResultDTO (无 scanId, 已漂移)、WorkspacePage
+  第 65 行内联 findings 形状; ScanFinding 仅 scan.ts 定义、
+  publish.service 消费。
+- 迁移与删旧: shared/types.ts 新增 ScanFindingDTO 与
+  PublishResultDTO (唯一真源); scan.ts 删本地 ScanFinding 并以 DTO
+  为 scanAppFiles 返回类型; publish.service 删本地 PublishResult,
+  返回类型改 PublishResultDTO; web api.ts 删本地 DTO 改 import;
+  WorkspacePage 的 useState findings 改 ScanFindingDTO。三处旧定义
+  全部删除, 无平行保留。
+- 复审与验证: 本地定义 grep 仅剩 shared 两处; worktree 内重建
+  shared dist 后产物含新 DTO; 因 node_modules 整体借主仓、默认
+  typecheck 解析落主仓旧 dist (批次一同型掩盖面), 本批改用临时
+  tsconfig 以 paths 映射 worktree shared 源码做真源码面验证 —
+  server/web 双面全绿 (临时配置验后删除, 不入仓); 轻量套件组
+  7 套 + arch.fitness 全绿 (scan.unit 覆盖扫描形状面)。
+- 防回归: arch.fitness 新增 R10 — server/web 源码再现
+  interface PublishResult*/ScanFinding* 本地定义即红; 向 web api.ts
+  注入反例实证转红、还原复绿。
+- 边界: 需 PG 的 e2e-p2 发布场景未在 worktree 实跑 (共享验证面
+  纪律), 发布链行为等价由类型面 + scan.unit + 既有 e2e 证据承担,
+  不宣称全量复跑。第二轮两批至此收尾; 下一轮候选 EG-04/EG-05
+  仍待 B 线收尾解锁。

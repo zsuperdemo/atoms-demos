@@ -15,7 +15,7 @@ colors:
   neutral: "#F6F2EA"
   surface: "#FBF9F4"
   surface-raised: "#FFFFFF"
-  surface-sunken: "#EFEAE0"
+  surface-sunken: "#EFEADE"
   outline: "#C9C2B2"
   outline-variant: "#E3DDCF"
   inverse-surface: "#0D3532"

@@ -62,7 +62,7 @@ export function createApp(deps: AppDeps) {
 
   // CSRF (选型: 同步令牌 + Origin 同源校验双检, v3 第十二章口径)。
   // 写操作 (非 GET) 且已有会话时: Origin 存在必须同源; 非认证入口必须带
-  // X-Atoms-CSRF 且与会话派生令牌匹配。认证入口 (login/register/guest)
+  // X-Atoms-CSRF 且与会话派生令牌匹配。会话入口 (guest)
   // 在发会话前没有令牌, 只走同源校验。
   app.use("/api/*", async (c, next) => {
     if (c.req.method === "GET" || c.req.method === "HEAD") return next();

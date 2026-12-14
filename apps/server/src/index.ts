@@ -17,7 +17,6 @@ import { SubprocessSandboxDriver } from "./sandbox/sandbox.service.js";
 import { RunnerService } from "./services/runner.service.js";
 import { PublishService } from "./services/publish.service.js";
 import { DeterministicQaJudge } from "./agents/qa.js";
-import { Argon2Hasher } from "./lib/password.js";
 import { AuthService } from "./services/auth.service.js";
 import { ProjectsService } from "./services/projects.service.js";
 import { createApp } from "./http/app.js";
@@ -30,7 +29,7 @@ const usersRepo = new UsersRepo(db);
 const sessionsRepo = new SessionsRepo(db);
 const projectsRepo = new ProjectsRepo(db);
 
-const auth = new AuthService(usersRepo, sessionsRepo, projectsRepo, new Argon2Hasher(), settings);
+const auth = new AuthService(usersRepo, sessionsRepo, projectsRepo, settings);
 const projects = new ProjectsService(projectsRepo, settings);
 
 const runsRepo = new RunsRepo(db);

@@ -1,15 +1,7 @@
 import type {
   ApprovalDTO, ArtifactDTO, FileDTO, MeDTO, MessageDTO, ProjectDetailDTO,
-  ProjectSummaryDTO, RunDTO, UserDTO, VersionDTO,
+  ProjectSummaryDTO, PublishResultDTO, RunDTO, UserDTO, VersionDTO,
 } from "@atoms/shared";
-
-export interface PublishResultDTO {
-  status: "live" | "blocked";
-  versionNo: number;
-  url: string | null;
-  findings: { file: string; rule: string; snippet: string }[];
-  decision: string;
-}
 
 // 平台 API 客户端: 会话靠 Cookie (credentials: include), 写操作带 X-Atoms-CSRF。
 let csrfToken: string | null = null;
@@ -53,10 +45,6 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
 export const api = {
   me: () => call<MeDTO>("GET", "/api/me"),
   guest: () => call<{ user: UserDTO; csrfToken: string }>("POST", "/api/auth/guest"),
-  login: (email: string, password: string) =>
-    call<{ user: UserDTO; csrfToken: string }>("POST", "/api/auth/login", { email, password }),
-  register: (email: string, password: string, name: string) =>
-    call<{ user: UserDTO; csrfToken: string }>("POST", "/api/auth/register", { email, password, name }),
   logout: () => call<void>("POST", "/api/auth/logout"),
   listProjects: () => call<{ items: ProjectSummaryDTO[]; nextCursor: string | null }>("GET", "/api/projects"),
   createProject: (name: string) =>

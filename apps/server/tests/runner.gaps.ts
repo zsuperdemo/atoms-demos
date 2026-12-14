@@ -28,7 +28,6 @@ import { SubprocessSandboxDriver } from "../src/sandbox/sandbox.service.js";
 import { RunnerService, commitWithRetry, phaseOf } from "../src/services/runner.service.js";
 import { PublishService } from "../src/services/publish.service.js";
 import { DeterministicQaJudge } from "../src/agents/qa.js";
-import { Argon2Hasher } from "../src/lib/password.js";
 import { AuthService } from "../src/services/auth.service.js";
 import { ProjectsService } from "../src/services/projects.service.js";
 import { createApp } from "../src/http/app.js";
@@ -100,7 +99,7 @@ async function bootHarness(provider: LLMProviderPort, net: NetOpts = NET1): Prom
   const appDataRepo = new AppDataRepo(pool);
   const filesRepo = new FilesRepo(pool);
   const bus = new InProcEventBus();
-  const auth = new AuthService(usersRepo, sessionsRepo, projectsRepo, new Argon2Hasher(), settings);
+  const auth = new AuthService(usersRepo, sessionsRepo, projectsRepo, settings);
   const projectsService = new ProjectsService(projectsRepo, settings);
   const sandbox = new SubprocessSandboxDriver(settings, sandboxesRepo);
   const runner = new RunnerService({
@@ -114,7 +113,7 @@ async function bootHarness(provider: LLMProviderPort, net: NetOpts = NET1): Prom
     sandboxesRepo, sandboxes: sandbox, runner, publish,
   });
   const server = serve({ fetch: app.fetch, hostname: "127.0.0.1", port: net.httpPort });
-  const owner = await usersRepo.create({ email: null, passwordHash: null, name: "访客", role: "guest" });
+  const owner = await usersRepo.create({ email: null, name: "访客", role: "guest" });
   return {
     pool, runs: runsRepo, projectsRepo, projectsService, runner, ownerId: owner.id,
     close: async () => {
