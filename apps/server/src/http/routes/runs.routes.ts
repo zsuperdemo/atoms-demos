@@ -156,8 +156,7 @@ export function runRoutes(deps: AppDeps) {
     if (!row?.workdir) return c.json({ data: { lines: [] } });
     try {
       const text = await readFile(path.join(row.workdir, "sandbox.log"), "utf8");
-      return c.json({ data: { lines: text.split("
-").slice(-200) } });
+      return c.json({ data: { lines: text.split(String.fromCharCode(10)).slice(-200) } });
     } catch {
       return c.json({ data: { lines: [] } });
     }
