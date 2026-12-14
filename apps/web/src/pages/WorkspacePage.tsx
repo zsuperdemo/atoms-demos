@@ -3,7 +3,7 @@ import type {
   ApprovalDTO, ArtifactDTO, EventEnvelope, FileDTO, MessageDTO,
   ProjectDetailDTO, ProjectSummaryDTO, RunDTO,
 } from "@atoms/shared";
-import { EVENT_TYPES } from "@atoms/shared";
+import { EVENT_TYPES } from "@atoms/shared/events";
 import { api, ApiClientError } from "../lib/api.js";
 import {
   AGENTS, agentInfo, fieldTypeWord, humanizeEvent, humanizeMessage, previewStatusWord,

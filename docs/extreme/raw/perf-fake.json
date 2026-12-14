@@ -1,0 +1,1515 @@
+{
+  "mode": "fake",
+  "env": {
+    "node": "v24.22.1",
+    "platform": "linux",
+    "at": "2026-12-14T19:47:19.199Z"
+  },
+  "runs": [
+    {
+      "run": 0,
+      "status": "succeeded",
+      "wallMs": 1098,
+      "steps": [
+        {
+          "step_key": "mike.route",
+          "kind": "llm",
+          "status": "completed",
+          "ms": "7.974000"
+        },
+        {
+          "step_key": "emma.prd.0",
+          "kind": "llm",
+          "status": "completed",
+          "ms": "8.277000"
+        },
+        {
+          "step_key": "bob.spec.0",
+          "kind": "llm",
+          "status": "completed",
+          "ms": "3.761000"
+        },
+        {
+          "step_key": "alex.build",
+          "kind": "tool",
+          "status": "completed",
+          "ms": "199.627000"
+        },
+        {
+          "step_key": "qa.smoke",
+          "kind": "gate",
+          "status": "completed",
+          "ms": "174.599000"
+        },
+        {
+          "step_key": "qa.contract",
+          "kind": "gate",
+          "status": "completed",
+          "ms": "81.541000"
+        },
+        {
+          "step_key": "qa.ui",
+          "kind": "gate",
+          "status": "completed",
+          "ms": "6.978000"
+        },
+        {
+          "step_key": "qa.judge",
+          "kind": "gate",
+          "status": "completed",
+          "ms": "2.856000"
+        },
+        {
+          "step_key": "alex.deliver",
+          "kind": "tool",
+          "status": "completed",
+          "ms": "278.278000"
+        }
+      ],
+      "events": [
+        {
+          "type": "run.created",
+          "ts_ms": "1797277639958.213000"
+        },
+        {
+          "type": "message.created",
+          "ts_ms": "1797277639960.746000"
+        },
+        {
+          "type": "run.status",
+          "ts_ms": "1797277639968.099000"
+        },
+        {
+          "type": "step.started",
+          "ts_ms": "1797277639973.663000"
+        },
+        {
+          "type": "step.completed",
+          "ts_ms": "1797277639977.403000"
+        },
+        {
+          "type": "run.status",
+          "ts_ms": "1797277639988.431000"
+        },
+        {
+          "type": "step.started",
+          "ts_ms": "1797277639991.616000"
+        },
+        {
+          "type": "step.progress",
+          "ts_ms": "1797277639999.682000"
+        },
+        {
+          "type": "step.completed",
+          "ts_ms": "1797277639999.851000"
+        },
+        {
+          "type": "artifact.created",
+          "ts_ms": "1797277640040.954000"
+        },
+        {
+          "type": "message.created",
+          "ts_ms": "1797277640043.638000"
+        },
+        {
+          "type": "approval.decided",
+          "ts_ms": "1797277640050.381000"
+        },
+        {
+          "type": "run.status",
+          "ts_ms": "1797277640052.012000"
+        },
+        {
+          "type": "step.started",
+          "ts_ms": "1797277640053.640000"
+        },
+        {
+          "type": "step.progress",
+          "ts_ms": "1797277640055.949000"
+        },
+        {
+          "type": "step.progress",
+          "ts_ms": "1797277640055.878000"
+        },
+        {
+          "type": "step.completed",
+          "ts_ms": "1797277640060.359000"
+        },
+        {
+          "type": "artifact.created",
+          "ts_ms": "1797277640065.302000"
+        },
+        {
+          "type": "message.created",
+          "ts_ms": "1797277640067.196000"
+        },
+        {
+          "type": "approval.decided",
+          "ts_ms": "1797277640069.621000"
+        },
+        {
+          "type": "run.status",
+          "ts_ms": "1797277640071.708000"
+        },
+        {
+          "type": "step.started",
+          "ts_ms": "1797277640072.471000"
+        },
+        {
+          "type": "step.progress",
+          "ts_ms": "1797277640074.897000"
+        },
+        {
+          "type": "step.progress",
+          "ts_ms": "1797277640075.689000"
+        },
+        {
+          "type": "step.progress",
+          "ts_ms": "1797277640075.834000"
+        },
+        {
+          "type": "step.progress",
+          "ts_ms": "1797277640075.757000"
+        },
+        {
+          "type": "sandbox.status",
+          "ts_ms": "1797277640268.212000"
+        },
+        {
+          "type": "step.completed",
+          "ts_ms": "1797277640272.504000"
+        },
+        {
+          "type": "run.status",
+          "ts_ms": "1797277640282.487000"
+        },
+        {
+          "type": "step.started",
+          "ts_ms": "1797277640288.317000"
+        },
+        {
+          "type": "step.completed",
+          "ts_ms": "1797277640462.960000"
+        },
+        {
+          "type": "step.started",
+          "ts_ms": "1797277640465.374000"
+        },
+        {
+          "type": "step.started",
+          "ts_ms": "1797277640465.392000"
+        },
+        {
+          "type": "step.completed",
+          "ts_ms": "1797277640472.873000"
+        },
+        {
+          "type": "step.completed",
+          "ts_ms": "1797277640547.543000"
+        },
+        {
+          "type": "step.started",
+          "ts_ms": "1797277640549.863000"
+        },
+        {
+          "type": "step.completed",
+          "ts_ms": "1797277640552.010000"
+        },
+        {
+          "type": "artifact.created",
+          "ts_ms": "1797277640554.836000"
+        },
+        {
+          "type": "qa.judged",
+          "ts_ms": "1797277640555.655000"
+        },
+        {
+          "type": "message.created",
+          "ts_ms": "1797277640557.949000"
+        },
+        {
+          "type": "preview.ready",
+          "ts_ms": "1797277640559.056000"
+        },
+        {
+          "type": "run.status",
+          "ts_ms": "1797277640561.017000"
+        },
+        {
+          "type": "step.started",
+          "ts_ms": "1797277640562.130000"
+        },
+        {
+          "type": "step.completed",
+          "ts_ms": "1797277640840.107000"
+        },
+        {
+          "type": "version.created",
+          "ts_ms": "1797277640841.467000"
+        },
+        {
+          "type": "run.status",
+          "ts_ms": "1797277640843.196000"
+        },
+        {
+          "type": "message.created",
+          "ts_ms": "1797277640846.214000"
+        },
+        {
+          "type": "run.completed",
+          "ts_ms": "1797277640847.164000"
+        }
+      ]
+    },
+    {
+      "run": 1,
+      "status": "succeeded",
+      "wallMs": 520,
+      "steps": [
+        {
+          "step_key": "mike.route",
+          "kind": "llm",
+          "status": "completed",
+          "ms": "0.940000"
+        },
+        {
+          "step_key": "emma.prd.0",
+          "kind": "llm",
+          "status": "completed",
+          "ms": "1.565000"
+        },
+        {
+          "step_key": "bob.spec.0",
+          "kind": "llm",
+          "status": "completed",
+          "ms": "2.280000"
+        },
+        {
+          "step_key": "alex.build",
+          "kind": "tool",
+          "status": "completed",
+          "ms": "13.268000"
+        },
+        {
+          "step_key": "qa.smoke",
+          "kind": "gate",
+          "status": "completed",
+          "ms": "40.034000"
+        },
+        {
+          "step_key": "qa.contract",
+          "kind": "gate",
+          "status": "completed",
+          "ms": "12.964000"
+        },
+        {
+          "step_key": "qa.ui",
+          "kind": "gate",
+          "status": "completed",
+          "ms": "5.729000"
+        },
+        {
+          "step_key": "qa.judge",
+          "kind": "gate",
+          "status": "completed",
+          "ms": "1.170000"
+        },
+        {
+          "step_key": "alex.deliver",
+          "kind": "tool",
+          "status": "completed",
+          "ms": "214.666000"
+        }
+      ],
+      "events": [
+        {
+          "type": "run.created",
+          "ts_ms": "1797277641100.054000"
+        },
+        {
+          "type": "message.created",
+          "ts_ms": "1797277641101.570000"
+        },
+        {
+          "type": "run.status",
+          "ts_ms": "1797277641104.121000"
+        },
+        {
+          "type": "step.started",
+          "ts_ms": "1797277641105.063000"
+        },
+        {
+          "type": "step.completed",
+          "ts_ms": "1797277641105.991000"
+        },
+        {
+          "type": "run.status",
+          "ts_ms": "1797277641107.238000"
+        },
+        {
+          "type": "step.started",
+          "ts_ms": "1797277641108.736000"
+        },
+        {
+          "type": "step.progress",
+          "ts_ms": "1797277641109.794000"
+        },
+        {
+          "type": "step.completed",
+          "ts_ms": "1797277641109.911000"
+        },
+        {
+          "type": "artifact.created",
+          "ts_ms": "1797277641111.766000"
+        },
+        {
+          "type": "message.created",
+          "ts_ms": "1797277641113.018000"
+        },
+        {
+          "type": "approval.decided",
+          "ts_ms": "1797277641115.099000"
+        },
+        {
+          "type": "run.status",
+          "ts_ms": "1797277641116.482000"
+        },
+        {
+          "type": "step.started",
+          "ts_ms": "1797277641117.939000"
+        },
+        {
+          "type": "step.progress",
+          "ts_ms": "1797277641119.401000"
+        },
+        {
+          "type": "step.progress",
+          "ts_ms": "1797277641119.465000"
+        },
+        {
+          "type": "step.completed",
+          "ts_ms": "1797277641119.859000"
+        },
+        {
+          "type": "artifact.created",
+          "ts_ms": "1797277641122.166000"
+        },
+        {
+          "type": "message.created",
+          "ts_ms": "1797277641123.802000"
+        },
+        {
+          "type": "approval.decided",
+          "ts_ms": "1797277641125.949000"
+        },
+        {
+          "type": "run.status",
+          "ts_ms": "1797277641127.402000"
+        },
+        {
+          "type": "step.started",
+          "ts_ms": "1797277641128.560000"
+        },
+        {
+          "type": "step.progress",
+          "ts_ms": "1797277641129.571000"
+        },
+        {
+          "type": "step.progress",
+          "ts_ms": "1797277641129.627000"
+        },
+        {
+          "type": "step.progress",
+          "ts_ms": "1797277641129.664000"
+        },
+        {
+          "type": "step.progress",
+          "ts_ms": "1797277641129.740000"
+        },
+        {
+          "type": "sandbox.status",
+          "ts_ms": "1797277641140.968000"
+        },
+        {
+          "type": "step.completed",
+          "ts_ms": "1797277641141.807000"
+        },
+        {
+          "type": "run.status",
+          "ts_ms": "1797277641143.288000"
+        },
+        {
+          "type": "step.started",
+          "ts_ms": "1797277641143.956000"
+        },
+        {
+          "type": "step.completed",
+          "ts_ms": "1797277641184.043000"
+        },
+        {
+          "type": "step.started",
+          "ts_ms": "1797277641185.400000"
+        },
+        {
+          "type": "step.started",
+          "ts_ms": "1797277641185.946000"
+        },
+        {
+          "type": "step.completed",
+          "ts_ms": "1797277641192.068000"
+        },
+        {
+          "type": "step.completed",
+          "ts_ms": "1797277641198.650000"
+        },
+        {
+          "type": "step.started",
+          "ts_ms": "1797277641199.882000"
+        },
+        {
+          "type": "step.completed",
+          "ts_ms": "1797277641201.043000"
+        },
+        {
+          "type": "artifact.created",
+          "ts_ms": "1797277641203.038000"
+        },
+        {
+          "type": "qa.judged",
+          "ts_ms": "1797277641203.885000"
+        },
+        {
+          "type": "message.created",
+          "ts_ms": "1797277641205.447000"
+        },
+        {
+          "type": "preview.ready",
+          "ts_ms": "1797277641206.044000"
+        },
+        {
+          "type": "run.status",
+          "ts_ms": "1797277641206.962000"
+        },
+        {
+          "type": "step.started",
+          "ts_ms": "1797277641207.524000"
+        },
+        {
+          "type": "step.completed",
+          "ts_ms": "1797277641422.212000"
+        },
+        {
+          "type": "version.created",
+          "ts_ms": "1797277641423.301000"
+        },
+        {
+          "type": "run.status",
+          "ts_ms": "1797277641425.197000"
+        },
+        {
+          "type": "message.created",
+          "ts_ms": "1797277641427.642000"
+        },
+        {
+          "type": "run.completed",
+          "ts_ms": "1797277641428.619000"
+        }
+      ]
+    },
+    {
+      "run": 2,
+      "status": "succeeded",
+      "wallMs": 814,
+      "steps": [
+        {
+          "step_key": "mike.route",
+          "kind": "llm",
+          "status": "completed",
+          "ms": "0.924000"
+        },
+        {
+          "step_key": "emma.prd.0",
+          "kind": "llm",
+          "status": "completed",
+          "ms": "1.242000"
+        },
+        {
+          "step_key": "bob.spec.0",
+          "kind": "llm",
+          "status": "completed",
+          "ms": "1.612000"
+        },
+        {
+          "step_key": "alex.build",
+          "kind": "tool",
+          "status": "completed",
+          "ms": "18.158000"
+        },
+        {
+          "step_key": "qa.smoke",
+          "kind": "gate",
+          "status": "completed",
+          "ms": "46.843000"
+        },
+        {
+          "step_key": "qa.contract",
+          "kind": "gate",
+          "status": "completed",
+          "ms": "15.980000"
+        },
+        {
+          "step_key": "qa.ui",
+          "kind": "gate",
+          "status": "completed",
+          "ms": "7.620000"
+        },
+        {
+          "step_key": "qa.judge",
+          "kind": "gate",
+          "status": "completed",
+          "ms": "3.214000"
+        },
+        {
+          "step_key": "alex.deliver",
+          "kind": "tool",
+          "status": "completed",
+          "ms": "412.125000"
+        }
+      ],
+      "events": [
+        {
+          "type": "run.created",
+          "ts_ms": "1797277641647.264000"
+        },
+        {
+          "type": "message.created",
+          "ts_ms": "1797277641648.179000"
+        },
+        {
+          "type": "run.status",
+          "ts_ms": "1797277641650.708000"
+        },
+        {
+          "type": "step.started",
+          "ts_ms": "1797277641652.037000"
+        },
+        {
+          "type": "step.completed",
+          "ts_ms": "1797277641652.953000"
+        },
+        {
+          "type": "run.status",
+          "ts_ms": "1797277641655.226000"
+        },
+        {
+          "type": "step.started",
+          "ts_ms": "1797277641656.238000"
+        },
+        {
+          "type": "step.progress",
+          "ts_ms": "1797277641657.350000"
+        },
+        {
+          "type": "step.completed",
+          "ts_ms": "1797277641657.453000"
+        },
+        {
+          "type": "artifact.created",
+          "ts_ms": "1797277641659.366000"
+        },
+        {
+          "type": "message.created",
+          "ts_ms": "1797277641661.092000"
+        },
+        {
+          "type": "approval.decided",
+          "ts_ms": "1797277641663.318000"
+        },
+        {
+          "type": "run.status",
+          "ts_ms": "1797277641664.665000"
+        },
+        {
+          "type": "step.started",
+          "ts_ms": "1797277641665.791000"
+        },
+        {
+          "type": "step.progress",
+          "ts_ms": "1797277641667.209000"
+        },
+        {
+          "type": "step.progress",
+          "ts_ms": "1797277641667.317000"
+        },
+        {
+          "type": "step.completed",
+          "ts_ms": "1797277641667.417000"
+        },
+        {
+          "type": "artifact.created",
+          "ts_ms": "1797277641670.392000"
+        },
+        {
+          "type": "message.created",
+          "ts_ms": "1797277641672.366000"
+        },
+        {
+          "type": "approval.decided",
+          "ts_ms": "1797277641674.239000"
+        },
+        {
+          "type": "run.status",
+          "ts_ms": "1797277641675.759000"
+        },
+        {
+          "type": "step.started",
+          "ts_ms": "1797277641677.616000"
+        },
+        {
+          "type": "step.progress",
+          "ts_ms": "1797277641679.022000"
+        },
+        {
+          "type": "step.progress",
+          "ts_ms": "1797277641679.092000"
+        },
+        {
+          "type": "step.progress",
+          "ts_ms": "1797277641679.233000"
+        },
+        {
+          "type": "step.progress",
+          "ts_ms": "1797277641679.140000"
+        },
+        {
+          "type": "sandbox.status",
+          "ts_ms": "1797277641694.137000"
+        },
+        {
+          "type": "step.completed",
+          "ts_ms": "1797277641695.052000"
+        },
+        {
+          "type": "run.status",
+          "ts_ms": "1797277641696.547000"
+        },
+        {
+          "type": "step.started",
+          "ts_ms": "1797277641697.238000"
+        },
+        {
+          "type": "step.completed",
+          "ts_ms": "1797277641744.127000"
+        },
+        {
+          "type": "step.started",
+          "ts_ms": "1797277641745.407000"
+        },
+        {
+          "type": "step.started",
+          "ts_ms": "1797277641746.295000"
+        },
+        {
+          "type": "step.completed",
+          "ts_ms": "1797277641754.830000"
+        },
+        {
+          "type": "step.completed",
+          "ts_ms": "1797277641761.378000"
+        },
+        {
+          "type": "step.started",
+          "ts_ms": "1797277641763.716000"
+        },
+        {
+          "type": "step.completed",
+          "ts_ms": "1797277641766.460000"
+        },
+        {
+          "type": "artifact.created",
+          "ts_ms": "1797277641771.974000"
+        },
+        {
+          "type": "qa.judged",
+          "ts_ms": "1797277641774.239000"
+        },
+        {
+          "type": "message.created",
+          "ts_ms": "1797277641777.117000"
+        },
+        {
+          "type": "preview.ready",
+          "ts_ms": "1797277641778.459000"
+        },
+        {
+          "type": "run.status",
+          "ts_ms": "1797277641780.516000"
+        },
+        {
+          "type": "step.started",
+          "ts_ms": "1797277641782.535000"
+        },
+        {
+          "type": "step.completed",
+          "ts_ms": "1797277642192.919000"
+        },
+        {
+          "type": "version.created",
+          "ts_ms": "1797277642195.284000"
+        },
+        {
+          "type": "run.status",
+          "ts_ms": "1797277642198.286000"
+        },
+        {
+          "type": "message.created",
+          "ts_ms": "1797277642203.360000"
+        },
+        {
+          "type": "run.completed",
+          "ts_ms": "1797277642204.334000"
+        }
+      ]
+    },
+    {
+      "run": 3,
+      "status": "succeeded",
+      "wallMs": 796,
+      "steps": [
+        {
+          "step_key": "mike.route",
+          "kind": "llm",
+          "status": "completed",
+          "ms": "8.785000"
+        },
+        {
+          "step_key": "emma.prd.0",
+          "kind": "llm",
+          "status": "completed",
+          "ms": "5.547000"
+        },
+        {
+          "step_key": "bob.spec.0",
+          "kind": "llm",
+          "status": "completed",
+          "ms": "3.215000"
+        },
+        {
+          "step_key": "alex.build",
+          "kind": "tool",
+          "status": "completed",
+          "ms": "230.388000"
+        },
+        {
+          "step_key": "qa.smoke",
+          "kind": "gate",
+          "status": "completed",
+          "ms": "48.402000"
+        },
+        {
+          "step_key": "qa.ui",
+          "kind": "gate",
+          "status": "completed",
+          "ms": "8.284000"
+        },
+        {
+          "step_key": "qa.contract",
+          "kind": "gate",
+          "status": "completed",
+          "ms": "21.622000"
+        },
+        {
+          "step_key": "qa.judge",
+          "kind": "gate",
+          "status": "completed",
+          "ms": "5.042000"
+        },
+        {
+          "step_key": "alex.deliver",
+          "kind": "tool",
+          "status": "completed",
+          "ms": "389.086000"
+        }
+      ],
+      "events": [
+        {
+          "type": "run.created",
+          "ts_ms": "1797277642511.479000"
+        },
+        {
+          "type": "message.created",
+          "ts_ms": "1797277642512.371000"
+        },
+        {
+          "type": "run.status",
+          "ts_ms": "1797277642518.604000"
+        },
+        {
+          "type": "step.started",
+          "ts_ms": "1797277642524.029000"
+        },
+        {
+          "type": "step.completed",
+          "ts_ms": "1797277642532.819000"
+        },
+        {
+          "type": "run.status",
+          "ts_ms": "1797277642537.909000"
+        },
+        {
+          "type": "step.started",
+          "ts_ms": "1797277642540.164000"
+        },
+        {
+          "type": "step.completed",
+          "ts_ms": "1797277642542.727000"
+        },
+        {
+          "type": "step.progress",
+          "ts_ms": "1797277642545.169000"
+        },
+        {
+          "type": "artifact.created",
+          "ts_ms": "1797277642547.273000"
+        },
+        {
+          "type": "message.created",
+          "ts_ms": "1797277642550.335000"
+        },
+        {
+          "type": "approval.decided",
+          "ts_ms": "1797277642554.028000"
+        },
+        {
+          "type": "run.status",
+          "ts_ms": "1797277642555.848000"
+        },
+        {
+          "type": "step.started",
+          "ts_ms": "1797277642556.820000"
+        },
+        {
+          "type": "step.progress",
+          "ts_ms": "1797277642559.479000"
+        },
+        {
+          "type": "step.progress",
+          "ts_ms": "1797277642559.849000"
+        },
+        {
+          "type": "step.completed",
+          "ts_ms": "1797277642560.271000"
+        },
+        {
+          "type": "artifact.created",
+          "ts_ms": "1797277642564.164000"
+        },
+        {
+          "type": "message.created",
+          "ts_ms": "1797277642568.812000"
+        },
+        {
+          "type": "approval.decided",
+          "ts_ms": "1797277642571.401000"
+        },
+        {
+          "type": "run.status",
+          "ts_ms": "1797277642575.820000"
+        },
+        {
+          "type": "step.started",
+          "ts_ms": "1797277642577.348000"
+        },
+        {
+          "type": "step.progress",
+          "ts_ms": "1797277642578.835000"
+        },
+        {
+          "type": "step.progress",
+          "ts_ms": "1797277642578.871000"
+        },
+        {
+          "type": "step.progress",
+          "ts_ms": "1797277642578.912000"
+        },
+        {
+          "type": "step.progress",
+          "ts_ms": "1797277642579.859000"
+        },
+        {
+          "type": "sandbox.status",
+          "ts_ms": "1797277642807.095000"
+        },
+        {
+          "type": "step.completed",
+          "ts_ms": "1797277642808.240000"
+        },
+        {
+          "type": "run.status",
+          "ts_ms": "1797277642810.605000"
+        },
+        {
+          "type": "step.started",
+          "ts_ms": "1797277642811.950000"
+        },
+        {
+          "type": "step.completed",
+          "ts_ms": "1797277642855.325000"
+        },
+        {
+          "type": "step.started",
+          "ts_ms": "1797277642862.409000"
+        },
+        {
+          "type": "step.started",
+          "ts_ms": "1797277642863.840000"
+        },
+        {
+          "type": "step.completed",
+          "ts_ms": "1797277642870.179000"
+        },
+        {
+          "type": "step.completed",
+          "ts_ms": "1797277642884.759000"
+        },
+        {
+          "type": "step.started",
+          "ts_ms": "1797277642885.900000"
+        },
+        {
+          "type": "step.completed",
+          "ts_ms": "1797277642890.751000"
+        },
+        {
+          "type": "artifact.created",
+          "ts_ms": "1797277642894.461000"
+        },
+        {
+          "type": "qa.judged",
+          "ts_ms": "1797277642896.122000"
+        },
+        {
+          "type": "message.created",
+          "ts_ms": "1797277642898.045000"
+        },
+        {
+          "type": "preview.ready",
+          "ts_ms": "1797277642898.734000"
+        },
+        {
+          "type": "run.status",
+          "ts_ms": "1797277642900.592000"
+        },
+        {
+          "type": "step.started",
+          "ts_ms": "1797277642901.858000"
+        },
+        {
+          "type": "step.completed",
+          "ts_ms": "1797277643290.598000"
+        },
+        {
+          "type": "version.created",
+          "ts_ms": "1797277643292.319000"
+        },
+        {
+          "type": "run.status",
+          "ts_ms": "1797277643293.948000"
+        },
+        {
+          "type": "message.created",
+          "ts_ms": "1797277643296.326000"
+        },
+        {
+          "type": "run.completed",
+          "ts_ms": "1797277643296.938000"
+        }
+      ]
+    },
+    {
+      "run": 4,
+      "status": "succeeded",
+      "wallMs": 785,
+      "steps": [
+        {
+          "step_key": "mike.route",
+          "kind": "llm",
+          "status": "completed",
+          "ms": "0.940000"
+        },
+        {
+          "step_key": "emma.prd.0",
+          "kind": "llm",
+          "status": "completed",
+          "ms": "1.121000"
+        },
+        {
+          "step_key": "bob.spec.0",
+          "kind": "llm",
+          "status": "completed",
+          "ms": "1.123000"
+        },
+        {
+          "step_key": "alex.build",
+          "kind": "tool",
+          "status": "completed",
+          "ms": "239.904000"
+        },
+        {
+          "step_key": "qa.smoke",
+          "kind": "gate",
+          "status": "completed",
+          "ms": "41.679000"
+        },
+        {
+          "step_key": "qa.contract",
+          "kind": "gate",
+          "status": "completed",
+          "ms": "12.673000"
+        },
+        {
+          "step_key": "qa.ui",
+          "kind": "gate",
+          "status": "completed",
+          "ms": "4.930000"
+        },
+        {
+          "step_key": "qa.judge",
+          "kind": "gate",
+          "status": "completed",
+          "ms": "1.313000"
+        },
+        {
+          "step_key": "alex.deliver",
+          "kind": "tool",
+          "status": "completed",
+          "ms": "246.057000"
+        }
+      ],
+      "events": [
+        {
+          "type": "run.created",
+          "ts_ms": "1797277643330.876000"
+        },
+        {
+          "type": "message.created",
+          "ts_ms": "1797277643331.752000"
+        },
+        {
+          "type": "run.status",
+          "ts_ms": "1797277643333.819000"
+        },
+        {
+          "type": "step.started",
+          "ts_ms": "1797277643334.932000"
+        },
+        {
+          "type": "step.completed",
+          "ts_ms": "1797277643335.824000"
+        },
+        {
+          "type": "run.status",
+          "ts_ms": "1797277643336.993000"
+        },
+        {
+          "type": "step.started",
+          "ts_ms": "1797277643337.866000"
+        },
+        {
+          "type": "step.progress",
+          "ts_ms": "1797277643338.923000"
+        },
+        {
+          "type": "step.completed",
+          "ts_ms": "1797277643338.997000"
+        },
+        {
+          "type": "artifact.created",
+          "ts_ms": "1797277643341.249000"
+        },
+        {
+          "type": "message.created",
+          "ts_ms": "1797277643342.430000"
+        },
+        {
+          "type": "approval.decided",
+          "ts_ms": "1797277643343.924000"
+        },
+        {
+          "type": "run.status",
+          "ts_ms": "1797277643345.246000"
+        },
+        {
+          "type": "step.started",
+          "ts_ms": "1797277643346.142000"
+        },
+        {
+          "type": "step.progress",
+          "ts_ms": "1797277643347.131000"
+        },
+        {
+          "type": "step.progress",
+          "ts_ms": "1797277643347.171000"
+        },
+        {
+          "type": "step.completed",
+          "ts_ms": "1797277643347.719000"
+        },
+        {
+          "type": "artifact.created",
+          "ts_ms": "1797277643349.830000"
+        },
+        {
+          "type": "message.created",
+          "ts_ms": "1797277643351.074000"
+        },
+        {
+          "type": "approval.decided",
+          "ts_ms": "1797277643353.006000"
+        },
+        {
+          "type": "run.status",
+          "ts_ms": "1797277643354.338000"
+        },
+        {
+          "type": "step.started",
+          "ts_ms": "1797277643355.232000"
+        },
+        {
+          "type": "step.progress",
+          "ts_ms": "1797277643356.492000"
+        },
+        {
+          "type": "step.progress",
+          "ts_ms": "1797277643356.935000"
+        },
+        {
+          "type": "step.progress",
+          "ts_ms": "1797277643356.515000"
+        },
+        {
+          "type": "step.progress",
+          "ts_ms": "1797277643356.441000"
+        },
+        {
+          "type": "sandbox.status",
+          "ts_ms": "1797277643592.856000"
+        },
+        {
+          "type": "step.completed",
+          "ts_ms": "1797277643596.159000"
+        },
+        {
+          "type": "run.status",
+          "ts_ms": "1797277643602.542000"
+        },
+        {
+          "type": "step.started",
+          "ts_ms": "1797277643603.766000"
+        },
+        {
+          "type": "step.completed",
+          "ts_ms": "1797277643645.442000"
+        },
+        {
+          "type": "step.started",
+          "ts_ms": "1797277643646.579000"
+        },
+        {
+          "type": "step.started",
+          "ts_ms": "1797277643647.098000"
+        },
+        {
+          "type": "step.completed",
+          "ts_ms": "1797277643651.553000"
+        },
+        {
+          "type": "step.completed",
+          "ts_ms": "1797277643659.125000"
+        },
+        {
+          "type": "step.started",
+          "ts_ms": "1797277643660.304000"
+        },
+        {
+          "type": "step.completed",
+          "ts_ms": "1797277643661.464000"
+        },
+        {
+          "type": "artifact.created",
+          "ts_ms": "1797277643662.926000"
+        },
+        {
+          "type": "qa.judged",
+          "ts_ms": "1797277643663.458000"
+        },
+        {
+          "type": "message.created",
+          "ts_ms": "1797277643664.336000"
+        },
+        {
+          "type": "preview.ready",
+          "ts_ms": "1797277643664.729000"
+        },
+        {
+          "type": "run.status",
+          "ts_ms": "1797277643665.517000"
+        },
+        {
+          "type": "step.started",
+          "ts_ms": "1797277643666.927000"
+        },
+        {
+          "type": "step.completed",
+          "ts_ms": "1797277643912.494000"
+        },
+        {
+          "type": "version.created",
+          "ts_ms": "1797277643913.486000"
+        },
+        {
+          "type": "run.status",
+          "ts_ms": "1797277643915.215000"
+        },
+        {
+          "type": "message.created",
+          "ts_ms": "1797277643917.383000"
+        },
+        {
+          "type": "run.completed",
+          "ts_ms": "1797277643918.179000"
+        }
+      ]
+    }
+  ],
+  "sandboxRestarts": {
+    "samples": [
+      {
+        "httpMs": 231,
+        "readyMs": 237
+      },
+      {
+        "httpMs": 326,
+        "readyMs": 330
+      },
+      {
+        "httpMs": 227,
+        "readyMs": 231
+      },
+      {
+        "httpMs": 343,
+        "readyMs": 373
+      },
+      {
+        "httpMs": 334,
+        "readyMs": 338
+      },
+      {
+        "httpMs": 222,
+        "readyMs": 226
+      },
+      {
+        "httpMs": 323,
+        "readyMs": 329
+      },
+      {
+        "httpMs": 566,
+        "readyMs": 573
+      },
+      {
+        "httpMs": 248,
+        "readyMs": 253
+      },
+      {
+        "httpMs": 229,
+        "readyMs": 233
+      },
+      {
+        "httpMs": 524,
+        "readyMs": 527
+      },
+      {
+        "httpMs": 521,
+        "readyMs": 525
+      }
+    ],
+    "httpMs": {
+      "n": 12,
+      "min": 222,
+      "p50": 326,
+      "p95": 566,
+      "max": 566,
+      "mean": 341.1666666666667
+    },
+    "readyMs": {
+      "n": 12,
+      "min": 226,
+      "p50": 330,
+      "p95": 573,
+      "max": 573,
+      "mean": 347.9166666666667
+    }
+  },
+  "api": {
+    "projectList": {
+      "samplesMs": [
+        3.7,
+        3.1,
+        3.6,
+        2.6,
+        2.8,
+        2.2,
+        2,
+        2.1,
+        2.3,
+        2.8,
+        3,
+        2.5,
+        2.5,
+        2.2,
+        1.9,
+        4.2,
+        2.5,
+        2.4,
+        8.8,
+        2.6,
+        2.8,
+        3,
+        3.4,
+        2.8,
+        2.7,
+        2.1,
+        2.7,
+        2.9,
+        2.9,
+        2.8
+      ],
+      "n": 30,
+      "min": 1.8686800000014046,
+      "p50": 2.7525249999998778,
+      "p95": 4.229208999999173,
+      "max": 8.7601080000004,
+      "mean": 2.93335079999991
+    },
+    "projectDetail": {
+      "samplesMs": [
+        3.4,
+        13.4,
+        4.5,
+        5.5,
+        22.6,
+        4.6,
+        3.3,
+        4,
+        3.5,
+        17,
+        7.8,
+        5.6,
+        6,
+        6.2,
+        7.4,
+        9.2,
+        6.2,
+        7.3,
+        4.2,
+        4.3,
+        4.8,
+        5.1,
+        4,
+        4.3,
+        3.4,
+        3.7,
+        5.5,
+        4.9,
+        4.9,
+        4.8
+      ],
+      "n": 30,
+      "min": 3.3050530000000435,
+      "p50": 4.936217000000397,
+      "p95": 16.98024699999951,
+      "max": 22.55905899999925,
+      "mean": 6.378919399999904
+    },
+    "runDetail": {
+      "samplesMs": [
+        3.2,
+        3.8,
+        4.1,
+        4.5,
+        2.9,
+        2.8,
+        2.6,
+        2.6,
+        2.5,
+        2.5,
+        3,
+        2.9,
+        3.3,
+        3,
+        2.8,
+        2.9,
+        3.2,
+        2.8,
+        3.9,
+        3.2,
+        2.8,
+        2.8,
+        3.8,
+        3,
+        3,
+        2.7,
+        3.7,
+        3.4,
+        2.9,
+        2.6
+      ],
+      "n": 30,
+      "min": 2.48113899999953,
+      "p50": 2.951833999999508,
+      "p95": 4.105032999999821,
+      "max": 4.453003999999055,
+      "mean": 3.1063613999999387
+    },
+    "me": {
+      "samplesMs": [
+        2,
+        2,
+        1.9,
+        2.4,
+        1.7,
+        1.5,
+        1.9,
+        1.5,
+        1.9,
+        2.4,
+        2.1,
+        2.2,
+        2.1,
+        1.7,
+        1.7,
+        1.4,
+        1.5,
+        1.5,
+        1.9,
+        2,
+        1.6,
+        1.6,
+        1.3,
+        1.2,
+        1.7,
+        1.7,
+        1.5,
+        1.5,
+        1.5,
+        1.5
+      ],
+      "n": 30,
+      "min": 1.2261079999989306,
+      "p50": 1.6773640000010346,
+      "p95": 2.38846999999987,
+      "max": 2.406355999999505,
+      "mean": 1.744751100000091
+    }
+  }
+}

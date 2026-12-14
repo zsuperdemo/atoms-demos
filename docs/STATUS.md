@@ -37,7 +37,8 @@
 - 额度 (22:31 令): 不设 run 预算硬上限; runs.budget_cny 只作记账口径;
   用量 (token/调用数) 记 run.state.usage, 记账失败不拦截生成;
   防失控只保留技术上限: 单 run 步数上限 (PIPELINE_MAX_STEPS_PER_RUN, 默认 64)
-  与单次请求超时 (LLM_REQUEST_TIMEOUT_MS, 默认 60s)。
+  与单次请求超时 (B1 起按段标定: LLM_TIMEOUT_PRD_MS/SPEC_MS/BUILD_MS/ITERATION_MS,
+  默认 120s/180s/300s/120s; 旧 LLM_REQUEST_TIMEOUT_MS 单值口径已删除)。
 - 模型档位 (N08): 界面只暴露已实现档位; 供应商与模型由服务端配置决定
   (LLM_PROVIDER / LLM_MODEL)。专用 key 已切 default 分组 (57 模型可用),
   按 Agent 角色分模型为 P2 配置扩展 (端口与注册表已支持, 业务代码不硬编码模型名)。
@@ -184,3 +185,25 @@ docs/code-audit/GAP-INVENTORY.md):
 - 机器门注记: code_design_lint.py 只覆盖 Python, 对本仓 TS 文件
   全部 SKIP (退出码 0 但 0 文件受检); 实际机器门为 tsc strict +
   arch.fitness + 测试套件。
+
+## 极致化可落地子集 B1–B7 (2026-12-15, HEAD 见 git log)
+
+- 逐批结果与量级对照: docs/extreme/IMPLEMENTATION.md (本轮唯一对账面)。
+- B1 正确性: 超时按段标定 + 失败步错误摘要落账与前端可达; 默认配置
+  e2e.fastcode 2 例全绿 (修复默认 60s 截断 build 段缺陷)。
+- B2 QA 并行 + 事件单语句落库: 事件写 0.85 → 0.42 ms/条 (2.0×);
+  整轮墙钟收益约 20–30ms (预期 −60–100ms 系高估, 已分类)。
+- B3 沙箱常驻池: 池命中 build 步 16–64ms (冷启约 230ms); 回池账本
+  释放与状态清理有 sandbox.pool 15 项钉住 (数据零串扰)。
+- B4 流式透传: step.progress 增量字数事件 + 前端折叠呈现; 真实 2 例
+  流式下 usage 落账完整。
+- B5 前缀缓存: 系统提示词字节级稳定钉死 + cachedTokens 观测面;
+  真实 2 例缓存命中率 71%/80% (VERIFIED), 延迟收益 CLAIMED。
+- B6 代码收敛: 生产净 −13 行 / 测试净 −119 行; 中档目标未达 —
+  审计估算基于打磨前形态, D1/D2/D3/D8 经实测复核不实施 (逐项对账
+  在 IMPLEMENTATION.md)。
+- B7 runner 拆分: 1028 → 644 行 + services/runner/ 五模块, 纯重构。
+- 收尾复测: 16 套件全绿 (检查项累计约 310, 基线 276); 基准总复跑
+  Fake 全链路稳态 785–814ms/轮 (基线 779–831), 沙箱重启 p50 330ms
+  (基线 445), API p50 1.7–4.9ms (基线 4.3–7.0), bundle JS 181.2 kB
+  (基线 180.6); e2e.fastcode 默认配置 2 例全绿 (60.9s/48.2s)。
