@@ -220,6 +220,11 @@ function scanEntropy(sink: Sink, f: AppFile, threshold: number): void {
   while ((m = literal.exec(f.content)) !== null && count < MAX_FINDINGS_PER_RULE_FILE) {
     const token = m[1]!;
     if (sink.reportedValues.has(token)) continue;
+    // 含 ${} 插值的模板串是代码而非字面量值 (如 URL 路径模板
+    // `${PLATFORM}/internal/apps/${PROJECT_ID}/data...`): 插值段与
+    // 路径段拼出的表观熵是构造伪影, e2e-p2 实测每个生成应用必中。
+    // 无插值的模板字面量仍照常检出。
+    if (token.includes("${")) continue;
     if (isPlaceholderValue(token) || isBenignShape(token)) continue;
     if (charClasses(token) < 2) continue;
     const entropy = shannonEntropy(token);

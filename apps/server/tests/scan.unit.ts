@@ -111,6 +111,13 @@ check("env 引用与占位值不误报", clean.length === 0, JSON.stringify(clea
     { entropyThreshold: 6.0 },
   );
   check("阈值 6.0 时同一串不命中 (阈值真被消费)", !lowered.some((f) => f.rule === "high-entropy-string"));
+  // 含插值的 URL 模板串是代码不是字面量值: 表观熵为构造伪影不检出
+  // (e2e-p2 实测: 平台模板 server.mjs 的 data 面 URL 模板必中此伪影)
+  const tpl = scanAppFiles([
+    { path: "tpl.mjs", content: "const u = `${PLATFORM}/internal/apps/${PROJECT_ID}/data${idPart}`;" },
+  ]);
+  check("含插值的模板串不触发熵检出", !tpl.some((f) => f.rule === "high-entropy-string"),
+    JSON.stringify(tpl.map((h) => h.rule)));
 }
 
 // E-06 数据访问规则: 跨区 critical / 平台表与驱动 high / 无口令地址 medium
