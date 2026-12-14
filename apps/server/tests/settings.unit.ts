@@ -69,6 +69,16 @@ check(
     thrown({ ...baseEnv(), LLM_TIMEOUT_SPEC_MS: "10" }).includes("LLM_TIMEOUT_SPEC_MS"));
 }
 
+// 4c. B3 沙箱池大小: 默认 2 / 覆盖 / 越界点名
+{
+  const s = loadSettings(baseEnv());
+  check("沙箱池默认大小 2", s.sandbox.poolSize === 2, String(s.sandbox.poolSize));
+  check("SANDBOX_POOL_SIZE=0 关闭池落值",
+    loadSettings({ ...baseEnv(), SANDBOX_POOL_SIZE: "0" }).sandbox.poolSize === 0);
+  check("沙箱池越界点名",
+    thrown({ ...baseEnv(), SANDBOX_POOL_SIZE: "99" }).includes("SANDBOX_POOL_SIZE"));
+}
+
 // 5. 单价表: 坏条目点名; 默认表折算可用
 check(
   "单价表坏条目点名",

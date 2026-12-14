@@ -42,6 +42,17 @@ export class SandboxesRepo {
     return { status: r.status, url: r.preview_url, port: r.port, pid: r.pid, workdir: r.workdir };
   }
 
+  /** 释放端口占用 (B3 回池): 进程回池后端口归池不归项目, 账本须同步
+   * 让出 port (唯一约束) 与 pid/url, 否则下一项目绑定同端口 upsert 撞键。 */
+  async releaseClaim(projectId: string): Promise<void> {
+    await this.db.query(
+      `update sandboxes
+         set status = 'stopped', pid = null, port = null, preview_url = null, updated_at = now()
+       where project_id = $1`,
+      [projectId],
+    );
+  }
+
   async setStatus(projectId: string, status: string): Promise<void> {
     await this.db.query(
       "update sandboxes set status = $2, updated_at = now() where project_id = $1",

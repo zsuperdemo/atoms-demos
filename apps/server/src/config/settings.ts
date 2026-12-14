@@ -94,6 +94,9 @@ export interface Settings {
     /** 子进程 PATH 透传值: 在此单点捕获进程 env (B5), 沙箱驱动只读本字段,
      * 不再直读 process.env (CS-S6)。 */
     pathEnv: string;
+    /** 沙箱常驻池大小 (B3): 预启的空白运行时进程数, start 时绑定复用
+     * 免冷启; 0 = 关闭池 (逐次冷启, 原形态)。env SANDBOX_POOL_SIZE。 */
+    poolSize: number;
   };
   llm: {
     /** 供应商注册表键 (E1: 走注册表不硬编码): fake | fastcode */
@@ -210,6 +213,7 @@ export function loadSettings(env: NodeJS.ProcessEnv = process.env): Settings {
       portStart: intIn(env, "SANDBOX_PORT_START", 19_100, 1_024, 65_535, problems),
       portEnd: intIn(env, "SANDBOX_PORT_END", 19_199, 1_024, 65_535, problems),
       pathEnv: env["PATH"] ?? "",
+      poolSize: intIn(env, "SANDBOX_POOL_SIZE", 2, 0, 16, problems),
     },
     llm: {
       provider: env["LLM_PROVIDER"] ?? "fake",
