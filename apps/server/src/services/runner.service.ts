@@ -2,11 +2,13 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import {
   AppError,
+  LEAD_AGENT_NAMES,
   prdSchema,
   specSchema,
   type ApprovalDTO,
   type CreateRunInput,
   type EventType,
+  type LeadAgent,
   type LifecyclePhase,
   type Prd,
   type QaCheckResult,
@@ -35,6 +37,17 @@ class StopSignal extends Error {
   constructor() {
     super("STOP_REQUESTED");
   }
+}
+
+/**
+ * @ 指定解析 (N11): 需求文本开头的 @Mike/@Emma/@Bob/@Alex (大小写不敏感,
+ * 后接空白/标点/结尾) 指定本轮主导智能体; 显式 leadAgent 字段优先于文本解析。
+ * 解析只认开头位置, 正文中间出现的 @ 不触发 (避免误指定)。
+ */
+const LEAD_MENTION_RE = /^@(mike|emma|bob|alex)(?=[\s,，。、:：;；]|$)/i;
+export function parseLeadMention(requirement: string): LeadAgent | null {
+  const m = LEAD_MENTION_RE.exec(requirement.trim());
+  return m ? (m[1]!.toLowerCase() as LeadAgent) : null;
 }
 
 /** Mike 澄清回合 (N01): 路由后、PRD 前; 确定性规则给出 0-1 个问题 (真实供应商后扩 0-3)。 */
@@ -128,17 +141,22 @@ export class RunnerService {
       budgetCny: this.settings.pipeline.runBudgetCny,
     });
     const autoApprove = input.autoApprove ?? this.settings.pipeline.autoApprove;
+    // 主导智能体 (N11): 显式字段 > 需求文本 @ 前缀 > 缺省 mike; leadSpecified 记是否经用户指定
+    const mentioned = parseLeadMention(input.requirement);
+    const lead: LeadAgent = input.leadAgent ?? mentioned ?? "mike";
+    const leadSpecified = input.leadAgent !== undefined || mentioned !== null;
     // run 上下文: 审批模式与参考文件摘要+引用 (N07: 不整文件塞入, 只记摘要)
-    await this.deps.runs.updateState(run.id, { autoApprove, referenceFiles });
+    await this.deps.runs.updateState(run.id, { autoApprove, referenceFiles, leadAgent: lead, leadSpecified });
     await this.deps.runs.appendMessage({
       projectId, runId: run.id, role: "user", agent: null, content: input.requirement,
     });
-    await this.emit(projectId, run.id, "run.created", null, { requirement: input.requirement });
+    await this.emit(projectId, run.id, "run.created", lead, { requirement: input.requirement, leadAgent: lead });
     await this.emit(projectId, run.id, "message.created", null, { role: "user" });
     void this.execute(run.id, autoApprove).catch((e) => {
       console.error(`[runner] execute ${run.id} crashed`, e);
     });
-    return run;
+    // 回读一次: DTO 的 leadAgent 投影自 state, 须在 updateState 后取
+    return (await this.deps.runs.get(run.id)) ?? run;
   }
 
   // ---------- 主链 ----------
@@ -148,11 +166,22 @@ export class RunnerService {
     try {
       const run = await this.deps.runs.get(runId);
       if (!run || run.status !== "queued") return;
+      // 本轮主导 (N11): @ 指定者担任路由与解说; 路由规则本身不变, 只是执行与署名归属主导者
+      const lead: LeadAgent = run.leadAgent;
+      const leadState = await this.deps.runs.getState(run.id);
+      const leadSpecified = leadState["leadSpecified"] === true;
       await this.setStatus(run, "routing");
-      const decision = await this.step(run, "mike.route", "mike", "llm", async () =>
+      const decision = await this.step(run, "mike.route", lead, "llm", async () =>
         routeRequirement(run.requirement ?? "", run.kind === "iterate"),
       );
       this.checkStop(run.id);
+      if (leadSpecified) {
+        await this.deps.runs.appendMessage({
+          projectId: run.projectId, runId: run.id, role: "agent", agent: lead,
+          content: `本轮由 ${LEAD_AGENT_NAMES[lead]} 主导路由与解说, 其余环节由团队按分工协作。`,
+        });
+        await this.emit(run.projectId, run.id, "message.created", lead, { role: "agent" });
+      }
       if (decision.outcome === "route") {
         const questions = clarifyQuestions(run.requirement ?? "");
         if (questions.length > 0 && !autoApprove) {
@@ -161,10 +190,10 @@ export class RunnerService {
           await this.deps.runs.updateState(run.id, { ...state, pendingClarify: questions });
           await this.setStatus(run, "answering");
           await this.deps.runs.appendMessage({
-            projectId: run.projectId, runId: run.id, role: "agent", agent: "mike",
+            projectId: run.projectId, runId: run.id, role: "agent", agent: lead,
             content: `澄清一下: ${questions.join(" ")}`,
           });
-          await this.emit(run.projectId, run.id, "message.created", "mike", { role: "agent" });
+          await this.emit(run.projectId, run.id, "message.created", lead, { role: "agent" });
           return;
         }
         if (questions.length > 0 && autoApprove) {
@@ -178,10 +207,10 @@ export class RunnerService {
       if (decision.outcome === "abstain") {
         await this.setStatus(run, "answering");
         await this.deps.runs.appendMessage({
-          projectId: run.projectId, runId: run.id, role: "agent", agent: "mike",
+          projectId: run.projectId, runId: run.id, role: "agent", agent: lead,
           content: `需要更多信息: ${decision.reason}。请补充描述你想做的应用 (例如: 做一个待办事项应用)。`,
         });
-        await this.emit(run.projectId, run.id, "message.created", "mike", { role: "agent" });
+        await this.emit(run.projectId, run.id, "message.created", lead, { role: "agent" });
         await this.setStatus(run, "succeeded");
         await this.emit(run.projectId, run.id, "run.completed", null, { status: "succeeded", phase: "stopped" });
         return;

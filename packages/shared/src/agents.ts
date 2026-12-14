@@ -83,6 +83,21 @@ export const specSchema = z.object({
 });
 export type Spec = z.infer<typeof specSchema>;
 
+/**
+ * 可被 @ 指定的主导智能体 (对齐附录 N11): 被指定者在该轮担任路由与解说,
+ * 其余环节 (PRD/Spec/构建/QA) 协作分工不变; 未指定时沿用 Mike 路由。
+ * QA 是判定环节而非主导候选, 不入此枚举 (附录重点判定: QA 保持独立)。
+ */
+export const LEAD_AGENTS = ["mike", "emma", "bob", "alex"] as const;
+export type LeadAgent = (typeof LEAD_AGENTS)[number];
+
+export const LEAD_AGENT_NAMES: Record<LeadAgent, string> = {
+  mike: "Mike",
+  emma: "Emma",
+  bob: "Bob",
+  alex: "Alex",
+};
+
 /** Mike 路由结论: 三态含 abstain 出口 (定案 3.3, LESSONS-GUARD A2/A3)。 */
 export type RouteDecision =
   | { outcome: "route"; kind: "create" | "iterate"; reason: string }

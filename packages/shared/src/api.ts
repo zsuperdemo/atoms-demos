@@ -32,6 +32,8 @@ export const createRunInput = z.object({
   requirement: z.string().min(1).max(2000),
   /** 简单核审批自动通过开关 (定案 2.2: 审批点可自动跳过); 缺省走 Settings 默认 */
   autoApprove: z.boolean().optional(),
+  /** @ 指定本轮主导智能体 (对齐附录 N11); 缺省或需求文本无 @ 前缀时由 Mike 路由 */
+  leadAgent: z.enum(["mike", "emma", "bob", "alex"]).optional(),
 });
 export type CreateRunInput = z.infer<typeof createRunInput>;
 

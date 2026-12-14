@@ -2,9 +2,11 @@ import { randomUUID } from "node:crypto";
 import type { Db } from "../pool.js";
 import {
   AppError,
+  LEAD_AGENTS,
   RUN_TERMINAL_STATUSES,
   type ApprovalDTO,
   type ArtifactDTO,
+  type LeadAgent,
   type MessageDTO,
   type RunDTO,
   type RunStatus,
@@ -18,16 +20,26 @@ interface RunRow {
   requirement: string | null;
   slot_released: boolean;
   error: unknown;
+  state: Record<string, unknown> | null;
   created_at: Date;
   started_at: Date | null;
   ended_at: Date | null;
 }
+
+/** 主导智能体投影 (N11): 真源为 runs.state.leadAgent, 非法/缺失回落 mike (默认路由)。 */
+const leadOf = (state: Record<string, unknown> | null): LeadAgent => {
+  const raw = state?.["leadAgent"];
+  return typeof raw === "string" && (LEAD_AGENTS as readonly string[]).includes(raw)
+    ? (raw as LeadAgent)
+    : "mike";
+};
 
 const toRunDTO = (r: RunRow): RunDTO => ({
   id: r.id,
   projectId: r.project_id,
   kind: r.kind,
   status: r.status,
+  leadAgent: leadOf(r.state),
   requirement: r.requirement,
   slotReleased: r.slot_released,
   error: r.error ?? null,

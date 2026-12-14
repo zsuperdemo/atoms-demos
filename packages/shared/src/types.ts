@@ -1,3 +1,5 @@
+import type { LeadAgent } from "./agents.js";
+
 // 生命周期与领域状态词汇 (v4 定案 4.3): 全系统各只有一套。
 
 /** 统一生命周期五相位; 各领域状态必须可投影到此。 */
@@ -46,6 +48,8 @@ export interface RunDTO {
   projectId: string;
   kind: "create" | "iterate" | "fix" | "question";
   status: RunStatus;
+  /** 本轮主导智能体 (N11): @ 指定值, 缺省 "mike"; 真源在 runs.state, 此处为投影 */
+  leadAgent: LeadAgent;
   requirement: string | null;
   slotReleased: boolean;
   error: unknown;
