@@ -138,5 +138,29 @@ P3 后未决 (登记, 不静默):
 - N16 发布安全扫描门本体已随 P2 落地; P3 发布子系统 (slug 子域名 /
   暂停取消发布 / 独立部署地址) 属 22:28 范围令砍除面, 不做。
   分享链接/数据库浏览/自定义域名/压测设施同令不做, 不排期。
-- Docker 沙箱形态、compose 本机实跑、repairing 修复回路: 维持
-  P1/P2 节登记口径不变。
+- Docker 沙箱形态、compose 本机实跑: 维持 P1/P2 节登记口径不变
+  (2026-12-15 补静态校验: compose/Dockerfile 五面一致, 实跑仍
+  UNOBSERVED, 见 GAP-INVENTORY G-13)。
+
+缺口修复轮 (2026-12-15, 全代码盘点 20 项逐项处置, 真源
+docs/code-audit/GAP-INVENTORY.md):
+- 已修复: G-02 日期本地可读呈现 (模板与 PAGE_SYSTEM 同规);
+  G-03 repairing 修复回路 (QA fail 后 Alex 按问题清单修复 + 复检
+  一次); G-04 awaiting_destructive 破坏性变更确认门 (确认/拒绝
+  剔除/自动确认三路); G-05+G-06 成本记账链 (单价表配置面折算
+  cost_cny 落账, 项目列表页人话用量呈现); G-14 .env.example
+  键集补齐; pg 连接池 error 监听与自愈 (UI 测试登记项)。
+- 已摘除 (枚举面与行为对齐): G-07 jobs 表 (迁移 0005) 与状态机
+  文档进程内执行口径; G-08 Result/ok/err; G-09 stopping 相位;
+  G-10 kind 的 fix/question (CHECK 与类型收窄 create/iterate);
+  G-11 decision 的 revise; G-12 沙箱 cpuCores/memoryMb 登记值;
+  G-18 runs.trace_id 死列。
+- 测试面: G-17 补测三项 (delivering git 重试 — 此前无实现, 已补
+  commitWithRetry 上限 3 次; answering 供应商失败出口; 数据 API
+  PUT 路径), (d) 沙箱启动失败路径保持 UNOBSERVED; G-16 有界
+  手工变异 11 条全被抓 (docs/code-audit/MUTATION.md)。
+- 已复验: G-15 FastCode 真实 E2E 2 例全绿 (新 PAGE_SYSTEM +
+  记账链真实落账 costCny 0.984); 全量回归 11 套件 256 项全绿,
+  server/web 双 typecheck 0。
+- 不做/待用户: G-19 (N13/N14/N15) 用户已裁决不做; G-20 项目
+  链接 (部署点选未回复) 与自我介绍视频 (须用户本人录制)。
