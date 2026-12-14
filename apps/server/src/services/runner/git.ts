@@ -3,23 +3,58 @@
  * 身份以 -c 注入, 不改全局配置。
  */
 import { execFile } from "node:child_process";
+import { readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import path from "node:path";
 import { promisify } from "node:util";
 
 const execFileP = promisify(execFile);
 
+/** git 子进程统一有界 (审查 F3-15): 无 timeout 时单个挂死的 git 调用
+ * (如等 index.lock 的交互提示) 可无限阻塞交付段; maxBuffer 防大输出撑爆。 */
+const GIT_OPTS = { timeout: 30_000, maxBuffer: 16 * 1024 * 1024 } as const;
+const gitRaw = (args: string[]) => execFileP("git", args, GIT_OPTS);
+
 /** git 提交工作目录全部文件; 无变更时复用 HEAD。身份以 -c 注入, 不改全局配置。 */
 export async function gitBranch(workdir: string): Promise<string | null> {
   try {
-    const out = await execFileP("git", ["-C", workdir, "branch", "--show-current"]);
+    const out = await gitRaw(["-C", workdir, "branch", "--show-current"]);
     return out.stdout.trim() || null;
   } catch {
     return null;
   }
 }
 
-/** 把指定路径检出到目标提交的工作区状态 (回滚代码面; 不动 HEAD 与其他路径)。 */
+/**
+ * 把指定路径检出到目标提交的工作区状态 (回滚代码面; 不动 HEAD 与其他路径)。
+ * 审查 F3-14: `git checkout <sha> -- <paths>` 只覆盖目标树中存在的文件,
+ * 后续版本新增、目标版本没有的文件会残留并被下一次提交当作 restore 的
+ * 一部分 — 检出后按目标树文件集删除多余文件, 使代码面与目标版本严格一致。
+ */
 export async function gitCheckoutPaths(workdir: string, sha: string, paths: string[]): Promise<void> {
-  await execFileP("git", ["-C", workdir, "checkout", sha, "--", ...paths]);
+  await gitRaw(["-C", workdir, "checkout", sha, "--", ...paths]);
+  for (const p of paths) {
+    const tree = await gitRaw(["-C", workdir, "ls-tree", "-r", "--name-only", sha, "--", p]);
+    const keep = new Set(tree.stdout.split("\n").map((s) => s.trim()).filter(Boolean));
+    const root = path.join(workdir, p);
+    const present: string[] = [];
+    const walk = async (dir: string): Promise<void> => {
+      let entries;
+      try {
+        entries = await readdir(dir, { withFileTypes: true });
+      } catch {
+        return;
+      }
+      for (const e of entries) {
+        const full = path.join(dir, e.name);
+        if (e.isDirectory()) await walk(full);
+        else present.push(path.relative(workdir, full).split(path.sep).join("/"));
+      }
+    };
+    await walk(root);
+    for (const rel of present) {
+      if (!keep.has(rel)) await rm(path.join(workdir, rel), { force: true });
+    }
+  }
 }
 
 /**
@@ -41,19 +76,67 @@ export async function commitWithRetry(
   throw lastErr instanceof Error ? lastErr : new Error(String(lastErr));
 }
 
+/** 陈旧 index.lock 清理 (审查 F3-15): 进程被杀遗留的锁会让后续全部 git
+ * 写操作失败; 锁龄超过 60 秒判定为陈旧 (正常 git 写操作远短于此) 才清。 */
+async function clearStaleIndexLock(workdir: string): Promise<void> {
+  const lock = path.join(workdir, ".git", "index.lock");
+  try {
+    const st = await stat(lock);
+    if (Date.now() - st.mtimeMs > 60_000) await rm(lock, { force: true });
+  } catch { /* 无锁或刚消失: 正常路径 */ }
+}
+
+/** 沙箱运行日志不入版本 (审查 F3-16): sandbox.log 写在 workdir 根,
+ * 不排除会被 git add -A 一起提交, 且日志持续追加使「无变更」判据永假。 */
+async function ensureGitignore(workdir: string): Promise<void> {
+  const file = path.join(workdir, ".gitignore");
+  let current = "";
+  try {
+    current = await readFile(file, "utf8");
+  } catch { /* 尚无 .gitignore */ }
+  const lines = current.split("\n").map((s) => s.trim());
+  if (!lines.includes("sandbox.log")) {
+    await writeFile(file, `${current}${current && !current.endsWith("\n") ? "\n" : ""}sandbox.log\n`, "utf8");
+  }
+}
+
 export async function gitCommitAll(workdir: string, message: string): Promise<string> {
   const git = (args: string[]) =>
-    execFileP("git", ["-C", workdir, "-c", "user.name=Muse", "-c", "user.email=muse@local", ...args]);
+    gitRaw(["-C", workdir, "-c", "user.name=Muse", "-c", "user.email=muse@local", ...args]);
+  let isRepo = false;
   try {
-    await execFileP("git", ["-C", workdir, "rev-parse", "--git-dir"]);
+    await gitRaw(["-C", workdir, "rev-parse", "--git-dir"]);
+    isRepo = true;
   } catch {
-    await execFileP("git", ["-C", workdir, "init", "-q"]);
+    isRepo = false;
   }
+  if (isRepo) {
+    // 归属守卫 (审查 F3-13): workdir 位于上级仓库内时 rev-parse 会命中
+    // 上级仓库 — toplevel 与 workdir 不一致即在本目录 init 出独立仓库,
+    // 不把项目文件提交进无关的上级仓库。
+    const top = await gitRaw(["-C", workdir, "rev-parse", "--show-toplevel"]).catch(() => null);
+    const topPath = top?.stdout.trim();
+    if (!topPath || path.resolve(topPath) !== path.resolve(workdir)) {
+      await gitRaw(["-C", workdir, "init", "-q"]);
+    }
+  } else {
+    await gitRaw(["-C", workdir, "init", "-q"]);
+  }
+  await clearStaleIndexLock(workdir);
+  await ensureGitignore(workdir);
   await git(["add", "-A"]);
-  const status = await execFileP("git", ["-C", workdir, "status", "--porcelain"]);
-  if (status.stdout.trim().length > 0) {
+  // 变更判据以暂存区为准 (审查 F3-16): add 之后用 diff --cached 判定,
+  // 与 add 之前的工作区 status 之间不存在竞态窗口。
+  let hasChanges = true;
+  try {
+    await gitRaw(["-C", workdir, "diff", "--cached", "--quiet"]);
+    hasChanges = false;
+  } catch {
+    hasChanges = true;
+  }
+  if (hasChanges) {
     await git(["commit", "-q", "-m", message]);
   }
-  const head = await execFileP("git", ["-C", workdir, "rev-parse", "HEAD"]);
+  const head = await gitRaw(["-C", workdir, "rev-parse", "HEAD"]);
   return head.stdout.trim();
 }

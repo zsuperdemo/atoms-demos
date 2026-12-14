@@ -71,3 +71,13 @@ const app = createApp({
 serve({ fetch: app.fetch, hostname: settings.server.host, port: settings.server.port }, (info) => {
   logInfo("server", `listening on http://${info.address}:${info.port}`);
 });
+
+// 退出处置 (审查 F3-1): 收到终止信号先杀全部沙箱子进程再退出,
+// 不留孤儿进程继续占端口/服务旧数据 (账本面由下次启动回收)。
+for (const sig of ["SIGTERM", "SIGINT"] as const) {
+  process.on(sig, () => {
+    void sandboxDriver.shutdown()
+      .catch(() => undefined)
+      .finally(() => process.exit(0));
+  });
+}

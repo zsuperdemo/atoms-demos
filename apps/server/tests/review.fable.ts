@@ -8,13 +8,15 @@
 import { createServer, type Server } from "node:http";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { mkdtemp, readFile, writeFile, mkdir } from "node:fs/promises";
+import { mkdtemp, readFile, writeFile, mkdir, rm, stat, utimes } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { AppError, prdSchema, specSchema, type Prd, type RunDTO, type Spec } from "@atoms/shared";
 import { RunnerService } from "../src/services/runner.service.js";
 import { producePrd } from "../src/services/runner/prd.stage.js";
 import { buildStage } from "../src/services/runner/build.stage.js";
+import { gitCheckoutPaths, gitCommitAll } from "../src/services/runner/git.js";
+import { SubprocessSandboxDriver } from "../src/sandbox/sandbox.service.js";
 import { InProcEventBus } from "../src/events/bus.js";
 import { DeterministicQaJudge } from "../src/agents/qa.js";
 import { loadSettings } from "../src/config/settings.js";
@@ -488,8 +490,146 @@ async function sectionRunner(): Promise<void> {
   }
 }
 
+// ---------- H3 沙箱驱动与 git 助手 ----------
+class FakeSandboxes {
+  rows = new Map<string, { status: string; pid: number | null; port: number | null; workdir: string | null; url: string | null }>();
+  failReadyUpsert = false;
+  async upsert(input: { projectId: string; status: string; pid: number | null; port: number; workdir: string; previewUrl: string }) {
+    if (this.failReadyUpsert && input.status === "ready") throw new Error("账本写入失败 (注入)");
+    this.rows.set(input.projectId, { status: input.status, pid: input.pid, port: input.port, workdir: input.workdir, url: input.previewUrl });
+  }
+  async get(projectId: string) {
+    const r = this.rows.get(projectId);
+    return r ? { status: r.status, url: r.url, port: r.port, pid: r.pid, workdir: r.workdir } : null;
+  }
+  async releaseClaim(projectId: string) {
+    const r = this.rows.get(projectId);
+    if (r) { r.status = "stopped"; r.pid = null; r.port = null; r.url = null; }
+  }
+  async setStatus(projectId: string, status: string) {
+    const r = this.rows.get(projectId);
+    if (r) r.status = status;
+  }
+  async usedPorts() {
+    const s = new Set<number>();
+    for (const r of this.rows.values()) if (r.port !== null && r.status === "ready") s.add(r.port);
+    return s;
+  }
+}
+
+async function sectionSandboxGit(): Promise<void> {
+  console.log("== H3 沙箱与 git ==");
+  const settings = loadSettings({
+    DATABASE_URL: "postgres://x", MASTER_KEY: Buffer.alloc(32, 7).toString("base64"),
+    PROJECTS_DIR: await mkdtemp(path.join(tmpdir(), "atoms-review-projects-")),
+    SANDBOX_POOL_SIZE: "0", SANDBOX_PORT_START: "19600", SANDBOX_PORT_END: "19619",
+  } as NodeJS.ProcessEnv);
+  const repo = new FakeSandboxes();
+  const driver = new SubprocessSandboxDriver(settings, repo as never);
+  const opts = { appToken: "tok", platformInternalUrl: "http://127.0.0.1:9" };
+
+  // F3-10: writeAppFiles 路径穿越必须被拒
+  {
+    let threw: unknown = null;
+    try {
+      await driver.writeAppFiles("px", [{ path: "../evil.txt", content: "x" }]);
+    } catch (e) { threw = e; }
+    check("F3-10 写文件路径穿越被拒 (VALIDATION_FAILED)",
+      threw instanceof AppError && threw.code === "VALIDATION_FAILED", String((threw as AppError | null)?.code));
+    const okDir = await driver.writeAppFiles("px", [{ path: "web/index.html", content: "<html/>" }]);
+    check("F3-10 正常路径可写", okDir.endsWith(path.join("px", "app")));
+  }
+
+  // F3-2: 冷启账本登记失败时进程必须被杀, 不留失账活进程
+  {
+    await driver.writeAppFiles("p-f32", [{ path: "web/index.html", content: "<html/>" }]);
+    repo.failReadyUpsert = true;
+    let threw = false;
+    try {
+      await driver.start("p-f32", opts);
+    } catch { threw = true; }
+    repo.failReadyUpsert = false;
+    check("F3-2 账本登记失败时 start 抛错", threw);
+    let serving = true;
+    try {
+      await fetch("http://127.0.0.1:19600/healthz", { signal: AbortSignal.timeout(800) });
+    } catch { serving = false; }
+    check("F3-2 登记失败后无失账进程在端口上服务", !serving);
+  }
+
+  // F3-3/F3-7: 并发 start 串行化收敛; 进程被外部杀死后账本回写 error
+  {
+    await driver.writeAppFiles("p-f37", [{ path: "web/index.html", content: "<html/>" }]);
+    const [a, b] = await Promise.all([driver.start("p-f37", opts), driver.start("p-f37", opts)]);
+    check("F3-3 并发 start 收敛到同一端口", a.port === b.port, `${a.port} vs ${b.port}`);
+    const pid = repo.rows.get("p-f37")?.pid;
+    check("F3-7 账本登记了活进程 pid", typeof pid === "number" && pid > 0, `pid=${pid}`);
+    process.kill(pid!, "SIGKILL");
+    await sleep(700);
+    check("F3-7 进程崩溃后账本回写 error", repo.rows.get("p-f37")?.status === "error",
+      `status=${repo.rows.get("p-f37")?.status}`);
+    await driver.stop("p-f37").catch(() => undefined);
+  }
+
+  // F3-14: checkout 回滚删除目标版本不存在的新增文件
+  {
+    const wd = await mkdtemp(path.join(tmpdir(), "atoms-review-git-"));
+    await mkdir(path.join(wd, "app"), { recursive: true });
+    await writeFile(path.join(wd, "app", "a.txt"), "v1", "utf8");
+    const sha1 = await gitCommitAll(wd, "v1");
+    await writeFile(path.join(wd, "app", "b.txt"), "v2-new", "utf8");
+    await gitCommitAll(wd, "v2");
+    await gitCheckoutPaths(wd, sha1, ["app"]);
+    let bGone = false;
+    try { await stat(path.join(wd, "app", "b.txt")); } catch { bGone = true; }
+    check("F3-14 回滚后新增文件被删除", bGone);
+    check("F3-14 回滚后原文件内容为目标版本", (await readFile(path.join(wd, "app", "a.txt"), "utf8")) === "v1");
+    await rm(wd, { recursive: true, force: true });
+  }
+
+  // F3-13: workdir 位于上级仓库内时必须自建独立仓库
+  {
+    const parent = await mkdtemp(path.join(tmpdir(), "atoms-review-parent-"));
+    await execFileP("git", ["-C", parent, "init", "-q"]);
+    await writeFile(path.join(parent, "root.txt"), "root", "utf8");
+    await execFileP("git", ["-C", parent, "-c", "user.name=T", "-c", "user.email=t@l", "add", "-A"]);
+    await execFileP("git", ["-C", parent, "-c", "user.name=T", "-c", "user.email=t@l", "commit", "-q", "-m", "root"]);
+    const sub = path.join(parent, "proj");
+    await mkdir(path.join(sub, "app"), { recursive: true });
+    await writeFile(path.join(sub, "app", "x.txt"), "x", "utf8");
+    await gitCommitAll(sub, "proj v1");
+    const top = await execFileP("git", ["-C", sub, "rev-parse", "--show-toplevel"]);
+    check("F3-13 嵌套 workdir 自建仓库 (toplevel 为自身)", path.resolve(top.stdout.trim()) === path.resolve(sub),
+      top.stdout.trim());
+    await rm(parent, { recursive: true, force: true });
+  }
+
+  // F3-16/F3-15: sandbox.log 不入版本; 无变更不产新提交; 陈旧 index.lock 被清
+  {
+    const wd = await mkdtemp(path.join(tmpdir(), "atoms-review-git2-"));
+    await mkdir(path.join(wd, "app"), { recursive: true });
+    await writeFile(path.join(wd, "app", "a.txt"), "1", "utf8");
+    await writeFile(path.join(wd, "sandbox.log"), "log-line-1", "utf8");
+    const sha1 = await gitCommitAll(wd, "v1");
+    const names = await execFileP("git", ["-C", wd, "show", "--name-only", "--format=", "HEAD"]);
+    check("F3-16 sandbox.log 不入提交", !names.stdout.includes("sandbox.log"), names.stdout);
+    await writeFile(path.join(wd, "sandbox.log"), "log-line-2", "utf8");
+    const sha2 = await gitCommitAll(wd, "v2");
+    check("F3-16 仅日志变化不产新提交", sha2 === sha1, `${sha1} -> ${sha2}`);
+    const lock = path.join(wd, ".git", "index.lock");
+    await writeFile(lock, "", "utf8");
+    const past = new Date(Date.now() - 120_000);
+    await utimes(lock, past, past);
+    await writeFile(path.join(wd, "app", "a.txt"), "2", "utf8");
+    const sha3 = await gitCommitAll(wd, "v3");
+    check("F3-15 陈旧 index.lock 清理后可提交", sha3 !== sha1);
+    await rm(wd, { recursive: true, force: true });
+  }
+}
+
 async function main(): Promise<void> {
   await sectionRunner();
+  await sectionSandboxGit();
   console.log(failures === 0 ? "\nREVIEW FABLE ALL GREEN" : `\nREVIEW FABLE FAILURES: ${failures}`);
   process.exit(failures === 0 ? 0 : 1);
 }

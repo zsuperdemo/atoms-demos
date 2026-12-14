@@ -61,8 +61,10 @@ export class SandboxesRepo {
   }
 
   async usedPorts(): Promise<Set<number>> {
+    // 审查 F3-8: 只计 ready 态占用 — stopped/error 态的历史端口不是占用,
+    // 全量计占会让 100 个端口的段在项目累积后被历史行终身顶格。
     const { rows } = await this.db.query<{ port: number }>(
-      "select port from sandboxes where port is not null",
+      "select port from sandboxes where port is not null and status = 'ready'",
     );
     return new Set(rows.map((r) => r.port));
   }

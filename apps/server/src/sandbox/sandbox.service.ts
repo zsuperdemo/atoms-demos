@@ -2,6 +2,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { createConnection } from "node:net";
 import { mkdir, writeFile, copyFile, readFile, appendFile } from "node:fs/promises";
+import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { AppError } from "@atoms/shared";
@@ -36,11 +37,16 @@ function portFree(port: number): Promise<boolean> {
   });
 }
 
-/** 只认本驱动登记并仍匹配工作目录的进程 (D3: 非本线亲手启动的进程禁止处置)。 */
-async function isOurProcess(pid: number, appDir: string): Promise<boolean> {
+/** 只认本驱动登记并仍匹配工作目录的进程 (D3: 非本线亲手启动的进程禁止处置)。
+ * 审查 F3-1: 池进程的命令行是池运行时路径 (.pool/server.mjs), 不含项目
+ * appDir — 归属判定须同时认池运行时路径, 否则平台重启后已绑定的池进程
+ * 永远判为「非我方进程」, stop 不处置、成孤儿。 */
+async function isOurProcess(pid: number, appDir: string, poolRuntimePath?: string): Promise<boolean> {
   try {
     const cmdline = await readFile(`/proc/${pid}/cmdline`, "utf8");
-    return cmdline.includes(appDir);
+    if (cmdline.includes(appDir)) return true;
+    if (poolRuntimePath && cmdline.includes(poolRuntimePath)) return true;
+    return false;
   } catch {
     return false;
   }
@@ -60,18 +66,75 @@ interface PoolEntry {
   /** 上次绑定的项目: 同项目 restart 时优先复用本条目, 保住原端口与
    * 预览 URL 稳定性 (与冷启路径的原端口复用规则同口径)。 */
   lastProjectId: string | null;
+  /** 日志落点 (审查 F3-11): 未绑定写池日志, 绑定期间改写项目 sandbox.log,
+   * 不让多项目输出混写同一文件无法归属。 */
+  logPath: string;
 }
 
 export class SubprocessSandboxDriver implements SandboxDriverPort {
   private readonly children = new Map<string, ChildProcess>();
   private readonly pool = new Map<ChildProcess, PoolEntry>();
   private refilling: Promise<void> | null = null;
+  /** 端口进程内预留 (审查 F3-4): port -> 持有者 (项目 id 或 pool:<port>);
+   * DB 账本 + 存活探针之外再加进程内占位, 关掉并发分配的 TOCTOU 窗口。 */
+  private readonly portOwners = new Map<number, string>();
+  /** 项目级串行锁 (审查 F3-3): 同一项目的 start/stop/restart 串行执行,
+   * 不让并发调用交错出「账本指向已死进程」类撕裂态。 */
+  private readonly projectLocks = new Map<string, Promise<void>>();
 
   constructor(
     private readonly settings: Settings,
     private readonly sandboxes: SandboxesRepo,
   ) {
+    this.reapOrphans();
     if (this.settings.sandbox.poolSize > 0) this.refillPool();
+  }
+
+  /**
+   * 启动对账 (审查 F3-1): 上一平台进程遗留的沙箱子进程 (池运行时与项目
+   * 运行时两种命令行形态) 在新进程里无人登记、永不回收。本进程构造时
+   * 尚未 spawn 任何子进程, /proc 中命中本平台运行时路径的进程只可能
+   * 是上一代遗留, 同步扫描并清掉。
+   */
+  private reapOrphans(): void {
+    try {
+      const base = this.settings.sandbox.projectsDir;
+      const needles = [path.join(base, ".pool", "server.mjs"), `${base}${path.sep}`];
+      for (const name of readdirSync("/proc")) {
+        if (!/^\d+$/.test(name)) continue;
+        const pid = Number(name);
+        if (pid === process.pid) continue;
+        let cmdline = "";
+        try {
+          cmdline = readFileSync(`/proc/${pid}/cmdline`, "utf8");
+        } catch {
+          continue;
+        }
+        if (!cmdline.includes("server.mjs")) continue;
+        if (!needles.some((n) => cmdline.includes(n))) continue;
+        try {
+          process.kill(pid, "SIGKILL");
+          logError("sandbox", `reaped orphan sandbox process pid=${pid}`, new Error("orphan"));
+        } catch { /* already gone */ }
+      }
+    } catch { /* /proc 不可用时跳过对账, 不阻塞启动 */ }
+  }
+
+  private poolRuntimePath(): string {
+    return path.join(this.poolDir(), "server.mjs");
+  }
+
+  private async withProjectLock<T>(projectId: string, fn: () => Promise<T>): Promise<T> {
+    const prev = this.projectLocks.get(projectId) ?? Promise.resolve();
+    let release!: () => void;
+    const gate = new Promise<void>((r) => { release = r; });
+    this.projectLocks.set(projectId, prev.then(() => gate));
+    await prev;
+    try {
+      return await fn();
+    } finally {
+      release();
+    }
   }
 
   workdirFor(projectId: string): string {
@@ -90,6 +153,12 @@ export class SubprocessSandboxDriver implements SandboxDriverPort {
     const appDir = this.appDirFor(projectId);
     for (const f of files) {
       const dest = path.join(appDir, f.path);
+      // 路径封闭 (审查 F3-10): 生成文件路径必须落在 appDir 内 —
+      // ../ 穿越可写到 workdir 的 .git/hooks 等任意位置, 写前逐个校验。
+      const rel = path.relative(appDir, dest);
+      if (rel.startsWith("..") || path.isAbsolute(rel)) {
+        throw new AppError("VALIDATION_FAILED", `生成文件路径越界: ${f.path}`);
+      }
       await mkdir(path.dirname(dest), { recursive: true });
       await writeFile(dest, f.content, "utf8");
     }
@@ -105,18 +174,28 @@ export class SubprocessSandboxDriver implements SandboxDriverPort {
     if (existing?.port) candidates.push(existing.port);
     for (let p = this.settings.sandbox.portStart; p <= this.settings.sandbox.portEnd; p++) candidates.push(p);
     for (const p of candidates) {
+      // 进程内预留优先于账本与探针 (审查 F3-4): 他人已预留的端口直接跳过,
+      // 本项目自己的预留 (重启复用) 允许继续走探针确认。
+      const owner = this.portOwners.get(p);
+      if (owner !== undefined && owner !== projectId) continue;
       if (p !== existing?.port && used.has(p)) continue;
       if (p === existing?.port) {
         // 重启复用原端口是预览 URL 稳定性的前提: 进程刚退出时端口处于
         // 瞬态 (探针事件延迟/残余连接), 单次探针误判即造成端口漂移,
         // 故对原端口做有界重试 (6 次 x 300ms), 仍占用才让位。
         for (let i = 0; i < 6; i++) {
-          if (await portFree(p)) return p;
+          if (await portFree(p)) {
+            this.portOwners.set(p, projectId);
+            return p;
+          }
           await new Promise((r) => setTimeout(r, 300));
         }
         continue;
       }
-      if (await portFree(p)) return p;
+      if (await portFree(p)) {
+        this.portOwners.set(p, projectId);
+        return p;
+      }
     }
     throw new AppError("INTERNAL", "沙箱端口账本已满, 无可用端口");
   }
@@ -146,7 +225,12 @@ export class SubprocessSandboxDriver implements SandboxDriverPort {
     const poolPorts = new Set([...this.pool.values()].map((e) => e.port));
     for (let p = this.settings.sandbox.portStart; p <= this.settings.sandbox.portEnd; p++) {
       if (used.has(p) || poolPorts.has(p)) continue;
-      if (await portFree(p)) return p;
+      // 审查 F3-4: 已被进程内预留 (冷启项目/其他池条目) 的端口跳过。
+      if (this.portOwners.has(p)) continue;
+      if (await portFree(p)) {
+        this.portOwners.set(p, `pool:${p}`);
+        return p;
+      }
     }
     throw new AppError("INTERNAL", "沙箱池无可用端口");
   }
@@ -159,7 +243,7 @@ export class SubprocessSandboxDriver implements SandboxDriverPort {
     await copyFile(TEMPLATE_SERVER, runtimePath);
     const port = await this.findPoolPort();
     const secret = randomUUID();
-    const logPath = path.join(dir, "pool.log");
+    const poolLogPath = path.join(dir, "pool.log");
     const child = spawn(process.execPath, [runtimePath], {
       cwd: blankDir,
       env: {
@@ -173,21 +257,31 @@ export class SubprocessSandboxDriver implements SandboxDriverPort {
       },
       stdio: ["ignore", "pipe", "pipe"],
     });
-    child.stdout?.on("data", (d: Buffer) => void appendFile(logPath, d).catch(() => undefined));
-    child.stderr?.on("data", (d: Buffer) => void appendFile(logPath, d).catch(() => undefined));
     const entry: PoolEntry = {
       child, port, secret, state: "warming", projectId: null, lastProjectId: null,
+      logPath: poolLogPath,
     };
+    // 日志落点随绑定态切换 (审查 F3-11): 读 entry.logPath 当前值。
+    child.stdout?.on("data", (d: Buffer) => void appendFile(entry.logPath, d).catch(() => undefined));
+    child.stderr?.on("data", (d: Buffer) => void appendFile(entry.logPath, d).catch(() => undefined));
+    // spawn 失败监听 (审查 F3-5): 无 error 监听时 spawn 失败是未捕获
+    // 异常, 可直接打死平台进程; 记日志并走 exit 同口径清理。
+    child.on("error", (e) => {
+      logError("sandbox", `pool process spawn error port=${port}`, e);
+    });
     this.pool.set(child, entry);
     child.on("exit", () => {
       if (!this.pool.delete(child)) return;
       if (entry.projectId) this.children.delete(entry.projectId);
+      if (this.portOwners.get(entry.port) === `pool:${entry.port}`) this.portOwners.delete(entry.port);
+      else if (entry.projectId && this.portOwners.get(entry.port) === entry.projectId) this.portOwners.delete(entry.port);
       this.refillPool();
     });
     try {
-      await this.waitHealthy(port, child);
+      await this.waitHealthy(port, child, "");
     } catch (e) {
       this.pool.delete(child);
+      if (this.portOwners.get(port) === `pool:${port}`) this.portOwners.delete(port);
       child.kill("SIGKILL");
       throw e;
     }
@@ -237,6 +331,8 @@ export class SubprocessSandboxDriver implements SandboxDriverPort {
       return null;
     }
     entry.lastProjectId = projectId;
+    entry.logPath = path.join(this.workdirFor(projectId), "sandbox.log");
+    this.portOwners.set(entry.port, projectId);
     this.children.set(projectId, entry.child);
     const workdir = this.workdirFor(projectId);
     const previewUrl = `http://127.0.0.1:${entry.port}/`;
@@ -245,11 +341,22 @@ export class SubprocessSandboxDriver implements SandboxDriverPort {
         projectId, status: "ready", pid: entry.child.pid ?? null, port: entry.port, workdir, previewUrl,
       });
     } catch (e) {
-      // 账本登记失败: 解绑回池, 不留已绑定但无账本的条目, 冷启兜底
-      await this.poolControl(entry, "/__unbind");
-      entry.state = "warm";
-      entry.projectId = null;
+      // 账本登记失败: 解绑回池, 不留已绑定但无账本的条目, 冷启兜底。
+      // 审查 F3-12: 解绑结果必须检查 — 解绑失败说明进程仍绑在原项目
+      // (仍以其 token 服务数据), 标回 warm 会把带他人数据的进程发给
+      // 下一个项目; 失败即杀条目不回池。
+      const unbound = await this.poolControl(entry, "/__unbind");
       this.children.delete(projectId);
+      if (unbound) {
+        entry.state = "warm";
+        entry.projectId = null;
+        entry.logPath = path.join(this.poolDir(), "pool.log");
+        this.portOwners.set(entry.port, `pool:${entry.port}`);
+      } else {
+        this.pool.delete(entry.child);
+        this.portOwners.delete(entry.port);
+        entry.child.kill("SIGKILL");
+      }
       this.refillPool();
       throw e;
     }
@@ -264,18 +371,26 @@ export class SubprocessSandboxDriver implements SandboxDriverPort {
     const ok = await this.poolControl(entry, "/__unbind");
     if (!ok || entry.child.exitCode !== null) {
       this.pool.delete(child);
+      if (this.portOwners.get(entry.port) === projectId) this.portOwners.delete(entry.port);
       return false;
     }
     entry.state = "warm";
     entry.projectId = null;
+    entry.logPath = path.join(this.poolDir(), "pool.log");
+    this.portOwners.set(entry.port, `pool:${entry.port}`);
     this.children.delete(projectId);
     return true;
   }
 
   async start(projectId: string, opts: { appToken: string; platformInternalUrl: string }) {
+    // 审查 F3-3: 同项目 start/stop/restart 串行化 (锁内走 *Locked 实现)。
+    return this.withProjectLock(projectId, () => this.startLocked(projectId, opts));
+  }
+
+  private async startLocked(projectId: string, opts: { appToken: string; platformInternalUrl: string }) {
     const appDir = this.appDirFor(projectId);
     const workdir = this.workdirFor(projectId);
-    await this.stop(projectId); // 幂等: 先停旧进程 (仅限本驱动登记的归属进程)
+    await this.stopLocked(projectId); // 幂等: 先停旧进程 (仅限本驱动登记的归属进程)
     if (this.settings.sandbox.poolSize > 0) {
       const pooled = await this.checkoutFromPool(projectId, opts).catch(() => null);
       if (pooled) return pooled;
@@ -297,52 +412,103 @@ export class SubprocessSandboxDriver implements SandboxDriverPort {
     });
     child.stdout?.on("data", (d: Buffer) => void appendFile(logPath, d).catch(() => undefined));
     child.stderr?.on("data", (d: Buffer) => void appendFile(logPath, d).catch(() => undefined));
+    // spawn 失败监听 (审查 F3-5): 记日志, 不让未捕获异常打死平台进程。
+    child.on("error", (e) => {
+      logError("sandbox", `sandbox spawn error project=${projectId}`, e);
+    });
+    // 崩溃回写 (审查 F3-7): 就绪后进程退出须把账本从 ready 改为 error,
+    // 否则预览面长期指向已死进程且无人知晓。池条目子进程不在此登记
+    // (其 exit 由池处理器管理, 身份以 children 登记为准)。
+    child.on("exit", () => {
+      if (this.children.get(projectId) !== child) return;
+      this.children.delete(projectId);
+      if (this.portOwners.get(port) === projectId) this.portOwners.delete(port);
+      void this.sandboxes.setStatus(projectId, "error").catch(() => undefined);
+    });
     this.children.set(projectId, child);
     try {
-      await this.waitHealthy(port, child);
+      await this.waitHealthy(port, child, projectId);
     } catch (e) {
       child.kill("SIGKILL");
       this.children.delete(projectId);
+      if (this.portOwners.get(port) === projectId) this.portOwners.delete(port);
       await this.sandboxes.upsert({ projectId, status: "error", pid: null, port, workdir, previewUrl }).catch(() => undefined);
       throw e;
     }
-    await this.sandboxes.upsert({
-      projectId, status: "ready", pid: child.pid ?? null, port, workdir, previewUrl,
-    });
+    try {
+      await this.sandboxes.upsert({
+        projectId, status: "ready", pid: child.pid ?? null, port, workdir, previewUrl,
+      });
+    } catch (e) {
+      // 账本登记失败 (审查 F3-2): 不留「进程在跑但账本无登记」的失账
+      // 进程 — 杀掉并释放预留, 异常上抛由调用方处置。
+      child.kill("SIGKILL");
+      this.children.delete(projectId);
+      if (this.portOwners.get(port) === projectId) this.portOwners.delete(port);
+      throw e;
+    }
     return { port, previewUrl, workdir };
   }
 
-  private async waitHealthy(port: number, child: ChildProcess): Promise<void> {
+  private async waitHealthy(port: number, child: ChildProcess, expectedProjectId?: string): Promise<void> {
     for (let i = 0; i < 50; i++) {
-      if (child.exitCode !== null) throw new AppError("INTERNAL", `沙箱进程提前退出 (code=${child.exitCode})`);
+      if (child.exitCode !== null || child.signalCode !== null) {
+        throw new AppError("INTERNAL", `沙箱进程提前退出 (code=${child.exitCode}, signal=${child.signalCode})`);
+      }
       try {
-        const r = await fetch(`http://127.0.0.1:${port}/healthz`);
-        if (r.ok) return;
-      } catch { /* retry */ }
+        // 单次取证有界超时 (审查 F3-9): 无超时的 fetch 在对端半开时可
+        // 挂起数分钟, 把 10 秒就绪预算拖成无界等待。
+        const r = await fetch(`http://127.0.0.1:${port}/healthz`, { signal: AbortSignal.timeout(1_000) });
+        if (r.ok) {
+          // 应答身份校验 (审查 F3-4): 端口被无关进程占用时其 /healthz 也
+          // 可能 200 — 回带 projectId 与期望不一致即不是本沙箱在应答。
+          if (expectedProjectId !== undefined) {
+            const body = (await r.json().catch(() => null)) as { projectId?: string } | null;
+            if (body && typeof body.projectId === "string" && body.projectId !== expectedProjectId) {
+              throw new AppError("INTERNAL", `沙箱端口 ${port} 应答身份不符 (got projectId=${body.projectId})`);
+            }
+          }
+          return;
+        }
+      } catch (e) {
+        if (e instanceof AppError) throw e;
+        /* retry */
+      }
       await new Promise((r) => setTimeout(r, 200));
     }
     throw new AppError("INTERNAL", "沙箱进程 10 秒内未就绪");
   }
 
   async stop(projectId: string): Promise<void> {
+    return this.withProjectLock(projectId, () => this.stopLocked(projectId));
+  }
+
+  private async stopLocked(projectId: string): Promise<void> {
     const row = await this.sandboxes.get(projectId);
     const child = this.children.get(projectId);
     if (child && await this.releaseToPool(projectId, child)) {
       if (row) await this.sandboxes.releaseClaim(projectId);
       return;
     }
-    const pid = row?.pid ?? child?.pid ?? null;
+    // 审查 F3-2: 处置对象以内存登记的 child 为准 — 账本 pid 可能是上代
+    // 进程的陈旧值 (重启后账本未及更新), 仅凭账本 pid 发信号会杀错对象
+    // 或漏杀当前进程; 账本 pid 只在内存无登记 (平台重启后) 时作归属线索。
+    // 审查 F3-6: 内存 child 已退出 (exitCode/signalCode 已定) 时不再对
+    // 其 pid 发信号 — 该 pid 可能已被系统复用给无关进程。
+    const childAlive = child !== undefined && child.exitCode === null && child.signalCode === null;
+    const pid = childAlive ? child!.pid ?? null : (child ? null : row?.pid ?? null);
     if (pid) {
       const appDir = this.appDirFor(projectId);
       // 内存中登记的 child 身份即归属证据 (池进程命令行是池运行时路径,
-      // 不含项目 appDir); 账本 pid (平台重启后内存丢失) 才走 cmdline 核验。
+      // 不含项目 appDir); 账本 pid (平台重启后内存丢失) 才走 cmdline 核验,
+      // 核验面含池运行时路径 (审查 F3-1)。
       const ownedInMemory = child !== undefined && child.pid === pid;
       // 存活判定以 /proc 状态为结论面: 子进程退出后 exitCode 依赖父进程
       // 事件循环回收, 繁忙时可迟滞秒级 (实测僵尸态下 exitCode 仍为 null,
       // 纯内存判定白等满 2 秒); /proc 中进程不存在或为 Z (僵尸) 即已退出
       // (僵尸的监听套接字已由内核关闭, 端口即刻可用)。
       const alive = async (): Promise<boolean> => {
-        if (!ownedInMemory) return isOurProcess(pid, appDir);
+        if (!ownedInMemory) return isOurProcess(pid, appDir, this.poolRuntimePath());
         if (child!.exitCode !== null) return false;
         try {
           const stat = await readFile(`/proc/${pid}/stat`, "utf8");
@@ -352,7 +518,7 @@ export class SubprocessSandboxDriver implements SandboxDriverPort {
           return false;
         }
       };
-      if (ownedInMemory || await isOurProcess(pid, appDir)) {
+      if (ownedInMemory || await isOurProcess(pid, appDir, this.poolRuntimePath())) {
         try { process.kill(pid, "SIGTERM"); } catch { /* already gone */ }
         for (let i = 0; i < 20; i++) {
           if (!(await alive())) break;
@@ -364,12 +530,40 @@ export class SubprocessSandboxDriver implements SandboxDriverPort {
       }
     }
     this.children.delete(projectId);
+    if (row?.port && this.portOwners.get(row.port) === projectId) this.portOwners.delete(row.port);
     if (row) await this.sandboxes.setStatus(projectId, "stopped");
     this.refillPool();
   }
 
   async restart(projectId: string, opts: { appToken: string; platformInternalUrl: string }) {
-    await this.stop(projectId);
-    return this.start(projectId, opts);
+    // 审查 F3-3: restart 在同一把项目锁内完成停+启, 不与并发 start/stop 交错。
+    return this.withProjectLock(projectId, async () => {
+      await this.stopLocked(projectId);
+      return this.startLocked(projectId, opts);
+    });
+  }
+
+  /**
+   * 进程退出处置 (审查 F3-1): 平台进程被终止时同步杀掉全部登记子进程
+   * (冷启与池条目), 不留孤儿继续占端口与服务旧数据。由组合根的信号
+   * 处理调用; 账本状态由下次启动的回收面处理, 此处只管进程本身。
+   */
+  async shutdown(): Promise<void> {
+    const targets = new Set<ChildProcess>([
+      ...this.children.values(),
+      ...this.pool.keys(),
+    ]);
+    for (const child of targets) {
+      try { child.kill("SIGTERM"); } catch { /* already gone */ }
+    }
+    await new Promise((r) => setTimeout(r, 300));
+    for (const child of targets) {
+      if (child.exitCode === null && child.signalCode === null) {
+        try { child.kill("SIGKILL"); } catch { /* already gone */ }
+      }
+    }
+    this.children.clear();
+    this.pool.clear();
+    this.portOwners.clear();
   }
 }

@@ -51,7 +51,9 @@ const server = createServer(async (req, res) => {
   const url = new URL(req.url ?? "/", "http://localhost");
   if (url.pathname === "/healthz") {
     res.writeHead(200, { "content-type": "application/json" });
-    res.end(JSON.stringify({ status: "ok", bound: PROJECT_ID !== "" }));
+    // projectId 回带 (审查 F3-4): 平台据此校验应答者身份, 防端口被无关
+    // 进程占用时把其 200 误判为本沙箱就绪。
+    res.end(JSON.stringify({ status: "ok", bound: PROJECT_ID !== "", projectId: PROJECT_ID }));
     return;
   }
   if (url.pathname === "/__bind" || url.pathname === "/__unbind") {
