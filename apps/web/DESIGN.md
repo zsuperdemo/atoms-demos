@@ -81,17 +81,22 @@ elevation:
   flat: "none"
   raised: "0 1px 2px rgba(19, 60, 55, 0.07), 0 6px 18px rgba(19, 60, 55, 0.08)"
   overlay: "0 12px 32px rgba(19, 60, 55, 0.16)"
+  float: "0 8px 24px rgba(19, 60, 55, 0.14), 0 2px 6px rgba(19, 60, 55, 0.08)"
   modal: "0 24px 56px rgba(13, 53, 50, 0.28)"
-glass-model: none
+glass-model: overlay-only
 states:
   hover: "8%"
   focus: "10%"
   pressed: "10%"
 motion:
   duration-fast: 120ms
+  duration-exit: 150ms
   duration-base: 200ms
   duration-slow: 300ms
+  duration-celebrate: 550ms
   easing-standard: "cubic-bezier(0.2, 0, 0, 1)"
+  easing-spring-celebrate: "linear(0.000, 0.054 5%, 0.179 10%, 0.335 15%, 0.494 20%, 0.639 25%, 0.762 30%, 0.858 35%, 0.930 40%, 0.980 45%, 1.012 50%, 1.029 55%, 1.037 60%, 1.038 65%, 1.035 70%, 1.030 75%, 1.023 80%, 1.017 85%, 1.012 90%, 1.008 95%, 1.004 100%)"
+  stagger-step: 45ms
 deprecated: {}
 components:
   button-primary:
@@ -285,8 +290,54 @@ components:
 ## Elevation & Depth
 
 深度口径: 纵深靠多层阴影承担, 结构分隔保留 1px 边框; 边界三级 — 面板外缘最明确 (outline), 面板内区块次之, 列表行以 outline-variant 逐行可辨。
-elevation 三档用途: raised — 卡片、示例卡、版本卡 (带顶部 1px 高光内阴影); overlay — 浮层、@ 指定菜单、设备框; modal — 确认类大卡片与对话框。
+elevation 四档用途: raised — 卡片、示例卡、版本卡 (带顶部 1px 高光内阴影); float — 浮动菜单 (提及浮层); overlay — 设备框与重要浮层; modal — 确认类大卡片与对话框。光源与玻璃面的完整口径见「动效与光影体系」节。
 设备框: 圆角 18px、2px 深青描边、overlay 阴影、顶部居中听筒刻线, 构成「一台真设备」的质感。
+
+## 动效与光影体系 (2026-12-15 增补, 来源: docs/ui-motion/DISTILL.md 14 库蒸馏)
+
+总律六条 (出处见 DISTILL.md): ①空间变化走物理 (弹簧), 色与透明度走曲线永不走弹簧 (motion); ②可被中途改目标的动效必须可重定向且速度连续, 关键帧动画只许单次序列 (ola / motion); ③缓动是命名系统, 全站一条主缓动, 逐属性可分曲线 (shifty / TweenJS / affectui); ④交错只为传达层级, 非均匀步进、总量封顶、只投低频入场 (anime / affectui); ⑤物体恒存, 状态间变形与旅行优先于消失重现 (manim Transform / motion layoutId); ⑥呈现是状态的确定函数, 同一进程的多面由同一状态派生、同步变化, 循环动效逐个登记停驻条件 (motion-canvas / TweenJS / lottie 播放语义)。强度档维持「低」: 常规上限 300ms, 唯一越帽例外为下方登记的庆祝时刻 (550ms, 仅发布成功一处)。
+
+### 动效 token 体系
+
+时长阶梯 (front matter motion 段为真源): micro 级颜色变化 120ms (duration-fast) / 退场 150ms (duration-exit, 退场短于入场) / 状态变化 200ms (duration-base) / 面板与尺寸变化 300ms (duration-slow) / 庆祝时刻 550ms (duration-celebrate, 登记例外)。
+曲线角色: easing-standard cubic-bezier(0.2, 0, 0, 1) 是全站唯一常规曲线 — 入场、退场、状态变化共用, 退场靠更短时长区分而非换曲线 (affectui 一条主缓动的纪律; 与其 --aui-ease 同族)。逐属性分曲线只许一处: 浮层入场时 transform 走 standard、opacity 走 linear (shifty 逐属性缓动)。
+弹簧的 CSS 等价: CSS 无真弹簧。常规面用 cubic-bezier(0.2, 0, 0, 1) 作 ζ=1 (临界阻尼、无过冲) 的替身 (better-motion 口径)。唯一过冲面为发布成功徽记的弹出: ζ=0.72 (bounce 0.28, 在 Apple 一次性庆祝上限 0.3 内; 理论过冲 3.8%), 以 linear() 采样点列近似 (token easing-spring-celebrate, 采样近似而非弹簧本体, 550ms 落定), 只许用于发布成功徽记与完成态版本标记两处签名时刻。
+交错: 步进 token stagger-step 45ms, 非均匀取 45/90 交替, 只投三处低频入场 — 时间线初始批量回放 (上限 6 条, 总偏移上限 270ms)、示例条目、项目条目; 实时单条到达不交错 (anime stagger 分布设计 + affectui 交错入场)。
+
+### 状态过渡规范
+
+- 面板切换 (页签内容面): 新面 200ms 淡入 + 上移 4px 落定; 旧面不做退场动画 (内容替换面以新面入场承担连续性); 新面在切换指令后立即开始, 不等待 (anime 编排重叠量口径的 CSS 简化形)。
+- 页签指示器旅行: 下划指示器为独立元素, 以 transform 平移 + 宽度过渡在页签间旅行 (300ms, easing-standard), 不逐页签各自显隐 (物体恒存, manim / motion layout 思想)。
+- 阶段刻度步进: 刻度点与连接线的状态色变化带 200ms 过渡; 连接线的完成填充以高度过渡生长 (上→下), 不瞬间换色 (manim Create 的生长序)。
+- 时间线入场: 单条到达 = 200ms 淡入 + 上移 6px (现行 tl-in); 初始批量回放按交错规范错峰; 条目内容 (文字、数值) 到达即终态, 不做逐字动画。
+- 流式呈现: 「已生成约 N 字」的数字以数值补间平滑跟随目标值 — 300ms 三次 Hermite 补间, 中途目标更新时以当前速度为新段初速、到达速度为 0 (ola 速度连续律), rAF 惰性求值、无后台循环; 进度类呈现 (阶段刻度、字数、用量) 全部由运行状态派生, 禁独立时钟动画 (总律⑥)。
+- 数字平滑: 用量金额在数值变化时以同一补间钩子平滑过渡 (300ms), 不滚动数位、不逐位翻牌 (affectui rolling numbers 的克制形: 平滑跟随而非表演)。
+- 设备框尺寸切换: 现行 300ms max-width 过渡保留, 为物体恒存的既有实例 (同一台设备变形到新尺寸)。
+
+### 光影体系
+
+单一光源: 全站光源为正上方偏左; 阴影一律向下投, 表面高光一律落在顶边; 任何组件不得自拟光向 (lume 光源一等对象的形式化迁移)。
+阴影分层 (front matter elevation 段为真源): raised — 静置卡面 (含顶部 1px 高光内阴影); float — 浮动菜单与弹出层 (新增档, 介于 raised 与 overlay 之间); overlay — 设备框与重要浮层; modal — 确认类大卡片。层级只升不跳: 同一元素同一时刻只取一档。
+表面高光: 浅色 raised 面带 inset 0 1px 0 白 65% 顶高光 (现行 token); 深青面上的元素以 inset 0 1px 0 白 8% 为顶高光上限, 不发光、不外晕。
+浮层玻璃面 (glass-model: overlay-only 的适用面): 只许提及浮层 (@ 指定菜单) 一处 — 它是功能浮层且压在深青栏面上, 玻璃化后与栏面融合为一幅画; 四参数齐备: 填充 = surface-raised 86% 不透明 + backdrop blur 14px + saturate 1.35; 亮边 = 1px 内侧白 55%; 阴影取 float 档; 底色兜底 = backdrop-filter 不可用时回落纯色 surface-raised。内容层、卡片、导航禁用玻璃。退出条件: 若浮层内文字对比在渲染验收中不达标, 回落纯色并把 glass-model 改回 none。
+
+### 微交互目录 (触发 / 规则 / 反馈 / 循环与停驻)
+
+| 元素 | 触发 | 规则 | 反馈 | 循环与停驻 |
+| --- | --- | --- | --- | --- |
+| 按钮 | 按下 | 全局 active 规范 (项目既定 0.98) | 缩放 0.98, 120ms | 单次, 无循环 |
+| 页签 | 点击切换 | 指示器旅行 300ms; 内容面淡入 | 指示器平移 + 新面淡入上移 | 单次 |
+| 阶段刻度 | 运行状态推进 | 色变 200ms 过渡; 连接线高度生长 | 当前阶段实心点, 完成段深青填充 | 随状态, 无独立循环 |
+| 时间线条目 | 事件到达 | 单条淡入上移; 批量交错 45/90 | 新条目浮现落定 | 单次; 流式期间 spinner 为唯一持续动效 (0.9s 线性旋转, 进程结束即停) |
+| 流式字数 | 进度事件 | ola 速度连续补间 300ms | 数字平滑跟随 | 随事件, 运行结束停在终值 |
+| 提及浮层 | 输入 @ | 入场 200ms: transform standard 曲线 + opacity linear, transform-origin 在浮层底边 (从输入框长出) | 浮层浮现 + float 阴影 + 玻璃面 | 关闭即消失, 无退场动画 (移除不承载信息) |
+| 计划确认卡 | 计划就绪 | 入场 250ms: 淡入 + 上移 8px + 缩放 0.98→1 (大面入场缩放下限) | 卡片落定 + modal 阴影 | 单次 |
+| 发布成功 | 发布完成 | 徽记以 easing-spring-celebrate 弹出 (550ms); 对勾描边生长 300ms 后填充落定 (描边→填充序) | 徽记弹出 + 对勾画成 + 结果面淡入 | 一次性庆祝, 不循环、不呼吸 |
+| 破坏性确认面 | 破坏性变更检出 | 与计划卡同入场规范 | 卡片落定 | 单次 |
+
+### prefers-reduced-motion 降级面
+
+全局门现行有效 (animation / transition 归零)。逐项替代登记: 指示器旅行 → 直接定位 (无平移); 弹簧弹出 → 150ms 淡入; 对勾描边 → 直接全形呈现; 数字补间 → 直接终值; 交错 → 全部同时淡入; spinner → 静态省略号文案承担等待语义。
 
 ## Components
 
@@ -369,3 +420,4 @@ Design Highlights (最易漏的决定):
 | 2026-12-14 | 初版定调 | 无 → 本文件初版 | 平台此前无 DESIGN.md, 本轮按三参数与三条追加口径新建 | 定调人 (本轮施工) |
 | 2026-12-14 | 简约大气与版面融合校准回改 | 多色光晕 → 单色相淡晕; 呼吸光点 → 实心点; 项目卡/版本卡/计划摘要去框; 栏间接缝去硬线 | 按 23:50 与 23:51 两条最终校准回改已施工部分, 清单见 anyone 梳理节判据与交接包 | 定调人 (本轮施工) |
 | 2026-12-14 | 琥珀三值换库内定版 | tertiary #E8930C → #E6891D; accent-text-light #9A5200 → #9B5A0E; accent-text-dark #F5B04C → #FFB340 | 按选色来源口径改取技能库 palak-pastels.md Amber Glow 阶梯 700/900/500 步, 对比实测 6.51 / 5.17 / 7.49 均不低于原值口径 | 定调人 (本轮施工) |
+| 2026-12-15 | 动效与光影体系增补 | 无动效体系成文 → 新增「动效与光影体系」节 + motion/elevation token 增补 (duration-exit/celebrate、easing-spring-celebrate、stagger-step、float 档) + glass-model none → overlay-only (仅提及浮层一处) | X 帖 14 库深读蒸馏 (docs/ui-motion/DISTILL.md) 的落地设计面; 零新增依赖, 强度档维持低, 庆祝时刻为唯一越帽登记例外 | 定调人 (本轮施工) |
