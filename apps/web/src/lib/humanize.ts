@@ -114,6 +114,7 @@ function stepSentence(stepKey: string, phase: "started" | "completed" | "failed"
     "emma.prd": [`${who} 正在写产品计划`, `${who} 写好了产品计划`],
     "bob.spec": [`${who} 正在安排数据怎么存放`, `${who} 定好了搭建方案`],
     "alex.build": [`${who} 正在动手搭建`, `${who} 搭建完成`],
+    "alex.repair": [`${who} 正在修检查发现的问题`, `${who} 修好了, 重新检查`],
     "alex.deliver": [`${who} 正在收尾保存`, `新的一版已经保存好`],
     "qa.smoke": [`检查员正在看应用能不能打开`, `应用能正常打开`],
     "qa.contract": [`检查员正在试填一条内容，看能不能存下来`, `填写和保存都正常`],

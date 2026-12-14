@@ -597,8 +597,15 @@ export class RunnerService {
     });
 
     await this.setStatus(run, "verifying");
-    const qaReport = await this.verifyStage(run, spec, generated.previewUrl);
+    let qaReport = await this.verifyStage(run, spec, generated.previewUrl);
     await this.emit(run.projectId, run.id, "preview.ready", "qa", { url: generated.previewUrl });
+    if (qaReport.status === "fail") {
+      // G-03 修复回路: Alex 按 QA 问题清单重生成页面并复检一次; 复检仍 fail
+      // 才以 QA_FAILED 终局 (问题清单已在 repairStage 呈现给用户)。
+      const repaired = await this.repairStage(run, spec);
+      qaReport = repaired.report;
+      generated.previewUrl = repaired.previewUrl;
+    }
     if (qaReport.status === "fail") {
       // G2: fail 一票否决 — 判定证据已落 qa_report 工件, run 以 QA_FAILED 终局
       const failed = qaReport.checks.filter((ch) => ch.verdict === "fail").map((ch) => `${ch.name}: ${ch.evidence}`).join("; ");
@@ -663,6 +670,50 @@ export class RunnerService {
     });
     await this.emit(run.projectId, run.id, "message.created", "qa", { role: "agent" });
     return report;
+  }
+
+  /**
+   * 修复回路 (G-03): QA fail 后 Alex 按问题清单重新生成页面 (同一 Spec,
+   * 换一次生成机会), 重启沙箱后复检一次。复检结论原样返回: pass/abstain
+   * 继续交付, fail 由调用方终局; 复检仍 fail 时先把问题清单以消息呈现给
+   * 用户 (人话转换在前端 humanize), 不静默吞掉。只修页面文件, 数据面不动。
+   */
+  private async repairStage(
+    run: RunDTO, spec: Spec,
+  ): Promise<{ report: QaReport; previewUrl: string }> {
+    await this.setStatus(run, "repairing");
+    const problemsOf = (r: QaReport) =>
+      r.checks.filter((ch) => ch.verdict === "fail").map((ch) => `${ch.name}: ${ch.evidence}`).join("; ");
+    const artifacts = await this.deps.runs.listArtifacts(run.id);
+    const qaArt = artifacts.filter((a) => a.kind === "qa_report").at(-1);
+    const firstReport = qaArt?.content as QaReport | undefined;
+    await this.deps.runs.appendMessage({
+      projectId: run.projectId, runId: run.id, role: "agent", agent: "alex",
+      content: `检查发现问题${firstReport ? `: ${problemsOf(firstReport)}` : ""}。我来修一次, 修好后再检查一遍。`,
+    });
+    await this.emit(run.projectId, run.id, "message.created", "alex", { role: "agent" });
+    const restarted = await this.step(run, "alex.repair", "alex", "llm", async () => {
+      const pageDraft = await this.deps.provider.draftAppPage(spec);
+      this.noteUsage(run.id, pageDraft.usage);
+      await this.deps.sandbox.writeAppFiles(run.projectId, [pageDraft.value]);
+      const started = await this.deps.sandbox.restart(run.projectId, {
+        appToken: appTokenFor(this.settings.storage.masterKey, run.projectId),
+        platformInternalUrl: this.platformInternalUrl(),
+      });
+      await this.emit(run.projectId, run.id, "sandbox.status", "alex", { status: "ready", port: started.port });
+      return started;
+    });
+    await this.setStatus(run, "verifying");
+    const report = await this.verifyStage(run, spec, restarted.previewUrl);
+    await this.emit(run.projectId, run.id, "preview.ready", "qa", { url: restarted.previewUrl });
+    if (report.status === "fail") {
+      await this.deps.runs.appendMessage({
+        projectId: run.projectId, runId: run.id, role: "agent", agent: "qa",
+        content: `修过一次后检查仍未通过: ${problemsOf(report)}。这一版先不交付, 具体问题在上面。`,
+      });
+      await this.emit(run.projectId, run.id, "message.created", "qa", { role: "agent" });
+    }
+    return { report, previewUrl: restarted.previewUrl };
   }
 
   /** 冒烟探针: 首页可达且含应用名 + 写入一样本行并读回。证伪证据 → fail; 样本行 id 交契约探针续验。 */

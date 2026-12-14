@@ -20,8 +20,8 @@ succeeded / succeeded_with_issues / failed / cancelled 为终态 (RUN_TERMINAL_S
 | awaiting_spec | Spec 审批单已开 | approve → building; reject → cancelled (同 awaiting_prd 口径); 超时 → 保持本态 + slot_released=true + 事件 | 同上 |
 | building | Spec 已批准 | codegen + Alex 文件全落盘 + 项目库迁移应用 + 沙箱启动成功 → verifying; 任一步失败 → failed (error 记原文, A4: 结果未知时不删工作目录, 留现场) | — |
 | awaiting_destructive | 破坏性迁移待审批 | **本批不实现**: 简单核只有建表迁移, 无破坏性迁移; 状态保留在枚举内, 转移规则按定案登记: approve → building; reject → 回 Bob 改 Spec 且同指纹不得二次送审 (指纹封口); P2 随迭代 run 落地 | 登记留位 |
-| verifying | 沙箱已启动 | QA 三探针取证 (smoke/contract/ui) → QaJudgePort 合成 (P2): 全 pass → delivering; 有 abstain 无 fail → delivering 且终态 succeeded_with_issues; 有 fail → failed (QA_FAILED, 证据落 qa_report 工件) | — |
-| repairing | QA/冒烟失败后的修复态 | **仍不实现** (P2 后登记): 登记规则: 总轮次 ≤5 + 硬预算, 超限 → failed; QA fail 当前直接终局, 修复回路待后续批次按真实失败样本立项 | 登记留位 |
+| verifying | 沙箱已启动 | QA 三探针取证 (smoke/contract/ui) → QaJudgePort 合成 (P2): 全 pass → delivering; 有 abstain 无 fail → delivering 且终态 succeeded_with_issues; 有 fail → repairing (修复回路, 见下行); 复检 (修复后第二轮 verifying) 仍 fail → failed (QA_FAILED, 证据落 qa_report 工件) | — |
+| repairing | QA 合成 fail (G-03 已实现, 2026-12-15) | Alex 按首检问题清单重新生成页面文件并重启沙箱 → verifying 复检一次; 复检 pass/abstain → delivering; 复检仍 fail → failed (QA_FAILED) 且问题清单以 QA 消息呈现给用户。只修页面, 数据面不动; 修复轮次上限 1 (不无限循环) | 修复消息与复检结论全程留痕 (消息流 + 两份 qa_report 工件) |
 | delivering | QA 合成非 fail | git 提交成版本 + versions 行落账 (锚点 = 交付消息) → succeeded / succeeded_with_issues (按 QA 合成); git 失败重试上限 3 次, 超限 → failed (定案 4.3) | 重试有上限, 不无限循环 |
 | answering | Mike abstain 或 question 类 run | 产出澄清问题消息 → succeeded (以提问收口, 用户回答后另起新 run) | LLM 失败出口: FakeProvider 本批不失败; 真实供应商接入后失败 → failed (登记) |
 | succeeded | 交付完成 | 终态 | — |

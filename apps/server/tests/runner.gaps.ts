@@ -32,7 +32,7 @@ import { Argon2Hasher } from "../src/lib/password.js";
 import { AuthService } from "../src/services/auth.service.js";
 import { ProjectsService } from "../src/services/projects.service.js";
 import { createApp } from "../src/http/app.js";
-import type { RunDTO } from "@atoms/shared";
+import type { RunDTO, Spec } from "@atoms/shared";
 
 const execFileP = promisify(execFile);
 const PG_BIN = "/opt/atoms-pg/native/bin";
@@ -155,6 +155,78 @@ async function scenarioCost(): Promise<void> {
   }
 }
 
+/** 首检必坏、修复重生成后变好的页面替身: 首页不含应用名 → smoke/ui 判定 fail。 */
+class FlakyPageProvider extends DeterministicFakeProvider {
+  private calls = 0;
+  override async draftAppPage(spec: Spec) {
+    this.calls += 1;
+    const d = await super.draftAppPage(spec);
+    if (this.calls > 1) return d;
+    return { value: { path: d.value.path, content: d.value.content.split(spec.core.appName).join("未命名应用") } };
+  }
+}
+
+/** 每次生成都坏的页面替身: 修复复检仍 fail。 */
+class AlwaysBrokenPageProvider extends DeterministicFakeProvider {
+  override async draftAppPage(spec: Spec) {
+    const d = await super.draftAppPage(spec);
+    return { value: { path: d.value.path, content: d.value.content.split(spec.core.appName).join("未命名应用") } };
+  }
+}
+
+async function scenarioRepairSuccess(): Promise<void> {
+  console.log("== G-03 修复回路: 修复成功路径 ==");
+  const h = await bootHarness(new FlakyPageProvider());
+  try {
+    const project = await h.projectsService.create(h.ownerId, { clientId: randomUUID(), name: "修复成功验证" });
+    const run = await h.runner.createRun(project.id, {
+      clientId: randomUUID(),
+      requirement: "做一个待办清单应用, 可以添加、完成和删除待办事项",
+      autoApprove: true,
+    });
+    const done = await waitTerminal(h.runs, run.id);
+    check("首检 fail 后经修复 run succeeded", done.status === "succeeded", done.status);
+    const { rows } = await h.pool.query<{ data: { status?: string } }>(
+      "select data from events where run_id = $1 and type = 'run.status'", [run.id],
+    );
+    check("状态轨迹含 repairing", rows.some((r) => r.data.status === "repairing"));
+    const artifacts = await h.runs.listArtifacts(run.id);
+    check("qa_report 工件 2 份 (首检 + 复检)", artifacts.filter((a) => a.kind === "qa_report").length === 2,
+      `n=${artifacts.filter((a) => a.kind === "qa_report").length}`);
+    const messages = await h.runs.listMessages(project.id);
+    check("Alex 修复说明消息呈现给用户", messages.some((m) => m.content.includes("我来修一次")));
+  } finally {
+    await h.close();
+  }
+}
+
+async function scenarioRepairFail(): Promise<void> {
+  console.log("== G-03 修复回路: 修复仍失败路径 ==");
+  const h = await bootHarness(new AlwaysBrokenPageProvider());
+  try {
+    const project = await h.projectsService.create(h.ownerId, { clientId: randomUUID(), name: "修复失败验证" });
+    const run = await h.runner.createRun(project.id, {
+      clientId: randomUUID(),
+      requirement: "做一个待办清单应用, 可以添加、完成和删除待办事项",
+      autoApprove: true,
+    });
+    const done = await waitTerminal(h.runs, run.id);
+    check("复检仍 fail 时 run failed", done.status === "failed", done.status);
+    const err = done.error as { class?: string } | null;
+    check("失败类为 QA_FAILED", err?.class === "QA_FAILED", JSON.stringify(done.error));
+    const { rows } = await h.pool.query<{ data: { status?: string } }>(
+      "select data from events where run_id = $1 and type = 'run.status'", [run.id],
+    );
+    check("状态轨迹含 repairing", rows.some((r) => r.data.status === "repairing"));
+    const artifacts = await h.runs.listArtifacts(run.id);
+    check("qa_report 工件 2 份 (首检 + 复检)", artifacts.filter((a) => a.kind === "qa_report").length === 2);
+    const messages = await h.runs.listMessages(project.id);
+    check("问题清单消息呈现给用户", messages.some((m) => m.content.includes("修过一次后检查仍未通过")));
+  } finally {
+    await h.close();
+  }
+}
+
 async function main(): Promise<void> {
   await rm(DATA_DIR, { recursive: true, force: true });
   await rm(PROJECTS_DIR, { recursive: true, force: true });
@@ -170,6 +242,8 @@ async function main(): Promise<void> {
   await admin.end();
   try {
     await scenarioCost();
+    await scenarioRepairSuccess();
+    await scenarioRepairFail();
   } finally {
     await execFileP("pkill", ["-f", PROJECTS_DIR]).catch(() => undefined);
     await asPg(`${PG_BIN}/pg_ctl`, ["-D", DATA_DIR, "stop", "-m", "fast"]).catch(() => undefined);

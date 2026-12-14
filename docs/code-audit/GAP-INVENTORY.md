@@ -82,6 +82,12 @@ G-05/G-06 成本与 quota 链 > G-15 真实供应商新界面复验 > 其余留�
   -> failed), 或从枚举/CHECK/humanize 三面同步摘除留位, 避免枚举面
   与行为不一致。前者须先有真实失败样本设计夹具。
 - 成本: 中 (实现) / 小 (摘除)
+- 修复状态 (2026-12-15): 已实现 — runner.repairStage: QA fail → repairing,
+  Alex 按问题清单重生成页面 + 重启沙箱 → 复检一次; 复检仍 fail 才
+  QA_FAILED 终局并把问题清单以消息呈现。修复轮次上限 1 (比登记规则
+  更严: 单次修复 + 单次复检, 无多轮循环面)。tests/runner.gaps.ts 两条
+  路径实证 (修复成功 succeeded / 修复仍失败 failed + 问题清单消息)。
+  state-machine.md repairing 行已同步改写为已实现。
 
 ### G-04 awaiting_destructive 未实现, destructive_migration 审批类型从未发出
 
