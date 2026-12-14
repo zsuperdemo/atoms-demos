@@ -99,7 +99,7 @@ export class RunnerService {
   private readonly executing = new Set<string>();
   private readonly stopRequested = new Set<string>();
   private readonly stepCounts = new Map<string, number>();
-  private readonly usageByRun = new Map<string, { calls: number; promptTokens: number; completionTokens: number; model: string }>();
+  private readonly usageByRun = new Map<string, { calls: number; promptTokens: number; completionTokens: number; cachedTokens: number; model: string }>();
 
   constructor(private readonly deps: RunnerDeps) {}
 
@@ -314,13 +314,15 @@ export class RunnerService {
     }
   }
 
-  /** 用量记账 (只记不拦): 累加到内存, run 终局时落 state; 记账失败不拦截生成。 */
-  private noteUsage(runId: string, usage?: { model: string; promptTokens: number | null; completionTokens: number | null }): void {
+  /** 用量记账 (只记不拦): 累加到内存, run 终局时落 state; 记账失败不拦截生成。
+   * cachedTokens (B5) 同点累加落 state.usage, 供前缀缓存效果对账。 */
+  private noteUsage(runId: string, usage?: { model: string; promptTokens: number | null; completionTokens: number | null; cachedTokens?: number | null }): void {
     if (!usage) return;
-    const cur = this.usageByRun.get(runId) ?? { calls: 0, promptTokens: 0, completionTokens: 0, model: usage.model };
+    const cur = this.usageByRun.get(runId) ?? { calls: 0, promptTokens: 0, completionTokens: 0, cachedTokens: 0, model: usage.model };
     cur.calls += 1;
     cur.promptTokens += usage.promptTokens ?? 0;
     cur.completionTokens += usage.completionTokens ?? 0;
+    cur.cachedTokens += usage.cachedTokens ?? 0;
     cur.model = usage.model;
     this.usageByRun.set(runId, cur);
   }

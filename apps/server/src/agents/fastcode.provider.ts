@@ -16,6 +16,10 @@ export interface FastCodeConfig {
   timeouts: Record<LlmSegment, number>;
 }
 
+// B5 前缀缓存纪律: 四段系统提示词为字节级稳定常量 (稳定前缀段),
+// 全部可变内容 (需求/PRD/Spec) 只进 user 消息 (可变段)。上游按前缀
+// 匹配缓存时命中率由本结构保证; 契约测试钉住「同段两次调用的 system
+// 消息逐字一致」。禁止把任何运行时数据拼进系统提示词。
 const PRD_SYSTEM = `你是产品经理 Emma。把用户的一句话需求转成结构化 PRD, 只输出一个 JSON 对象, 不要任何解释文字或代码围栏。JSON 形状:
 {"version":1,"title":"应用标题(<=80字)","summary":"一句话摘要(<=500字)","entity":{"name":"实体程序名(snake_case)","label":"实体展示名","fields":[{"name":"字段名(snake_case)","label":"展示名","type":"text|integer|decimal|boolean|date","required":true|false}]},"features":["功能点(<=8条)"],"acceptance":["验收标准(<=8条)"]}
 字段 1-12 个, 至少包含一个标题类 text 字段。`;
@@ -46,14 +50,29 @@ export function extractJson(text: string): unknown {
   }
 }
 
+interface UpstreamUsage {
+  prompt_tokens?: number;
+  completion_tokens?: number;
+  prompt_tokens_details?: { cached_tokens?: number };
+}
+
 interface ChatCompletion {
   choices?: { message?: { content?: string } }[];
-  usage?: { prompt_tokens?: number; completion_tokens?: number };
+  usage?: UpstreamUsage;
 }
 
 interface ChatStreamChunk {
   choices?: { delta?: { content?: string } }[];
-  usage?: { prompt_tokens?: number; completion_tokens?: number } | null;
+  usage?: UpstreamUsage | null;
+}
+
+function toUsageInfo(model: string, usage: UpstreamUsage | null | undefined): UsageInfo {
+  return {
+    model,
+    promptTokens: usage?.prompt_tokens ?? null,
+    completionTokens: usage?.completion_tokens ?? null,
+    cachedTokens: usage?.prompt_tokens_details?.cached_tokens ?? null,
+  };
 }
 
 /**
@@ -121,21 +140,14 @@ export class FastCodeProvider implements LLMProviderPort {
           throw new AppError("LLM_UPSTREAM", "FastCode 响应缺少 choices[0].message.content");
         }
         onProgress?.({ chars: content.length });
-        return {
-          content,
-          usage: {
-            model,
-            promptTokens: json?.usage?.prompt_tokens ?? null,
-            completionTokens: json?.usage?.completion_tokens ?? null,
-          },
-        };
+        return { content, usage: toUsageInfo(model, json?.usage) };
       }
       // SSE 分片拼装: data 行 JSON, delta.content 增量, usage 在末尾分片
       const reader = res.body.getReader();
       const decoder = new TextDecoder();
       let buf = "";
       let content = "";
-      let usage: { prompt_tokens?: number; completion_tokens?: number } | null = null;
+      let usage: UpstreamUsage | null = null;
       const handleLine = (line: string): void => {
         if (!line.startsWith("data:")) return;
         const payload = line.slice(5).trim();
@@ -170,15 +182,8 @@ export class FastCodeProvider implements LLMProviderPort {
       }
       // usage 只在 handleLine 闭包内赋值, TS 控制流收窄为 null — 经
       // 显式断言读回 (运行时以流末尾分片为准)。
-      const finalUsage = usage as { prompt_tokens?: number; completion_tokens?: number } | null;
-      return {
-        content,
-        usage: {
-          model,
-          promptTokens: finalUsage?.prompt_tokens ?? null,
-          completionTokens: finalUsage?.completion_tokens ?? null,
-        },
-      };
+      const finalUsage = usage as UpstreamUsage | null;
+      return { content, usage: toUsageInfo(model, finalUsage) };
     } finally {
       clearTimeout(timer);
     }

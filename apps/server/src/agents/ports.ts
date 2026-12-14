@@ -10,6 +10,9 @@ export interface UsageInfo {
   model: string;
   promptTokens: number | null;
   completionTokens: number | null;
+  /** 命中上游前缀缓存的输入 token 数 (B5 可观测面): 上游不报时为 null。
+   * 只记账不参与折算 (单价表口径不变)。 */
+  cachedTokens?: number | null;
 }
 
 export interface ProviderDraft<T> {

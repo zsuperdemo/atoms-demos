@@ -269,6 +269,41 @@ async function main(): Promise<void> {
     },
   );
 
+  // B5 前缀稳定: 同段两次调用 (user 内容不同) 的 system 消息逐字一致,
+  // 且 cached_tokens 从 usage 明细落到 UsageInfo (非流式与流式两面)
+  await withStub(
+    () => ({
+      status: 200,
+      body: {
+        choices: [{ message: { content: JSON.stringify({
+          version: 1, title: "缓存待办", summary: "s",
+          entity: { name: "task", label: "任务", fields: [{ name: "title", label: "标题", type: "text", required: true }] },
+          features: [], acceptance: [],
+        }) } }],
+        usage: { prompt_tokens: 100, completion_tokens: 50, prompt_tokens_details: { cached_tokens: 64 } },
+      },
+    }),
+    async (baseUrl, captured) => {
+      const p = new FastCodeProvider({
+        baseUrl, apiKey: "k", model: "m",
+        timeouts: { prd: 5_000, spec: 5_000, build: 5_000, iteration: 5_000 },
+      });
+      const d1 = await p.draftPrd("需求甲");
+      await p.draftPrd("完全不同的需求乙, 内容更长一些");
+      check("B5 cachedTokens 落 UsageInfo", d1.usage?.cachedTokens === 64, JSON.stringify(d1.usage));
+      const systems = captured.map((c) => {
+        const msgs = (c.body as { messages?: { role: string; content: string }[] }).messages ?? [];
+        return msgs.find((m) => m.role === "system")?.content ?? "";
+      });
+      check("B5 同段 system 前缀逐字稳定", systems.length === 2 && systems[0] !== "" && systems[0] === systems[1]);
+      const users = captured.map((c) => {
+        const msgs = (c.body as { messages?: { role: string; content: string }[] }).messages ?? [];
+        return msgs.find((m) => m.role === "user")?.content ?? "";
+      });
+      check("B5 可变段只在 user 消息", users.length === 2 && users[0] !== users[1]);
+    },
+  );
+
   // 注册表: fastcode 无 key 拒绝构造; fake 为默认
   const baseEnv = {
     DATABASE_URL: "postgres://u:p@127.0.0.1:1/db",

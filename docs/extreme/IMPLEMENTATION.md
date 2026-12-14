@@ -91,3 +91,20 @@
   calls=3, promptTokens 20056)。全量回归 15 套件全绿。
 - 边界: 流式不改变总生成时长 (LLM 段墙钟由上游决定), 收益在可观测
   性 — 长步不再是黑盒等待; 端到端倍率不宣称。
+
+## B5 按段选模型 + 前缀缓存 — 完成
+
+- 机制: 按段 (角色) 选模型为既有能力 (LLM_MODEL_<ROLE> + resolveRoleModel
+  单点), 本批补三件: ①提示词前缀纪律成文并钉死 — 四段系统提示词为
+  字节级稳定常量 (稳定前缀段), 可变内容只进 user 消息; 契约测试断言
+  同段两次调用 system 逐字一致、user 互不相同。②cachedTokens 观测面:
+  UsageInfo 加 cachedTokens, 两条路径 (JSON/流式) 均从
+  prompt_tokens_details.cached_tokens 解析, runner 同点累加落
+  state.usage (只记账, 不改单价折算口径)。③按段推荐值进 .env.example
+  配置面 (EMMA 快省档 / BOB 中档 / ALEX 质量档, 建议口径, 运行时默认
+  回落不变)。
+- 实测 (真实 2 例, 与 B4 同口径): 待办 prompt 19979 / cached 14249
+  (71%), 记账 prompt 19930 / cached 15985 (80%) — 前缀缓存命中
+  VERIFIED; 总耗时 69.4s / 51.4s, 与既往轮次 (51–79s) 差异在轮间
+  方差内, 延迟收益在 n=2 下不可分离, 只标 CLAIMED 不宣称倍率。
+- 回归: 15 套件全绿; 契约新增 3 项。
