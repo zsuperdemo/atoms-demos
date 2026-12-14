@@ -15,6 +15,23 @@ import {
   relativeTime, scanRuleWord, staggerDelayMs, stageIndex, statusSentence, versionCheckWord, STAGES,
 } from "../lib/humanize.js";
 
+/** 发布成功徽记 (DESIGN 发布成功反馈序): 弹出走弹簧采样曲线 (全站唯一
+ * 过冲面); 对勾先描边生长, 后与实心对勾交叉落定。celebrate 类只在本
+ * 会话内发布首次出现时挂上 (见 WorkspacePage 的 publishGate), 动画结束
+ * 即摘除 — 重进页签或重开已发布项目时静态全形呈现, 不重复庆祝。 */
+function PublishBadge({ celebrate, onDone }: { celebrate: boolean; onDone: () => void }) {
+  return (
+    <span className={`live-badge${celebrate ? " celebrate" : ""}`} aria-hidden="true"
+      onAnimationEnd={celebrate ? onDone : undefined}>
+      <svg width="17" height="17" viewBox="0 0 24 24">
+        <path className="badge-check-stroke" d="M4.5 12.5 9.5 17.5 19.5 6.5" fill="none"
+          stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" pathLength={100} />
+        <path className="badge-check-fill" d="M9 16.17 4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z" fill="currentColor" />
+      </svg>
+    </span>
+  );
+}
+
 function CheckGlyph() {
   return (
     <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 6.5 4.8 9 10 3" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" /></svg>
@@ -84,6 +101,24 @@ export function WorkspacePage({
   const [logs, setLogs] = useState<string[]>([]);
   const [publishBlocked, setPublishBlocked] = useState<{ versionNo: number; findings: ScanFindingDTO[] } | null>(null);
   const [previewNonce, setPreviewNonce] = useState(0);
+  // 发布庆祝门: 首次加载即已存在的发布不庆祝; 本会话内发布从无到有
+  // 只庆祝一次, 动画结束摘除 celebrate (反馈序一次性口径)。
+  const publishGateRef = useRef({ baselineDone: false, hadPublish: false, celebrated: false });
+  const [celebrate, setCelebrate] = useState(false);
+  useEffect(() => {
+    const g = publishGateRef.current;
+    if (!detail) return;
+    if (!g.baselineDone) {
+      g.baselineDone = true;
+      g.hadPublish = !!detail.publish;
+      return;
+    }
+    if (detail.publish && !g.hadPublish && !g.celebrated) {
+      g.celebrated = true;
+      setCelebrate(true);
+    }
+    g.hadPublish = !!detail.publish;
+  }, [detail]);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const lastSeq = useRef(0);
@@ -715,8 +750,8 @@ export function WorkspacePage({
           <div className="tab-panel">
             <div className="section-label">发布</div>
             {detail?.publish ? (
-              <div className="publish-live">
-                <span className="live-badge" aria-hidden="true"><CheckGlyph /></span>
+              <div className={`publish-live${celebrate ? " celebrate" : ""}`}>
+                <PublishBadge celebrate={celebrate} onDone={() => setCelebrate(false)} />
                 <div>
                   <div className="live-title">已经发布成功</div>
                   <p className="small">

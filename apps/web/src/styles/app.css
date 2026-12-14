@@ -400,6 +400,26 @@ li.stage-active .stage-dot { background: var(--accent); border-color: var(--acce
   background: var(--accent); color: var(--on-accent);
   display: inline-flex; align-items: center; justify-content: center; font-weight: 700;
 }
+/* 发布成功反馈序 (DESIGN, 一次性庆祝): 结果面淡入 → 徽记以弹簧采样
+   曲线弹出 (550ms, 全站唯一过冲) → 对勾描边生长 300ms → 实心落定。
+   静态基线即全形 (实心对勾可见、描边层隐): reduced-motion 归零动画
+   时直接全形呈现 (降级面登记)。 */
+.publish-live.celebrate { animation: panel-in var(--dur-base) var(--ease); }
+.live-badge.celebrate { animation: badge-pop var(--dur-celebrate) var(--ease-spring-celebrate); }
+@keyframes badge-pop { from { transform: scale(0.4); } to { transform: scale(1); } }
+.badge-check-stroke { opacity: 0; stroke-dasharray: 100; }
+.badge-check-fill { opacity: 1; }
+.live-badge.celebrate .badge-check-stroke {
+  opacity: 1;
+  animation: check-draw var(--dur-slow) var(--ease) 120ms backwards,
+    check-stroke-out 120ms linear 420ms backwards;
+}
+.live-badge.celebrate .badge-check-fill {
+  animation: check-fill-in 120ms linear 420ms backwards;
+}
+@keyframes check-draw { from { stroke-dashoffset: 100; } to { stroke-dashoffset: 0; } }
+@keyframes check-stroke-out { from { opacity: 1; } to { opacity: 0; } }
+@keyframes check-fill-in { from { opacity: 0; } to { opacity: 1; } }
 .live-title { font-weight: 650; font-size: 16px; }
 .publish-live p { margin: 2px 0 0; }
 .publish-blocked {
