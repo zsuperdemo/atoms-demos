@@ -12,7 +12,7 @@ const LEAD_SET: ReadonlySet<string> = new Set<string>(LEAD_AGENTS);
 import { api, ApiClientError } from "../lib/api.js";
 import {
   AGENTS, agentInfo, fieldTypeWord, humanizeEvent, humanizeMessage, previewStatusWord,
-  relativeTime, scanRuleWord, stageIndex, statusSentence, versionCheckWord, STAGES,
+  relativeTime, scanRuleWord, staggerDelayMs, stageIndex, statusSentence, versionCheckWord, STAGES,
 } from "../lib/humanize.js";
 
 function CheckGlyph() {
@@ -387,6 +387,14 @@ export function WorkspacePage({
   for (let i = 0; i < timeline.length - 1; i++) {
     if (timeline[i]!.state === "doing") timeline[i] = { ...timeline[i]!, state: "done" };
   }
+  // 初始批量交错 (DESIGN 交错规范): 仅首次非空时间线的前 6 条按
+  // staggerDelayMs 错峰入场; 之后实时到达的条目不在表中, 延迟为 0。
+  const batchDelaysRef = useRef<Map<number, number> | null>(null);
+  if (batchDelaysRef.current === null && timeline.length > 0) {
+    batchDelaysRef.current = new Map(
+      timeline.slice(0, 6).map((t, i) => [t.seq, staggerDelayMs(i)]),
+    );
+  }
   const runActive = activeRun !== null && !TERMINAL.includes(activeRun.status);
   const prd = prdArtifact?.content as PrdShape | undefined;
   const spec = specArtifact?.content as SpecShape | undefined;
@@ -631,7 +639,8 @@ export function WorkspacePage({
         <div className="section-label">进度</div>
         <ul className="timeline">
           {timeline.map((t) => (
-            <li key={t.seq} className="tl-entry">
+            <li key={t.seq} className="tl-entry"
+              style={{ animationDelay: `${batchDelaysRef.current?.get(t.seq) ?? 0}ms` }}>
               <span className="tl-avatar">
                 {t.agent
                   ? <Avatar agentKey={t.agent} size={26} />

@@ -279,7 +279,15 @@ li.stage-active .stage-dot { background: var(--accent); border-color: var(--acce
   background: var(--surface-raised); border: 1px solid var(--outline);
   border-radius: var(--radius-4); box-shadow: var(--shadow-modal);
   padding: var(--space-6); margin-bottom: var(--space-6);
+  /* 入场 250ms (DESIGN 微交互目录): 淡入 + 上移 8px + 缩放 0.98→1;
+     破坏性确认面同为本组件, 共用此入场规范 */
+  animation: card-in 250ms var(--ease);
 }
+@keyframes card-in { from { opacity: 0; transform: translateY(8px) scale(0.98); } to { opacity: 1; transform: none; } }
+/* 低频入场交错的共用升起形 (示例条目 / 项目条目): 延迟由 staggerDelayMs 给出,
+   backwards 填充使延迟期内保持起点态 */
+.rise-in { animation: rise-in var(--dur-base) var(--ease) backwards; }
+@keyframes rise-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
 .approval-eyebrow { color: var(--secondary); font-weight: 700; font-size: var(--text-body-sm); letter-spacing: 0.04em; }
 .approval-card h3 { font-size: var(--text-h2); margin: var(--space-2) 0; }
 .approval-body { font-size: 16px; }
@@ -299,7 +307,8 @@ li.stage-active .stage-dot { background: var(--accent); border-color: var(--acce
 .tl-entry {
   display: flex; gap: var(--space-3); align-items: flex-start;
   padding: var(--space-2) 0; border-bottom: 1px solid var(--outline-variant);
-  animation: tl-in var(--dur-base) var(--ease);
+  /* backwards: 初始批量回放的交错延迟期内保持起点态, 不先闪现终态 */
+  animation: tl-in var(--dur-base) var(--ease) backwards;
 }
 .tl-entry:last-child { border-bottom: none; }
 @keyframes tl-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }

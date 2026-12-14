@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { MeDTO, ProjectSummaryDTO } from "@atoms/shared";
 import { api, ApiClientError } from "../lib/api.js";
-import { projectStatusWord, relativeTime } from "../lib/humanize.js";
+import { projectStatusWord, relativeTime, staggerDelayMs } from "../lib/humanize.js";
 
 /** 示例卡: 点一下即新建项目并发起生成, 不要求先输入文字 */
 const EXAMPLES: { title: string; desc: string; requirement: string }[] = [
@@ -132,8 +132,9 @@ export function ProjectListPage({
         <div className="example-cards">
           <span className="small muted example-lead">不知道说什么? 点一个现成的:</span>
           <div className="example-grid">
-            {EXAMPLES.map((x) => (
-              <button key={x.title} type="button" className="example-card" disabled={busy}
+            {EXAMPLES.map((x, i) => (
+              <button key={x.title} type="button" className="example-card rise-in" disabled={busy}
+                style={{ animationDelay: `${staggerDelayMs(i)}ms` }}
                 onClick={() => void startWith(x.requirement, x.title)}>
                 <span className="example-card-title">{x.title}</span>
                 <span className="example-card-desc">{x.desc}</span>
@@ -166,10 +167,11 @@ export function ProjectListPage({
           </div>
         )}
         <div className="project-grid">
-          {items?.map((p) => {
+          {items?.map((p, i) => {
             const st = projectStatusWord(p.status);
             return (
-              <button key={p.id} type="button" className="project-card" onClick={() => onOpen(p)}>
+              <button key={p.id} type="button" className="project-card rise-in"
+                style={{ animationDelay: `${staggerDelayMs(i)}ms` }} onClick={() => onOpen(p)}>
                 <span className="project-card-name">{p.name}</span>
                 <span className="project-card-meta">
                   <span className={`status-dot tone-${st.tone}`} aria-hidden="true" />

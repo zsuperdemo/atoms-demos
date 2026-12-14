@@ -145,6 +145,16 @@ function stepSentence(stepKey: string, phase: "started" | "completed" | "failed"
   return phase === "started" ? pair[0] : pair[1];
 }
 
+/** 交错延迟 (DESIGN 交错规范): 非均匀 45/90 交替步进, 只投前 6 条,
+ * 总偏移上限 270ms; 第 7 条起不交错。只许用于低频入场
+ * (时间线初始批量回放 / 示例条目 / 项目条目), 实时单条到达不调用。 */
+export function staggerDelayMs(index: number): number {
+  if (index <= 0 || index >= 6) return 0;
+  let total = 0;
+  for (let i = 1; i <= index; i++) total += i % 2 === 1 ? 45 : 90;
+  return Math.min(total, 270);
+}
+
 export interface TimelineEntry {
   seq: number;
   text: string;
