@@ -207,3 +207,33 @@ docs/code-audit/GAP-INVENTORY.md):
   Fake 全链路稳态 785–814ms/轮 (基线 779–831), 沙箱重启 p50 330ms
   (基线 445), API p50 1.7–4.9ms (基线 4.3–7.0), bundle JS 181.2 kB
   (基线 180.6); e2e.fastcode 默认配置 2 例全绿 (60.9s/48.2s)。
+
+## 治理分支合并轮 (2026-12-15, merge 40fb509)
+
+- 合并: entropy-gov (基线 8276c91, EG-01/02/03/06 四批 + 治理基建)
+  合入 master (e9aa1b4)。git ort 策略零文本冲突; 唯一自动合并文件
+  WorkspacePage.tsx 经语义复核为真并集 (EG-03 的 ScanFindingDTO
+  类型化与 B6 的 EVENT_TYPES 单点同时在位)。arch.fitness 合并后
+  R1–R10 并集全绿 (主仓 R1–R8 + 治理侧 R9/R10)。
+- 锁文件: pnpm 经 npx 恢复 (10.28.0), 在 /tmp 隔离副本以
+  `pnpm install --frozen-lockfile --lockfile-only` 校验通过 —
+  合并后锁文件与四份 workspace 清单一致; argon2 孤儿条目在合并
+  结果中为零 (grep 全仓零命中, 含 package.json 与源码)。
+- 全量对账 (合并树实跑, 16 套件全绿零红): settings.unit 18 /
+  qa.synth 6 / scan.unit 4 / page.render 10 / codegen.snapshot 8 /
+  provider.contract 28 / pool.unit 2 / arch.fitness 10 /
+  sandbox.pool 14 / runner.gaps 38 / integration 13 / e2e 96 /
+  e2e-p2 45 / e2e-p3 14 / ui-fullchain 69 / e2e.fastcode 22。
+  计数口径注记: 上表为各套件运行时 PASS 计数实测; 与 B7 收尾
+  「约 310 项」的差异源于计数口径 (断言行计数 vs 场景计数),
+  非检查项增减。唯一实质增减: integration 因 EG-06 删除
+  register/login 4 项检查 (register 201 / 重复 409 / 错密码 401 /
+  登录 200), 由 17 项降为 13 项, 此为新基线。
+- typecheck: 三面全绿。注记: 首跑 server/web 报 ScanFindingDTO /
+  PublishResultDTO 缺失, 根因为主仓 packages/shared/dist (git
+  忽略的构建产物) 未随 EG-03 源码更新重建; 重建 dist 后全绿 —
+  属构建产物陈旧, 非合并代码缺陷。
+- 匿名金路抽验: ui-fullchain 浏览器面 69/69 (游客会话建项目 →
+  生成 → 发布全程), integration 匿名金路与 e2e.fastcode 真实
+  2 例同轮全绿 — EG-06 删除账号路径未伤金路。
+- worktree ~/workspace/atoms-demo-entropy 保留, 后续治理轮继续用。

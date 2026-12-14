@@ -113,3 +113,19 @@
   纪律), 发布链行为等价由类型面 + scan.unit + 既有 e2e 证据承担,
   不宣称全量复跑。第二轮两批至此收尾; 下一轮候选 EG-04/EG-05
   仍待 B 线收尾解锁。
+
+### 合并轮: entropy-gov 合入主仓 (2026-12-15)
+- 合并提交 40fb509 (master e9aa1b4 之上)。零文本冲突;
+  WorkspacePage.tsx 自动合并经语义复核为真并集 (EG-03 DTO
+  类型化 + B6 EVENT_TYPES 单点)。治理四文件随分支入主仓。
+- 合并树全量对账: 16 套件全绿零红 (逐套件计数见主仓
+  docs/STATUS.md「治理分支合并轮」节); arch.fitness R1–R10
+  并集全绿; 三面 typecheck 全绿 (shared dist 重建后, 陈旧
+  构建产物非代码缺陷)。
+- 基线变更登记: integration 检查项 17 → 13 (EG-06 删
+  register/login 4 项), 为合并后新基线。
+- 锁文件: pnpm 10.28.0 经 npx 恢复, 隔离副本 frozen
+  lockfile 校验通过; argon2 孤儿条目合并结果零残留。
+- 匿名金路: ui-fullchain 69/69 + e2e.fastcode 2 例全绿,
+  EG-06 删账号路径未伤游客金路 (实证)。
+- 本 worktree 保留, 下一轮治理 (EG-04/EG-05) 在此继续。
