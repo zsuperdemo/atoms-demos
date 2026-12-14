@@ -10,6 +10,7 @@ import { LEAD_AGENTS } from "@atoms/shared";
  * 单点, 本页不再以「排除 qa」的反面口径自维护一份名单。 */
 const LEAD_SET: ReadonlySet<string> = new Set<string>(LEAD_AGENTS);
 import { api, ApiClientError } from "../lib/api.js";
+import { useTweenedNumber } from "../lib/useTweenedNumber.js";
 import {
   AGENTS, agentInfo, fieldTypeWord, humanizeEvent, humanizeMessage, previewStatusWord,
   relativeTime, scanRuleWord, staggerDelayMs, stageIndex, statusSentence, versionCheckWord, STAGES,
@@ -30,6 +31,13 @@ function PublishBadge({ celebrate, onDone }: { celebrate: boolean; onDone: () =>
       </svg>
     </span>
   );
+}
+
+/** 流式进度句: 字数以 ola 律补间平滑跟随目标值 (DESIGN 流式呈现规范);
+ * 补间只改呈现, 条目 text 的终值口径不变。 */
+function ProgressText({ base, chars }: { base: string; chars: number }) {
+  const shown = useTweenedNumber(chars);
+  return <>{base} · 已生成约 {Math.round(shown).toLocaleString("zh-CN")} 字</>;
 }
 
 function CheckGlyph() {
@@ -687,7 +695,9 @@ export function WorkspacePage({
                 {t.agent && <span className={`tl-state state-${t.state}`} aria-hidden="true">
                   {t.state === "doing" ? <span className="spinner" /> : t.state === "done" ? <CheckGlyph /> : t.state === "failed" ? <CrossGlyph /> : t.state === "waiting" ? "!" : "•"}
                 </span>}
-                {t.text}
+                {t.progress && t.chars !== undefined && t.progressBase
+                  ? <ProgressText base={t.progressBase} chars={t.chars} />
+                  : t.text}
               </span>
               <span className="tl-time">{relativeTime(t.ts)}</span>
             </li>

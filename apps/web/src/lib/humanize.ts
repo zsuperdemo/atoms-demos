@@ -165,6 +165,10 @@ export interface TimelineEntry {
   stepKey?: string;
   /** 流式进度条目 (B4): 同一步只保留最新一条, 终态条目出现即让位 */
   progress?: boolean;
+  /** 流式进度数值面: 字数与句首原文, 供呈现层按 ola 律平滑补间;
+   * text 字段仍含终值整句, 非补间呈现面 (如测试断言) 口径不变 */
+  chars?: number;
+  progressBase?: string;
 }
 
 /** 事件 → 人话条目; 返回 null 表示该事件不进普通视图 (对话已覆盖或纯记录类) */
@@ -188,6 +192,8 @@ export function humanizeEvent(e: EventEnvelope): TimelineEntry | null {
         ...mk(`${base} · 已生成约 ${chars.toLocaleString("zh-CN")} 字`, "doing"),
         stepKey: String(d.stepKey ?? ""),
         progress: true,
+        chars,
+        progressBase: base,
       };
     }
     case "step.completed": return stepSentence(String(d.stepKey ?? ""), "completed", e.agent)

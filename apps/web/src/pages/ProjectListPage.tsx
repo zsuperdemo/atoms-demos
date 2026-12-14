@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { MeDTO, ProjectSummaryDTO } from "@atoms/shared";
 import { api, ApiClientError } from "../lib/api.js";
+import { useTweenedNumber } from "../lib/useTweenedNumber.js";
 import { projectStatusWord, relativeTime, staggerDelayMs } from "../lib/humanize.js";
 
 /** 示例卡: 点一下即新建项目并发起生成, 不要求先输入文字 */
@@ -19,6 +20,9 @@ export function ProjectListPage({
   onOpen: (p: ProjectSummaryDTO) => void;
 }) {
   const [me, setMe] = useState<MeDTO>(meProp);
+  // 用量金额平滑 (DESIGN 数字平滑规范): 与流式字数共用 ola 律补间钩子,
+  // 数值变化时平滑跟随, 落定值与服务端用量严格一致
+  const usedShown = useTweenedNumber(me.quota.usedCny);
   const [items, setItems] = useState<ProjectSummaryDTO[] | null>(null);
   const [idea, setIdea] = useState("");
   const [name, setName] = useState("");
@@ -98,7 +102,7 @@ export function ProjectListPage({
         <span className="brand-name">应用工坊</span>
         <span className="small muted page-head-user">
           {me.user.name}
-          {" · "}今天的使用量约 ¥{me.quota.usedCny.toFixed(2)}
+          {" · "}今天的使用量约 ¥{usedShown.toFixed(2)}
           {me.quota.activeRuns > 0 ? ` · 有 ${me.quota.activeRuns} 个正在生成` : ""}
         </span>
       </header>
