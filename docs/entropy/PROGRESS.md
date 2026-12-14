@@ -191,3 +191,17 @@
 - 第三轮收尾: 两批均合回主仓 (合并纪律同前两轮: --no-ff、
   语义复核自动合并文件、合并树复跑受影响套件); worktree 的
   node_modules overlay 在合并验证后恢复原符号链接形态。
+
+### 合并轮: 第三轮 entropy-gov 合入主仓 (2026-12-15)
+- 合并提交 6692ff3 (master ace368a 之上, --no-ff)。基线即
+  ace368a 本身, 零冲突、零自动合并文件 (17 文件: EG-04 十三
+  文件 + EG-05 入口/清单/文档)。
+- 合并树全量对账: 以新入口 test:all 在主仓实跑 — 20 个门/套件
+  全 PASS, 376 项检查, 与 worktree 内实跑逐项一致 (arch.fitness
+  11 含 R11; integration 13、e2e 96、ui-fullchain 69 等)。
+  首跑曾被整机瞬时内存压力 SIGKILL 中断 (无套件失败行), 重跑
+  全绿 — 环境面, 非合并缺陷。
+- 入口自带的 shared 构建已刷新主仓 dist, EG-04 的 AGENT_ROLES
+  在主仓产物面在位 (合入后 typecheck 三面由入口静态门实证)。
+- worktree ~/workspace/atoms-demo-entropy 保留 (node_modules
+  overlay 已恢复原符号链接形态), 后续治理轮继续用。

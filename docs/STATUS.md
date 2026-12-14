@@ -256,3 +256,13 @@ docs/code-audit/GAP-INVENTORY.md):
   arch.fitness R11 新增 1)。
 - 付费面: e2e.fastcode 不在 test:all 内, 独立入口
   `pnpm test:fastcode`; test:all 输出首尾显式标注未跑。
+
+## 治理第三轮合并 (2026-12-15, merge 6692ff3)
+
+- EG-04 角色集合收敛: AGENT_ROLES/AgentRole/DraftAgentRole 归
+  shared 单点, server/web/shared 自身的内联角色联合与本地名单
+  全删改派生; humanize 呈现表以 Record<AgentRole> 钉键集 (漏登
+  即编译红); arch.fitness 新增 R11 守门 (反例实证)。
+- EG-05 全量回归统一入口已落地并回写上节口径; 合并树以
+  test:all 实跑对账: 376 项全绿 (基线 375 + R11 新增 1),
+  e2e.fastcode 付费面仍走独立入口, 本轮未跑。
