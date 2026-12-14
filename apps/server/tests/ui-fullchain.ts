@@ -15,7 +15,7 @@ const execFileP = promisify(execFile);
 const PG_BIN = "/opt/atoms-pg/native/bin";
 const PG_PORT = 55441;
 // scratch 迁盘面目录: /tmp 为 512MB tmpfs 且多线共用, 曾因写满触发 PG PANIC (run5/run8 环境面根因)
-const SCRATCH = "/home/hatch/workspace/.scratch-uifull";
+const SCRATCH = "/opt/atoms-uifull-scratch"; // /home/hatch 权限 770, atomspg 无法穿行; /opt 盘面可达
 const DATA_DIR = `${SCRATCH}/pgdata`;
 const HTTP_PORT = 8080;
 const WEB_PORT = 5173;
