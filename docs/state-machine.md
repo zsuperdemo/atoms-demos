@@ -59,4 +59,17 @@ P2 若引入同 run 内 revise 循环须先修订本表。
 - 拒绝类: awaiting_*→cancelled (终态), 项目可再次提交。
 - 超时类: awaiting_* 保持 + 名额释放; 迟到决策或用户新 run 均可推进, 无死等。
 - 失败类: planning_*/building/verifying/delivering 各有 →failed 边, delivering 重试有上限。
-- 取消类: queued 及任一 awaiting 可由用户取消 → cancelled (API 在 P2 补齐取消端点; 本批 queued 取消经 reject/超时路径覆盖, 登记为已知缺口)。
+- 取消类: queued 及任一 awaiting/answering 可由用户停止 → cancelled (N06 stop 端点, 本批已落地; 执行中状态在下一阶段边界协作取消)。
+
+## 澄清回合 (N01, 对齐附录增补)
+
+- routing 决策为 route 且需求过短 (确定性规则: trim 后 <8 字) 时, 先进 answering 驻留: Mike 提 1 个澄清问题 (真实供应商后扩 0-3), run.state.pendingClarify 记问题, 时间线与消息流留痕。
+- answering --(用户回答 / 跳过)--> planning_prd 续跑; 自动确认模式直接跳过澄清并留痕, 不驻留。
+- 与弃权类的 answering 用途以 pendingClarify 是否存在区分: 弃权 = 无 pendingClarify 且直接收口 succeeded; 澄清 = 有 pendingClarify 等待 answer 端点。
+- 澄清驻留期间 stop 端点可取消 → cancelled。
+
+## 主动停止 (N06, 对齐附录增补)
+
+- POST /projects/:id/runs/:runId/stop: 驻留态 (queued/awaiting_*/answering) 立即 → cancelled (error class USER_STOPPED); 执行中状态记 stopRequested, 在阶段边界 (routing 后 / PRD 后 / Spec 门后 / build 前) 检查并以 StopSignal 协作取消 → cancelled, 不进 failed。
+- 终态 (succeeded/succeeded_with_issues/failed/cancelled) 调 stop 返回 409 CONFLICT_VERSION。
+- cancelled 后项目单活跃名额释放, 可立即再建 run (E2E 已验)。
