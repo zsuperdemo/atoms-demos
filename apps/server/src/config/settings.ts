@@ -2,7 +2,6 @@
 // 坏键点名退出; 业务代码禁止直读 process.env, 只经组合根注入本对象。
 
 import { AGENT_ROLES, type AgentRole } from "@atoms/shared";
-import { logError } from "../lib/log.js";
 
 // 角色集合单点真源在 @atoms/shared (entropy EG-04): 本文件只消费,
 // 禁止本地再定义角色名单 (arch.fitness R11 守门)。
@@ -133,6 +132,9 @@ export interface Settings {
      * env LLM_MODEL_PRICES (JSON 对象) 整体覆盖默认表; 表外模型记账金额为 0,
      * token 用量仍原样记入 run state。 */
     prices: Record<string, { promptPerMillion: number; completionPerMillion: number }>;
+    /** 在用模型缺价的启动期告警 (审查 F6-10): config 层不引日志层
+     * (arch.fitness R6), 告警以数据随 Settings 交组合根统一落日志。 */
+    priceWarnings: string[];
   };
   storage: {
     /** 32 字节 base64, 加密项目数据库密码 */
@@ -272,6 +274,7 @@ export function loadSettings(env: NodeJS.ProcessEnv = process.env): Settings {
         iteration: intIn(env, "LLM_TIMEOUT_ITERATION_MS", 120_000, 1_000, 900_000, problems),
       },
       prices: priceTable(env, problems),
+      priceWarnings: [],
     },
     storage: { masterKey },
   };
@@ -288,13 +291,14 @@ export function loadSettings(env: NodeJS.ProcessEnv = process.env): Settings {
     throw new Error(`配置校验失败:\n${problems.map((p) => `  - ${p}`).join("\n")}`);
   }
   // 在用模型缺价信号 (审查 F6-10): 不退出 (记账缺失不阻塞生成), 但
-  // 必须在启动日志留痕 — 旧实现静默按 0 记账, 成本面长期失真无人知。
+  // 告警必须留痕 — 旧实现静默按 0 记账, 成本面长期失真无人知。
+  // config 层不引日志层 (R6), 告警随 Settings 交组合根落日志。
   if (!settings.llm.prices[settings.llm.model]) {
-    logError("settings", `默认模型 ${settings.llm.model} 无单价条目, 其用量将按 0 记账`, new Error("price-missing"));
+    settings.llm.priceWarnings.push(`默认模型 ${settings.llm.model} 无单价条目, 其用量将按 0 记账`);
   }
   for (const [role, m] of Object.entries(settings.llm.roleModels)) {
     if (m && !settings.llm.prices[m]) {
-      logError("settings", `角色 ${role} 模型 ${m} 无单价条目, 其用量将按 0 记账`, new Error("price-missing"));
+      settings.llm.priceWarnings.push(`角色 ${role} 模型 ${m} 无单价条目, 其用量将按 0 记账`);
     }
   }
   return settings;

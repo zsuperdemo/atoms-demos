@@ -20,9 +20,12 @@ import { DeterministicQaJudge } from "./agents/qa.js";
 import { AuthService } from "./services/auth.service.js";
 import { ProjectsService } from "./services/projects.service.js";
 import { createApp } from "./http/app.js";
-import { logInfo } from "./lib/log.js";
+import { logError, logInfo } from "./lib/log.js";
 
 const settings = loadSettings();
+for (const w of settings.llm.priceWarnings) {
+  logError("settings", w, new Error("price-missing"));
+}
 const db = createPool(settings.db.url);
 
 const usersRepo = new UsersRepo(db);
@@ -55,7 +58,7 @@ runner.startSweeper();
 void runner.recoverInterrupted().then((n) => {
   if (n > 0) logInfo("server", `recovered ${n} interrupted run(s) as failed`);
 }).catch((e) => {
-  console.error("recoverInterrupted failed", e);
+  logError("server", "recoverInterrupted failed", e);
 });
 
 const publish = new PublishService({

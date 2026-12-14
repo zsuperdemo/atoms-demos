@@ -36,7 +36,6 @@ import { AuthService } from "../src/services/auth.service.js";
 import { sha256 } from "../src/lib/crypto.js";
 import { bootSuite } from "./harness.js";
 import { appTokenFor } from "../src/lib/app-token.js";
-import { humanizeMessage, scanRuleWord } from "../../web/src/lib/humanize.js";
 import { DeterministicQaJudge } from "../src/agents/qa.js";
 import { loadSettings } from "../src/config/settings.js";
 
@@ -1240,8 +1239,16 @@ async function sectionHttp(): Promise<void> {
 }
 
 // ---------- H9 前端呈现纯函数 ----------
+// web 包文件在 server rootDir 之外, 用动态说明符加载 (静态 import 会
+// 触发 TS6059); 运行时由 tsx 按相对路径解析。
+const humanizeSpec = ["..", "..", "web", "src", "lib", "humanize.ts"].join("/");
+
 async function sectionFrontendPure(): Promise<void> {
   console.log("== H9 前端呈现 ==");
+  const { humanizeMessage, scanRuleWord } = (await import(humanizeSpec)) as {
+    humanizeMessage: (content: string) => string;
+    scanRuleWord: (rule: string) => string;
+  };
   // F5-1: 两位数版本在兜底人话转换中不被回溯拆坏 (旧正则得「第 1 版2」)
   {
     const out = humanizeMessage("已经生成版本 12, 可以打开看看");
