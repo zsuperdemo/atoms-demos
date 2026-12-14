@@ -18,6 +18,7 @@ import { buildStage } from "../src/services/runner/build.stage.js";
 import { gitCheckoutPaths, gitCommitAll } from "../src/services/runner/git.js";
 import { SubprocessSandboxDriver } from "../src/sandbox/sandbox.service.js";
 import { InProcEventBus } from "../src/events/bus.js";
+import { probeSmoke } from "../src/services/qa-probes.js";
 import { DeterministicQaJudge } from "../src/agents/qa.js";
 import { loadSettings } from "../src/config/settings.js";
 
@@ -627,8 +628,67 @@ async function sectionSandboxGit(): Promise<void> {
   }
 }
 
+// ---------- H2 事件总线与 QA 探针 ----------
+async function sectionBusProbes(): Promise<void> {
+  console.log("== H2 总线与探针 ==");
+  // F1b-1: 旧订阅重复退订不得误删后来者的订阅组
+  {
+    const bus = new InProcEventBus();
+    const got: string[] = [];
+    const unsubA = bus.subscribe("p1", () => got.push("a"));
+    unsubA();
+    bus.subscribe("p1", () => got.push("b"));
+    unsubA(); // 迟到重复退订: 旧实现会把 b 的订阅组从 map 摘掉
+    bus.publish({ projectId: "p1", type: "run.status" } as never);
+    check("F1b-1 重复退订不误删后来者订阅", got.join() === "b", JSON.stringify(got));
+  }
+  // F1b-2/F1b-3: 冒烟取证异常落 abstain; 样本行 id 在失败路径不丢失
+  {
+    const dead = await startAppStub("待办清单");
+    await dead.close(); // 端口立即关闭: fetch 抛连接拒绝 (取证异常)
+    const r = await probeSmoke(SPEC, dead.base);
+    check("F1b-2 取证网络异常落 abstain 而非 fail", r.check.verdict === "abstain", r.check.verdict);
+  }
+  {
+    // POST 成功但列表读回抛错的面: 用一次性服务器模拟 — 首页/POST 正常,
+    // GET 列表返回非法 JSON 使解析抛错; rowId 必须随 abstain 一并返回。
+    const srv = createServer((req, res) => {
+      const url = new URL(req.url ?? "/", "http://x");
+      if (url.pathname === "/" ) {
+        res.writeHead(200, { "content-type": "text/html" });
+        res.end("<html>待办清单</html>");
+        return;
+      }
+      if (url.pathname === "/api/items" && req.method === "POST") {
+        res.writeHead(201, { "content-type": "application/json" });
+        res.end(JSON.stringify({ data: { item: { id: 42 } } }));
+        return;
+      }
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end("not-json{");
+    });
+    await new Promise<void>((r) => srv.listen(0, "127.0.0.1", r));
+    const port = (srv.address() as { port: number }).port;
+    const r = await probeSmoke(SPEC, `http://127.0.0.1:${port}/`);
+    check("F1b-3 读回解析失败时样本行 id 不丢失", r.rowId === 42, `rowId=${r.rowId}`);
+    check("F1b-2 解析失败同落 abstain", r.check.verdict === "abstain", r.check.verdict);
+    await new Promise<void>((r) => srv.close(() => r()));
+  }
+  // F1b-4: 应用名含 HTML 特殊字符时, 转义形态也算呈现
+  {
+    const spec2 = specSchema.parse({
+      ...SPEC, core: { ...SPEC.core, appName: "记账&清单" },
+    });
+    const stub = await startAppStub("记账&amp;清单");
+    const r = await probeSmoke(spec2, stub.base);
+    check("F1b-4 应用名转义形态可被冒烟探针识别", r.check.verdict === "pass", `${r.check.verdict}: ${r.check.evidence}`);
+    await stub.close();
+  }
+}
+
 async function main(): Promise<void> {
   await sectionRunner();
+  await sectionBusProbes();
   await sectionSandboxGit();
   console.log(failures === 0 ? "\nREVIEW FABLE ALL GREEN" : `\nREVIEW FABLE FAILURES: ${failures}`);
   process.exit(failures === 0 ? 0 : 1);

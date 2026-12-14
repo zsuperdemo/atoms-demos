@@ -5,39 +5,64 @@ import type { QaCheckResult, Spec } from "@atoms/shared";
  * 取证并逐项给三态结论, 合成归 QaJudgePort (agents/qa.ts)。三探针均无
  * 状态、只依赖 Spec 与预览地址, 可独立构造测试 (Develop 轴)。
  */
+/** 探针取证统一有界超时 (审查 F1b-5): 无超时的 fetch 在预览面半开时
+ * 可挂起数分钟, 拖垮 QA 阶段; 每次请求 5 秒封顶。 */
+const fetchT = (url: string, init?: RequestInit): Promise<Response> =>
+  fetch(url, { ...init, signal: AbortSignal.timeout(5_000) });
+
+/** 应用名在 HTML 中的两种合法形态 (审查 F1b-4): 原串与 HTML 转义串 —
+ * 生成页面把应用名写进标题/正文时通常经转义, 只认原串会误判缺失。 */
+function htmlIncludesAppName(html: string, appName: string): boolean {
+  if (html.includes(appName)) return true;
+  const escaped = appName
+    .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+  return escaped !== appName && html.includes(escaped);
+}
+
 /** 冒烟探针: 首页可达且含应用名 + 写入一样本行并读回。证伪证据 → fail; 样本行 id 交契约探针续验。 */
 export async function probeSmoke(
   spec: Spec, base: string,
 ): Promise<{ check: QaCheckResult; rowId: number | null }> {
-  const fail = (evidence: string): { check: QaCheckResult; rowId: number | null } => ({
-    check: { name: "smoke", verdict: "fail", evidence }, rowId: null,
+  const fail = (evidence: string, rowId: number | null = null): { check: QaCheckResult; rowId: number | null } => ({
+    check: { name: "smoke", verdict: "fail", evidence }, rowId,
   });
+  // 审查 F1b-3: 样本行一旦创建成功, 其 id 必须在所有后续失败路径上
+  // 一并返回 — 契约探针据此清理样本行; 丢弃 id 会让样本行永久留在
+  // 用户数据里。
+  let rowId: number | null = null;
   try {
-    const home = await fetch(base);
+    const home = await fetchT(base);
     if (!home.ok) return fail(`预览首页 HTTP ${home.status}`);
     const html = await home.text();
-    if (!html.includes(spec.core.appName)) return fail("预览首页未包含应用名");
+    if (!htmlIncludesAppName(html, spec.core.appName)) return fail("预览首页未包含应用名");
     const sample: Record<string, unknown> = {};
     for (const f of spec.core.entity.fields) {
       if (f.name === "id" || f.name === "created_at" || f.name === "updated_at") continue;
       sample[f.name] =
         f.type === "text" ? "冒烟示例" : f.type === "integer" ? 1 : f.type === "decimal" ? 1.5 : f.type === "boolean" ? false : "2026-01-01";
     }
-    const created = await fetch(`${base}api/items`, {
+    const created = await fetchT(`${base}api/items`, {
       method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(sample),
     });
     if (!created.ok) return fail(`冒烟写入 HTTP ${created.status}`);
     const createdBody = (await created.json()) as { data: { item: { id: number } } };
-    const rowId = createdBody.data.item.id;
-    const list = await fetch(`${base}api/items`);
+    rowId = createdBody.data.item.id;
+    const list = await fetchT(`${base}api/items`);
     const listBody = (await list.json()) as { data: { items: { id: number }[] } };
-    if (!listBody.data.items.some((i) => i.id === rowId)) return fail("冒烟写入后列表未读回样本行");
+    if (!listBody.data.items.some((i) => i.id === rowId)) return fail("冒烟写入后列表未读回样本行", rowId);
     return {
       check: { name: "smoke", verdict: "pass", evidence: `首页 200 含应用名; 样本行 #${rowId} 写入并在列表读回` },
       rowId,
     };
   } catch (e) {
-    return fail(`冒烟取证异常: ${e instanceof Error ? e.message : String(e)}`);
+    // 审查 F1b-2: 取证过程异常 (网络失败/超时/响应解析失败) 是证据不足,
+    // 与契约/UI 探针同口径落 abstain; 只有已观测到的证伪证据 (HTTP
+    // 错误码、应用名缺失、写入被拒、读回缺失) 才走上面的 fail 路径。
+    return {
+      check: { name: "smoke", verdict: "abstain", evidence: `冒烟取证异常, 证据不足: ${e instanceof Error ? e.message : String(e)}` },
+      rowId,
+    };
   }
 }
 
@@ -49,7 +74,7 @@ export async function probeContract(
     return { name: "contract", verdict: "abstain", evidence: "冒烟未产出样本行, 契约取证前提缺失, 证据不足" };
   }
   try {
-    const list = await fetch(`${base}api/items`);
+    const list = await fetchT(`${base}api/items`);
     const body = (await list.json()) as { data?: { items?: Record<string, unknown>[] } };
     const items = body?.data?.items;
     if (!Array.isArray(items)) {
@@ -85,7 +110,7 @@ export async function probeContract(
     return { name: "contract", verdict: "abstain", evidence: `契约取证请求失败, 证据不足: ${e instanceof Error ? e.message : String(e)}` };
   } finally {
     // 冒烟样本行清理 (不污染用户数据): 契约探针收尾统一删除, 成败不影响判定
-    await fetch(`${base}api/items/${rowId}`, { method: "DELETE" }).catch(() => undefined);
+    await fetchT(`${base}api/items/${rowId}`, { method: "DELETE" }).catch(() => undefined);
   }
 }
 
@@ -93,7 +118,7 @@ export async function probeContract(
 export async function probeUi(spec: Spec, base: string): Promise<QaCheckResult> {
   let html: string;
   try {
-    const home = await fetch(base);
+    const home = await fetchT(base);
     if (!home.ok) {
       return { name: "ui", verdict: "abstain", evidence: `首页 HTTP ${home.status}, 可达性由 smoke 定性, UI 不重复定罪` };
     }
@@ -101,7 +126,7 @@ export async function probeUi(spec: Spec, base: string): Promise<QaCheckResult> 
   } catch (e) {
     return { name: "ui", verdict: "abstain", evidence: `UI 取证请求失败, 证据不足: ${e instanceof Error ? e.message : String(e)}` };
   }
-  if (!html.includes(spec.core.appName)) {
+  if (!htmlIncludesAppName(html, spec.core.appName)) {
     return { name: "ui", verdict: "fail", evidence: "首页未呈现 Spec 应用名" };
   }
   const missing = spec.core.entity.fields

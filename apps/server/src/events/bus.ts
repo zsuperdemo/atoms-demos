@@ -1,4 +1,5 @@
 import type { EventEnvelope } from "@atoms/shared";
+import { logError } from "../lib/log.js";
 
 /** 事件总线端口 (定案 4.2 EventBusPort): 生产者只依赖端口, 实现可替换。 */
 export interface EventBusPort {
@@ -16,8 +17,10 @@ export class InProcEventBus implements EventBusPort {
     for (const fn of [...set]) {
       try {
         fn(event);
-      } catch {
-        // 订阅者故障不反噬生产者; SSE 侧断开由其自身清理订阅
+      } catch (e) {
+        // 订阅者故障不反噬生产者, 但必须留痕 (审查 F1b-10): 静默吞掉会让
+        // SSE 写入失败等订阅侧故障长期不可见。
+        logError("bus", `subscriber for project ${event.projectId} threw on ${event.type}`, e);
       }
     }
   }
@@ -29,9 +32,17 @@ export class InProcEventBus implements EventBusPort {
       this.subs.set(projectId, set);
     }
     set.add(fn);
+    let active = true;
     return () => {
+      // 退订幂等 + 集合身份校验 (审查 F1b-1): 旧订阅的迟到/重复退订不得
+      // 误删当前集合 — 旧实现闭包按捕获的旧 set 判空删 map, 会把后来者
+      // 的整组订阅从 map 中摘掉, 使其静默收不到事件。
+      if (!active) return;
+      active = false;
       set.delete(fn);
-      if (set.size === 0) this.subs.delete(projectId);
+      if (set.size === 0 && this.subs.get(projectId) === set) {
+        this.subs.delete(projectId);
+      }
     };
   }
 }
