@@ -270,6 +270,17 @@ G-05/G-06 成本与 quota 链 > G-15 真实供应商新界面复验 > 其余留�
   -> 预览交互 -> 发布), 结果回写 STATUS; 与部署决策 (G-16) 可
   合并执行。
 - 成本: 中 (依赖机器条件)
+- 静态校验 (2026-12-15, 本机 docker 命令不存在, 实跑保持
+  UNOBSERVED): docker-compose.yml 经 YAML 解析通过 — 服务
+  db/server/web 三件齐备, server depends_on db (service_healthy),
+  web depends_on server, 卷 pgdata 声明; 端口 8080/4173 与两份
+  Dockerfile 的 EXPOSE 一致; server 环境键 (DATABASE_URL /
+  MASTER_KEY / PORT / HOST / COOKIE_SECURE / PUBLIC_ORIGIN) 均在
+  Settings 键集内, MASTER_KEY 以 ${...:?} 强制要求; 两份
+  Dockerfile 引用的 build 脚本 (shared/server/web) 均存在,
+  pnpm-lock.yaml 在位可支撑 --frozen-lockfile; server CMD 的
+  migrate.js CLI 入口存在。静态面无不一致; compose 实际启动
+  结果仍 UNOBSERVED, 待有 Docker 的机器或部署点选后实跑。
 
 ### G-14 .env.example 缺 13 个可选配置键说明
 
