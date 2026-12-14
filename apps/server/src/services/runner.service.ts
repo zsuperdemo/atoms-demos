@@ -32,6 +32,7 @@ import {
 } from "../codegen/codegen.js";
 import { appTokenFor } from "../lib/app-token.js";
 import { probeContract, probeSmoke, probeUi } from "./qa-probes.js";
+import { logError } from "../lib/log.js";
 import type { SandboxDriverPort } from "../sandbox/sandbox.service.js";
 
 const execFileP = promisify(execFile);
@@ -157,7 +158,7 @@ export class RunnerService {
     await this.emit(projectId, run.id, "run.created", lead, { requirement: input.requirement, leadAgent: lead });
     await this.emit(projectId, run.id, "message.created", null, { role: "user" });
     void this.execute(run.id, autoApprove).catch((e) => {
-      console.error(`[runner] execute ${run.id} crashed`, e);
+      logError("runner", `execute ${run.id} crashed`, e);
     });
     // 回读一次: DTO 的 leadAgent 投影自 state, 须在 updateState 后取
     return (await this.deps.runs.get(run.id)) ?? run;
@@ -913,7 +914,7 @@ export class RunnerService {
   startSweeper(): void {
     if (this.sweepTimer) return;
     this.sweepTimer = setInterval(() => {
-      void this.sweepTimeouts().catch((e) => console.error("[runner] sweep failed", e));
+      void this.sweepTimeouts().catch((e) => logError("runner", "sweep failed", e));
     }, this.settings.pipeline.approvalSweepMs);
     this.sweepTimer.unref?.();
   }

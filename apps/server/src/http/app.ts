@@ -18,6 +18,7 @@ import type { EventBusPort } from "../events/bus.js";
 import type { RunnerService } from "../services/runner.service.js";
 import type { PublishService } from "../services/publish.service.js";
 import type { SandboxDriverPort } from "../sandbox/sandbox.service.js";
+import { logError } from "../lib/log.js";
 
 export interface AppDeps {
   settings: Settings;
@@ -100,7 +101,7 @@ export function createApp(deps: AppDeps) {
       };
       return c.json(body, e.http as never);
     }
-    console.error(`[${requestId}] unhandled`, e);
+    logError(requestId, "unhandled", e);
     const body: ErrorBody = { error: { code: "INTERNAL", message: "内部错误", requestId } };
     return c.json(body, 500);
   });

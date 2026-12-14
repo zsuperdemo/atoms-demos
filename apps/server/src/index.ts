@@ -21,6 +21,7 @@ import { Argon2Hasher } from "./lib/password.js";
 import { AuthService } from "./services/auth.service.js";
 import { ProjectsService } from "./services/projects.service.js";
 import { createApp } from "./http/app.js";
+import { logInfo } from "./lib/log.js";
 
 const settings = loadSettings();
 const db = createPool(settings.db.url);
@@ -62,5 +63,5 @@ const app = createApp({
 });
 
 serve({ fetch: app.fetch, hostname: settings.server.host, port: settings.server.port }, (info) => {
-  console.log(`atoms-server listening on http://${info.address}:${info.port}`);
+  logInfo("server", `listening on http://${info.address}:${info.port}`);
 });

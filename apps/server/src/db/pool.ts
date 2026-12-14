@@ -1,4 +1,5 @@
 import pg from "pg";
+import { logError } from "../lib/log.js";
 
 export type Db = pg.Pool;
 
@@ -8,7 +9,7 @@ export function createPool(databaseUrl: string): Db {
   // 发出 error 事件; 无监听时 Node 按未处理 error 事件抛错, 整个服务进程退出。
   // 此处记日志并吞掉: 坏连接由池自行剔除并按需补建, 查询面经 checkDb/重试感知。
   pool.on("error", (e) => {
-    console.error(`[db] pool idle client error (swallowed, pool self-heals): ${e.message}`);
+    logError("db", `pool idle client error (swallowed, pool self-heals): ${e.message}`);
   });
   return pool;
 }
