@@ -114,7 +114,9 @@ async function waitGone(substr: string, timeoutMs = 30000, s?: string): Promise<
 /** 按可见文字点按钮/可点元素 (精确优先) */
 async function clickText(text: string, s?: string, exact = false): Promise<boolean> {
   return cdp.ev<boolean>(`(() => {
-    const els = [...document.querySelectorAll('button, a, [role="tab"], li')];
+    // 不可见元素 (display:none 等) 的 innerText 在 headless 下仍可能非空, 必须先按可见性过滤,
+    // 否则会误点隐藏的「取消编辑」之类按钮 (A04 实测: 点编辑实际命中隐藏的取消编辑)
+    const els = [...document.querySelectorAll('button, a, [role="tab"], li')].filter((e) => e.getClientRects().length > 0);
     const t = ${JSON.stringify(text)};
     const match = (e) => ${exact ? "e.innerText && e.innerText.trim() === t" : "e.innerText && e.innerText.includes(t)"};
     // 优先真正的可点元素 (button/a/tab), 避免点中包裹层 li — 点 li 不会触发子 button 的 onClick
@@ -426,10 +428,12 @@ async function scenarioMainChain(): Promise<void> {
     } else {
       await clickText("编辑", s);
       await sleep(400);
+      const btnAfterEdit = await cdp.ev<string>("document.querySelector('form button[type=submit]')?.innerText ?? ''", s);
       await setField("input[name='title']", "买牛奶和鸡蛋", s);
       await clickText("保存", s).catch(() => clickText("新增任务", s));
       const edited = await waitText("买牛奶和鸡蛋", 20000, s);
-      await record("A04", edited, "编辑回填保存后行内容更新");
+      const btnAfterSave = await cdp.ev<string>("document.querySelector('form button[type=submit]')?.innerText ?? ''", s);
+      await record("A04", edited, `编辑回填保存后行内容更新 (点编辑后按钮=${btnAfterEdit}, 保存后按钮=${btnAfterSave})`);
     }
     // A06 长值
     const longVal = "超长待办事项标题".repeat(12);
