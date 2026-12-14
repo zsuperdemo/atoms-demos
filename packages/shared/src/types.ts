@@ -130,6 +130,26 @@ export interface PublishDTO {
   publishedAt: string;
 }
 
+/** 安全扫描发现项 (契约镜像, entropy EG-03): 产生逻辑在 server 的
+ * security/scan, 形状以本定义为唯一真源, 两端共同消费。 */
+export interface ScanFindingDTO {
+  file: string;
+  rule: string;
+  snippet: string;
+}
+
+/** 发布动作结果 (entropy EG-03 收敛): 服务端返回与前端解析共用本定义,
+ * 禁止任一端再本地定义同形类型。 */
+export interface PublishResultDTO {
+  status: "live" | "blocked";
+  versionNo: number;
+  url: string | null;
+  scanId: string;
+  findings: ScanFindingDTO[];
+  /** clean | blocked | publish_anyway | resolved (留痕口径见 migration 0004) */
+  decision: string;
+}
+
 export interface FileDTO {
   id: string;
   projectId: string;

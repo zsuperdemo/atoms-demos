@@ -1,15 +1,7 @@
 import type {
   ApprovalDTO, ArtifactDTO, FileDTO, MeDTO, MessageDTO, ProjectDetailDTO,
-  ProjectSummaryDTO, RunDTO, UserDTO, VersionDTO,
+  ProjectSummaryDTO, PublishResultDTO, RunDTO, UserDTO, VersionDTO,
 } from "@atoms/shared";
-
-export interface PublishResultDTO {
-  status: "live" | "blocked";
-  versionNo: number;
-  url: string | null;
-  findings: { file: string; rule: string; snippet: string }[];
-  decision: string;
-}
 
 // 平台 API 客户端: 会话靠 Cookie (credentials: include), 写操作带 X-Atoms-CSRF。
 let csrfToken: string | null = null;

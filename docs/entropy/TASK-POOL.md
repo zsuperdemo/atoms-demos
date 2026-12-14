@@ -56,7 +56,13 @@ providers/settings) 内的项只登记不实施, 待 B 线收尾后复核。
   契约镜像), 服务端与前端改共同消费; 须评估 ScanFinding 是否一并
   迁 shared (security 面与契约面的边界裁决在内)。
 - 风险/域: 不触 B 线文件域; 下批首选。
-- 状态: 待实施。
+- 状态: 已关闭 (第二轮批次二)。边界裁决: ScanFinding 形状属 API
+  契约面, 以 ScanFindingDTO 进 shared 为唯一真源, server scan.ts
+  改直接以 DTO 为返回类型、删本地 interface (产生逻辑仍在
+  security 面); PublishResultDTO 以服务端形状为准收敛 (含 scanId,
+  前端旧定义缺此字段, 属已实存漂移)。实施中另发现第三落点 —
+  WorkspacePage 内联 findings 形状, 同批归一。防回归 = arch.fitness
+  R10 (本地再定义即红, 反例实证)。
 
 ### EG-04 角色集合三落点无对账 (配置与契约面)
 - 证据: AgentRole 类型与 AGENT_ROLES 数组定义在 server

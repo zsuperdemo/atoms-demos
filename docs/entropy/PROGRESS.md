@@ -88,3 +88,28 @@
 - 附带处置: pnpm-lock.yaml 的 argon2 三段条目已手工精准删除并过
   YAML 解析校验; 其传递依赖 (@phc/format 等) 的孤儿条目待主仓
   合并时以 pnpm install 终局对账 (worktree 环境无 pnpm 二进制)。
+
+### EG-03 发布结果契约收敛 (批次二)
+- 基线: 三落点实测 — publish.service 的 PublishResult (含 scanId)、
+  web api.ts 的 PublishResultDTO (无 scanId, 已漂移)、WorkspacePage
+  第 65 行内联 findings 形状; ScanFinding 仅 scan.ts 定义、
+  publish.service 消费。
+- 迁移与删旧: shared/types.ts 新增 ScanFindingDTO 与
+  PublishResultDTO (唯一真源); scan.ts 删本地 ScanFinding 并以 DTO
+  为 scanAppFiles 返回类型; publish.service 删本地 PublishResult,
+  返回类型改 PublishResultDTO; web api.ts 删本地 DTO 改 import;
+  WorkspacePage 的 useState findings 改 ScanFindingDTO。三处旧定义
+  全部删除, 无平行保留。
+- 复审与验证: 本地定义 grep 仅剩 shared 两处; worktree 内重建
+  shared dist 后产物含新 DTO; 因 node_modules 整体借主仓、默认
+  typecheck 解析落主仓旧 dist (批次一同型掩盖面), 本批改用临时
+  tsconfig 以 paths 映射 worktree shared 源码做真源码面验证 —
+  server/web 双面全绿 (临时配置验后删除, 不入仓); 轻量套件组
+  7 套 + arch.fitness 全绿 (scan.unit 覆盖扫描形状面)。
+- 防回归: arch.fitness 新增 R10 — server/web 源码再现
+  interface PublishResult*/ScanFinding* 本地定义即红; 向 web api.ts
+  注入反例实证转红、还原复绿。
+- 边界: 需 PG 的 e2e-p2 发布场景未在 worktree 实跑 (共享验证面
+  纪律), 发布链行为等价由类型面 + scan.unit + 既有 e2e 证据承担,
+  不宣称全量复跑。第二轮两批至此收尾; 下一轮候选 EG-04/EG-05
+  仍待 B 线收尾解锁。
