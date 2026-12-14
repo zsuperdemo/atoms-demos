@@ -1,0 +1,252 @@
+import type { FieldSpec, Prd, Spec } from "@atoms/shared";
+import type { GeneratedFile, LLMProviderPort } from "./ports.js";
+
+/**
+ * DeterministicFakeProvider — 测试替身, 不是智能实现。
+ * 同一输入必然同一输出 (无随机、无时钟), 供简单核端到端验收可复现;
+ * 真实生成质量由真实供应商适配器承担 (待用户定供应商与额度后接入)。
+ * 模板按需求关键词确定性选型, 字段集为手写真实形态 (LESSONS-GUARD C3)。
+ */
+interface EntityTemplate {
+  appTitle: string;
+  entityName: string;
+  entityLabel: string;
+  primaryColor: string;
+  fields: FieldSpec[];
+}
+
+const TEMPLATES: { keywords: RegExp; tpl: EntityTemplate }[] = [
+  {
+    keywords: /待办|任务清单|todo/i,
+    tpl: {
+      appTitle: "待办事项应用",
+      entityName: "task",
+      entityLabel: "任务",
+      primaryColor: "#13524E",
+      fields: [
+        { name: "title", label: "标题", type: "text", required: true },
+        { name: "done", label: "已完成", type: "boolean", required: false },
+        { name: "due_date", label: "截止日期", type: "date", required: false },
+      ],
+    },
+  },
+  {
+    keywords: /记账|账单|消费|支出|收入/,
+    tpl: {
+      appTitle: "记账本应用",
+      entityName: "expense",
+      entityLabel: "账目",
+      primaryColor: "#835417",
+      fields: [
+        { name: "item", label: "事项", type: "text", required: true },
+        { name: "amount", label: "金额", type: "decimal", required: true },
+        { name: "category", label: "分类", type: "text", required: false },
+        { name: "spent_on", label: "日期", type: "date", required: false },
+      ],
+    },
+  },
+  {
+    keywords: /图书|书籍|借阅/,
+    tpl: {
+      appTitle: "图书管理应用",
+      entityName: "book",
+      entityLabel: "图书",
+      primaryColor: "#1D4ED8",
+      fields: [
+        { name: "title", label: "书名", type: "text", required: true },
+        { name: "author", label: "作者", type: "text", required: false },
+        { name: "isbn", label: "ISBN", type: "text", required: false },
+        { name: "status", label: "状态", type: "text", required: false },
+      ],
+    },
+  },
+  {
+    keywords: /留言|评论|访客/,
+    tpl: {
+      appTitle: "留言板应用",
+      entityName: "message",
+      entityLabel: "留言",
+      primaryColor: "#6D28D9",
+      fields: [
+        { name: "author", label: "留言人", type: "text", required: true },
+        { name: "content", label: "内容", type: "text", required: true },
+        { name: "created_on", label: "日期", type: "date", required: false },
+      ],
+    },
+  },
+  {
+    keywords: /库存|存货|仓库/,
+    tpl: {
+      appTitle: "库存管理应用",
+      entityName: "inventory_item",
+      entityLabel: "库存项",
+      primaryColor: "#A13A2E",
+      fields: [
+        { name: "name", label: "名称", type: "text", required: true },
+        { name: "quantity", label: "数量", type: "integer", required: true },
+        { name: "unit_price", label: "单价", type: "decimal", required: false },
+        { name: "location", label: "存放位置", type: "text", required: false },
+      ],
+    },
+  },
+];
+
+const FALLBACK: EntityTemplate = {
+  appTitle: "数据管理应用",
+  entityName: "item",
+  entityLabel: "条目",
+  primaryColor: "#13524E",
+  fields: [
+    { name: "name", label: "名称", type: "text", required: true },
+    { name: "note", label: "备注", type: "text", required: false },
+    { name: "created_on", label: "日期", type: "date", required: false },
+  ],
+};
+
+function pickTemplate(requirement: string): EntityTemplate {
+  for (const { keywords, tpl } of TEMPLATES) {
+    if (keywords.test(requirement)) return tpl;
+  }
+  return FALLBACK;
+}
+
+export class DeterministicFakeProvider implements LLMProviderPort {
+  readonly id = "fake-deterministic";
+
+  async draftPrd(requirement: string): Promise<unknown> {
+    const tpl = pickTemplate(requirement);
+    const prd: Prd = {
+      version: 1,
+      title: tpl.appTitle,
+      summary: `根据需求「${requirement.trim()}」生成的${tpl.appTitle}: 支持${tpl.entityLabel}的新增、查看、编辑与删除, 数据持久化保存。`,
+      entity: { name: tpl.entityName, label: tpl.entityLabel, fields: tpl.fields },
+      features: [
+        `${tpl.entityLabel}列表查看`,
+        `新增${tpl.entityLabel}`,
+        `编辑${tpl.entityLabel}`,
+        `删除${tpl.entityLabel}`,
+      ],
+      acceptance: [
+        `WHEN 用户提交一条${tpl.entityLabel}, THE APP SHALL 保存后在列表中可见`,
+        `WHEN 用户刷新页面, THE APP SHALL 仍能读到此前保存的${tpl.entityLabel}`,
+        `WHEN 用户删除一条${tpl.entityLabel}, THE APP SHALL 在列表中移除且刷新后不复现`,
+      ],
+    };
+    return prd;
+  }
+
+  async draftSpec(prd: Prd): Promise<unknown> {
+    const tpl = pickTemplate(prd.title + prd.summary);
+    const table = prd.entity.name.endsWith("s") ? prd.entity.name : `${prd.entity.name}s`;
+    const spec: Spec = {
+      version: 1,
+      core: {
+        appName: prd.title,
+        entity: { name: prd.entity.name, label: prd.entity.label, table, fields: prd.entity.fields },
+        endpoints: [
+          { method: "GET", path: "/api/items", purpose: `列出全部${prd.entity.label}` },
+          { method: "POST", path: "/api/items", purpose: `新增一条${prd.entity.label}` },
+          { method: "PUT", path: "/api/items/:id", purpose: `更新一条${prd.entity.label}` },
+          { method: "DELETE", path: "/api/items/:id", purpose: `删除一条${prd.entity.label}` },
+        ],
+        pages: [{ path: "/", purpose: `${prd.entity.label}管理页 (表单 + 列表)` }],
+        design: { primaryColor: tpl.primaryColor, density: "comfortable" },
+      },
+      filePlan: [
+        { path: "db/schema.sql", generator: "codegen", dependency: "narrow", purpose: "项目库 schema 迁移 SQL" },
+        { path: "web/api.d.ts", generator: "codegen", dependency: "narrow", purpose: "前端 API 客户端类型" },
+        { path: "app.json", generator: "codegen", dependency: "wide", purpose: "应用清单 (汇合文件, 单写者)" },
+        { path: "server.mjs", generator: "template", dependency: "narrow", purpose: "模板运行时 (Hono 形态的零依赖子进程服务)" },
+        { path: "web/index.html", generator: "alex", dependency: "narrow", purpose: "应用单页 (表单 + 列表 + CRUD 交互)" },
+      ],
+      deps: { packages: [] },
+    };
+    return spec;
+  }
+
+  async draftAppPage(spec: Spec): Promise<GeneratedFile> {
+    const { entity, design, appName } = spec.core;
+    const inputs = entity.fields
+      .map((f) => {
+        const inputType =
+          f.type === "boolean" ? "checkbox" : f.type === "date" ? "date" : f.type === "text" ? "text" : "number";
+        const step = f.type === "decimal" ? ' step="0.01"' : f.type === "integer" ? ' step="1"' : "";
+        return `        <label>${f.label}<input name="${f.name}" type="${inputType}"${step}${f.required ? " required" : ""}></label>`;
+      })
+      .join("\n");
+    const fieldNames = entity.fields.map((f) => f.name).join(",");
+    const content = `<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${appName}</title>
+<style>
+  body { font-family: system-ui, sans-serif; margin: 24px; color: #1a1d1f; }
+  h1 { font-size: 20px; color: ${design.primaryColor}; }
+  form { display: flex; flex-wrap: wrap; gap: 12px; align-items: end; margin-bottom: 16px; }
+  label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
+  input { padding: 6px 8px; border: 1px solid #c9ced1; border-radius: 4px; }
+  button { padding: 6px 14px; border: 0; border-radius: 4px; background: ${design.primaryColor}; color: #fff; cursor: pointer; }
+  button.secondary { background: #e8eaeb; color: #1a1d1f; }
+  table { border-collapse: collapse; width: 100%; }
+  th, td { border-bottom: 1px solid #e8eaeb; padding: 6px 8px; text-align: left; font-size: 14px; }
+</style>
+</head>
+<body>
+<h1>${appName}</h1>
+<form id="f">
+${inputs}
+  <button type="submit">新增${entity.label}</button>
+</form>
+<table>
+  <thead><tr>${entity.fields.map((f) => `<th>${f.label}</th>`).join("")}<th>操作</th></tr></thead>
+  <tbody id="rows"></tbody>
+</table>
+<script>
+const FIELDS = "${fieldNames}".split(",");
+const form = document.getElementById("f");
+const rowsEl = document.getElementById("rows");
+let editingId = null;
+async function load() {
+  const res = await fetch("/api/items");
+  const body = await res.json();
+  rowsEl.innerHTML = "";
+  for (const row of body.data.items) {
+    const tr = document.createElement("tr");
+    for (const name of FIELDS) {
+      const td = document.createElement("td");
+      td.textContent = row[name] === null || row[name] === undefined ? "" : String(row[name]);
+      tr.appendChild(td);
+    }
+    const ops = document.createElement("td");
+    const del = document.createElement("button");
+    del.className = "secondary"; del.textContent = "删除";
+    del.onclick = async () => { await fetch("/api/items/" + row.id, { method: "DELETE" }); await load(); };
+    ops.appendChild(del);
+    tr.appendChild(ops);
+    rowsEl.appendChild(tr);
+  }
+}
+form.addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  const data = {};
+  for (const name of FIELDS) {
+    const el = form.elements[name];
+    if (el.type === "checkbox") data[name] = el.checked;
+    else if (el.type === "number") data[name] = el.value === "" ? null : Number(el.value);
+    else data[name] = el.value === "" ? null : el.value;
+  }
+  const res = await fetch("/api/items", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(data) });
+  if (!res.ok) { alert("保存失败"); return; }
+  form.reset();
+  await load();
+});
+load();
+</script>
+</body>
+</html>
+`;
+    return { path: "web/index.html", content };
+  }
+}
