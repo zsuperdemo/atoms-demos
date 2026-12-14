@@ -1,0 +1,10 @@
+{
+  "phase": "main",
+  "at": "2026-12-14T20:31:00.644Z",
+  "stackReadyMs": 2862,
+  "homeMs": 612,
+  "generateMs": 4430,
+  "previewMs": 427,
+  "publishMs": 1229,
+  "totalMs": 6698
+}
