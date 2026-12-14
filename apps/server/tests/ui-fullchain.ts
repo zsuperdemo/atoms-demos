@@ -112,7 +112,8 @@ async function clickText(text: string, s?: string, exact = false): Promise<boole
     const els = [...document.querySelectorAll('button, a, [role="tab"], li')];
     const t = ${JSON.stringify(text)};
     const hit = els.find((e) => ${exact ? "e.innerText && e.innerText.trim() === t" : "e.innerText && e.innerText.includes(t)"});
-    if (!hit) return false;
+    // disabled 按钮的合成 click 是静默空转 (busy 窗口): 视为未点中, 让重试环等窗口过去
+    if (!hit || hit.disabled) return false;
     hit.scrollIntoView({ block: 'center' });
     hit.click();
     return true;
