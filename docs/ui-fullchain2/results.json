@@ -112,7 +112,7 @@
   {
     "id": "M07",
     "result": "pass",
-    "detail": "确认方案后构建推进至完成 (途经动手搭建=true)"
+    "detail": "确认方案后构建推进至完成 (途经动手搭建=false)"
   },
   {
     "id": "M08",
@@ -266,7 +266,7 @@
   {
     "id": "R11",
     "result": "pass",
-    "detail": "点「了解风险, 仍然发布」后转已发布成功面",
+    "detail": "选放行理由后点「确认仍然发布」转已发布成功面",
     "shot": "shots/F-anyway.png"
   },
   {
@@ -432,5 +432,17 @@
     "result": "pass",
     "detail": "移动纵排顺序实测: 状态与主动作 → 预览 → 进程 → 对话",
     "shot": "shots/K-mobile-order.png"
+  },
+  {
+    "id": "R13",
+    "result": "pass",
+    "detail": "放行后版本页签呈现待复扫清单 (fix-later 留 open)",
+    "shot": "shots/F-open-list.png"
+  },
+  {
+    "id": "R14",
+    "result": "pass",
+    "detail": "仅 high 发现时直接发布成功并呈现分级提醒清单",
+    "shot": "shots/H-warnings.png"
   }
 ]

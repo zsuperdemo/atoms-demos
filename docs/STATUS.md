@@ -270,3 +270,26 @@ docs/code-audit/GAP-INVENTORY.md):
 - EG-05 全量回归统一入口已落地并回写上节口径; 合并树以
   test:all 实跑对账: 376 项全绿 (基线 375 + R11 新增 1),
   e2e.fastcode 付费面仍走独立入口, 本轮未跑。
+
+## 发布门增强包 E-06+E-07+E-08 (2026-12-15, 用户点选)
+
+- 提交: 7fbb2c3 (E-06 扫描扩面) / 9427124 (E-07 分级) / f6a2a3e
+  (熵校准修正) / 2ee2dba (E-08 放行治理) / 本节文档回写。
+- **门语义变化**: 发布门由「任一 finding 阻断」改为「仅 critical
+  阻断」; high 及以下提示后直接发布 (decision=warnings 留痕);
+  scan-incomplete 仍 critical 且不可放行。
+- 扫描面: 数据访问规则、自有凭据值匹配、base64/URI 编码复扫、
+  高熵串 (阈值配置化)、令牌前缀识别; 发现带 severity/category/
+  指纹进 shared ScanFindingDTO 单点契约。
+- 放行治理: 理由必选枚举 (fix-later/false-positive/urgent),
+  scan_finding_ledger 账本 (open 待复扫清单 + 复扫销账 +
+  baselined 误报过滤), 放行绑版本与扫描 id, 发布后复扫
+  scanAlert 提示不自动下线。
+- 验收: scan.unit 28 / e2e-p2 70 / ui-fullchain2 发布面
+  R08–R14 全过 (子集轮 82/82); test-all 首轮 484 项中
+  e2e-p3、review.fable 两套件因 /tmp 磁盘耗尽失败、单独复跑
+  全绿 (环境问题非回归), 单次全跑全绿凭据 UNOBSERVED;
+  e2e.fastcode 未跑 (正交面)。详见总册第八节。
+- 残余: B5 平台自签令牌加类型前缀的契约变更未在本包内
+  (只做识别侧), 待裁决。
+

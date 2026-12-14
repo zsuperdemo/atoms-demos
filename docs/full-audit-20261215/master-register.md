@@ -120,9 +120,9 @@
 | E-03 (G-DOCKER) | Docker/compose 形态是否在本机外实跑验证 | 现为静态校验通过、实跑 UNOBSERVED |
 | E-04 (F-UI-02) | 模型档位选择入口: 按 N08 补界面入口, 或撤销 N08 并回写附录 | 服务端按角色分模型已实现, 界面无入口; 二选一须留痕 |
 | E-05 (F-UI-08) | zip 导出入口: 立项实现 (含服务端导出能力), 或撤销并回写附录 | 附录 A28 定为 P3 辅助项, 发布批已过仍未落 |
-| E-06 (B1/B3/B4/B5) | 发布门与密钥扫描扩面 (数据访问规则/编码变体/熵阈值与 baseline/令牌前缀) | 扫描面扩大涉及门覆盖范围与令牌契约, 属门语义变更 |
-| E-07 (B2) | finding 分级: 仅 critical 阻断, warning/info 留痕不阻断 | 直接改变现行 409 全阻断语义 |
-| E-08 (B6/B7/B8) | Publish Anyway 治理三项: 理由枚举+待复扫销账、放行有效期、发布后复扫 | 放行后治理形态变更, 涉及账本与状态机增量 |
+| E-06 (B1/B3/B4/B5) | 发布门与密钥扫描扩面 (数据访问规则/编码变体/熵阈值与 baseline/令牌前缀) | **已实施** (2026-12-15 用户点选, commit 7fbb2c3 + 熵校准 f6a2a3e; B5 中「平台令牌加类型前缀」的契约变更未在本包内, 残余见第八节) |
+| E-07 (B2) | finding 分级: 仅 critical 阻断, warning/info 留痕不阻断 | **已实施** (2026-12-15 用户点选, commit 9427124; 门语义变更见第八节点名) |
+| E-08 (B6/B7/B8) | Publish Anyway 治理三项: 理由枚举+待复扫销账、放行有效期、发布后复扫 | **已实施** (2026-12-15 用户点选, commit 2ee2dba) |
 | E-09 (B9) | 模板层安全门前移 (模板变更时 SAST, 不对每应用重复跑) | 检查时机与门位置变更 |
 | E-10 (B12/B13) | 计划面增强: 分段批注、批准后归档、Spec 摘要补 Verification 要素 | 计划确认面交互与内容口径变更, 与 F-UI-01 合并形态衔接 |
 | E-11 (B16) | 黄金任务集评测设施立项 | 22:28 范围令已砍评测/压测设施, 立项须点名 |
@@ -259,3 +259,32 @@
   待用户裁决，清单见第六节。
 - 丙类 7 项：不修，理由见总册丙类节。
 - 存疑维持 8 项、偏离登记维持 2 项：状态不变。
+
+## 八、乙类点选实施记录 (2026-12-15, 用户点选 E-06+E-07+E-08)
+
+### E-06 扫描扩面 (commit 7fbb2c3, 熵校准修正 f6a2a3e)
+- 数据访问规则 (B1): 跨项目数据区引用 app_<他项目> = critical/cross-schema-access; 平台内部表直引 = high/platform-table-access; 直连驱动引用 (pg/mysql2/mongodb 等导入与连接构造) = high/direct-db-driver; 无口令连接地址 = medium/db-connection-string (带口令形态由 critical 的 connection-string-password 单记, 跨度去重)。
+- 密钥补面 (B3): 平台自有凭据值匹配 — 当前项目的应用令牌 (HMAC 派生) 与数据库口令 (密文解密, 仅内存比对) 出现在应用文件即 critical/own-secret-value, snippet 只记标签不带值; base64 与 URI 编码变体解码后以同一字面量判据复扫, 命中记 encoded-secret (内层 critical 或自有凭据时 critical, 否则 high)。
+- 熵与指纹 (B4): 高熵串检测 high/high-entropy-string, 阈值进配置 SCAN_ENTROPY_THRESHOLD (默认 4.5, 范围 3.5–6.0); 良性形状 (URL/十六进制哈希/UUID/路径) 与占位值豁免; 每条发现带 sha256 指纹 (rule|file|sha256(命中值)), baseline 与销账按指纹对账 (消费点在 E-08 账本)。校准修正 (f6a2a3e): 含 ${} 插值的模板串是代码而非字面量值 — 平台模板 server.mjs 的 data 面 URL 模板表观熵 4.6 必误报, 熵面跳过含插值的 token, e2e-p2 与 scan.unit 双面钉住。
+- 令牌前缀 (B5): 常见前缀识别已实施 — xox[baprs]-/AIza/sk_live_/rk_live_/JWT 三段式记 high/token-prefix-literal, 既有 sk-/gh[pousr]_/AKIA 字面量规则为 critical。**残余**: B5 原文「平台自签令牌加类型前缀」属令牌契约变更 (appTokenFor 派生形态变更, 影响存量沙箱令牌比对), 本包按点选口径只做识别侧, 契约变更未实施, 待用户裁决是否另立。
+- 证据: scan.unit 4 → 28 项全绿 (分级逐条钉住/自有凭据命中与未命中/双编码命中/熵真假样本与阈值消费/数据访问五规则/指纹稳定性); settings.unit 增熵阈值四项。
+
+### E-07 发现分级 (commit 9427124)
+- **门语义变化 (单独点名)**: 旧口径 = 任一 finding 阻断发布 (409); 新口径 = 仅 critical 阻断, high 及以下提示后直接发布, decision 记 warnings 且发现随发布记录留痕。scan-incomplete (取证缺口) 定级 critical/scan-coverage 且仍不可放行 (F4-3 fail-closed 口径不变)。
+- 契约: ScanFindingDTO 增 severity/category/hash (shared 单点); 既有规则逐条定级钉在 scan.unit (真凭据形态 = critical, 赋值字面量/前缀/熵 = high, 无口令连接地址 = medium; low 级保留轴, 当前规则集无 low 项)。
+- 前端: 被拦面与发布成功面按级别人话呈现 (严重问题/需要注意/提醒/小提醒, 词表 humanize 单点), warnings 成功面附提醒清单。
+- 证据: e2e-p2 场景 B 增 warnings 链 (live/warnings + 账含 warnings); ui-fullchain2 新增 warnings 场景与矩阵 R14 实测通过; 迁移 0008 扩 decision 枚举。
+
+### E-08 放行治理 (commit 2ee2dba)
+- 理由枚举 (B6): Publish Anyway 必选 fix-later / false-positive / urgent, 自由文本仅补充 (≤500 字); 无理由服务端拒绝 (VALIDATION_FAILED 422, 不落记录), 枚举外值路由边界拒绝; 前端未选理由时确认按钮禁用, scan-incomplete 时隐藏放行控件。
+- 待复扫清单与销账 (B6): 新表 scan_finding_ledger (迁移 0009), 放行记录绑 scanId 与版本 (security_scans.anyway_reason/anyway_note + 账本 version_no/scan_id); 只记被放行的 critical — fix-later/urgent 记 open, 项目 detail 与发布结果呈清单, 发布前先呈 (版本页签常驻); 每次扫描后对账, open 项不在原始发现中即销账删除。
+- 误报 baseline (B4/B6): false-positive 记 baselined, 后续扫描按指纹过滤不再报 (含同值复现验证)。
+- 放行版本绑定 (B7): 放行只对被拦的那一版与那次扫描生效 (沿 F5-3 版本绑定 + 本次 scanId 入账), 不跨版本复用 — 新版本/新扫描必须重新走门。
+- 发布后复扫 (B8): detail.scanAlert 取 live 版本最近一次扫描 — 为 blocked 且含未被清单跟踪的 critical 时呈待处理提示, 不自动下线; 入待复扫清单后不再双面重复提示 (口径经 e2e 实测修正: 历史被拦扫描描述旧代码面, 不据此长期挂提示)。
+- 证据: e2e-p2 新增 25 项断言 (场景 B 增 6: 分级 warnings 链 3 + urgent 留痕 2 + 销账 1; 治理场景 B2 共 14: 无理由/枚举外被拒、fix-later 留痕与账本行 open/理由/版本、未修保持、修复销账、baseline 不再报; 发布后复扫段 5: 新 critical 被拦、scanAlert 呈提示、入清单后消提示、双清), e2e-p2 45 → 70 项全绿 (增量以 git diff check() 计数核对); ui-fullchain2 anyway 场景改两步放行, 新增 R13 (待复扫清单呈现) 实测通过, R11 口径更新。
+
+### 验收总账 (本包)
+- test-all: 首轮实跑 484 项 (基线 476, +8 为运行时计数口径净增; 逐套件: scan.unit 4→28、settings.unit +4、e2e-p2 55→70、review.fable 等其余无回归), 其中 e2e-p3 与 review.fable 两套件在串行全跑时因 /tmp (512M tmpfs) 被多套件 PG 数据目录与他线 scratch 累积耗尽而失败 (initdb No space left), 两套件单独复跑均 ALL GREEN (e2e-p3 14 项、review.fable 全绿), 定性为环境容量问题非代码回归; 后续两轮全跑同因中断, 未取得单次全绿凭据, 以逐套件证据合计为准 (诚实边界)。
+- ui-fullchain2 发布面子集 (含前置链 main/iterate): R08/R09/R10/R11/R12/R13/R14 全过, 该轮汇总 82/82。截图留证: shots/E-blocked.png (被拦面分级呈现)、shots/F-anyway.png (理由单选面)、shots/F-open-list.png (待复扫清单)、shots/H-warnings.png (warnings 直发提醒面)。
+- e2e.fastcode (付费面): 本包未触及其链路 (扫描/发布面变更与其正交), 按 test-all 口径未跑, 标 UNOBSERVED。
+
