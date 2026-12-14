@@ -95,7 +95,14 @@ providers/settings) 内的项只登记不实施, 待 B 线收尾后复核。
   e2e.fastcode (付费) 保持单独入口并在脚本输出中显式标注未跑。
 - 风险: B 线正在增改测试面 (B3 新增 sandbox.pool.ts), 清单随 B 线
   收尾一并定版, 避免脚本刚落地即过期。
-- 状态: 待实施 (待 B 线收尾)。
+- 状态: 已关闭 (第三轮批次二)。落地形态: 根 package.json 的
+  test:all -> scripts/test-all.mjs — 前置校验 (运行器/类型门/PG
+  集群二进制, 缺失 exit 2 明示原因不跳过) -> shared 构建 (防 dist
+  陈旧假红) -> 静态门 4 (三面 typecheck + check-tokens) -> 15 个
+  非付费套件串行实跑, 逐套件 PASS 计数汇总与总退出码; 付费面
+  e2e.fastcode 独立入口 test:fastcode (根 passthrough + server
+  test:e2e-fastcode), 入口首尾显式标注未跑。实跑一轮全绿留证:
+  20 个门/套件、376 项检查 (合并基线 375 + R11 新增 1)。
 
 ### EG-06 账号体系终局摘除 (无登录注册口径, 第二轮批次一)
 - 出处: 用户 2026-12-15 03:47 令 (D-EG-2 裁决关闭); 决策见 ADR-EG-3。

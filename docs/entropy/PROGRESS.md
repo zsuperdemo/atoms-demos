@@ -166,3 +166,28 @@
 - 防回归: arch.fitness 新增 R11 — server/web 再现角色联合或名单
   数组字面即红; 向 server lib/log.ts 注入本地联合反例实证转红、
   还原复绿。
+
+### EG-05 全量回归统一入口 (批次二)
+- 基线: 无统一入口 — 15 个非付费套件靠逐个 tsx 直跑 + README/
+  STATUS 文档清单人工对账 (合并轮口径 375 项); 付费 e2e.fastcode
+  22 项另行实跑。
+- 迁移: 新增 scripts/test-all.mjs 并接根 package.json 的 test:all;
+  server 补 test:e2e-fastcode、根补 test:fastcode passthrough
+  (付费面独立入口成形)。入口构成: 前置校验 -> shared 构建 ->
+  静态门 (三面 typecheck + check-tokens) -> 15 套件串行; PG 集群
+  沿各套件既有手工集群自举 (harness/integration 的 /opt/atoms-pg
+  路线), 入口只校验二进制在位, 缺失即 exit 2 并明示受影响套件
+  与恢复路径, 不运行任何套件、不作跳过处理 (失败路径以改指
+  PG_BIN 的副本实证)。
+- 复审与验证: 入口实跑一轮全绿 — 20 个门/套件全 PASS, 逐套件
+  计数与合并基线逐项一致 (arch.fitness 11 = 基线 10 + R11;
+  integration 13、e2e 96、e2e-p2 45、e2e-p3 14、ui-fullchain 69
+  等), 合计 376 项; 总耗时约 80 秒。计数口径 = 运行时 PASS 行
+  计数 (ui-fullchain 用其 DONE 汇总 pass= 值)。
+- 防回归: 入口本身即防回归面 — STATUS「全量回归统一入口」节
+  已回写口径 (见主仓 docs/STATUS.md); 后续新增套件须同批把
+  套件名加入 scripts/test-all.mjs 的 SUITES 清单, 否则全量口径
+  与实跑面脱节的风险在该节登记。
+- 第三轮收尾: 两批均合回主仓 (合并纪律同前两轮: --no-ff、
+  语义复核自动合并文件、合并树复跑受影响套件); worktree 的
+  node_modules overlay 在合并验证后恢复原符号链接形态。

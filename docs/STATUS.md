@@ -237,3 +237,22 @@ docs/code-audit/GAP-INVENTORY.md):
   生成 → 发布全程), integration 匿名金路与 e2e.fastcode 真实
   2 例同轮全绿 — EG-06 删除账号路径未伤金路。
 - worktree ~/workspace/atoms-demo-entropy 保留, 后续治理轮继续用。
+
+## 全量回归统一入口 (entropy EG-05, 2026-12-15)
+
+- 入口: 仓库根 `pnpm test:all` (node scripts/test-all.mjs)。构成:
+  前置校验 (tsx/tsc 在位 + /opt/atoms-pg 原生 PG 二进制可执行;
+  缺失即以明确原因 exit 2 中止, 不运行任何套件、不静默跳过)
+  -> shared 构建 (防 dist 陈旧假红, 合并轮实证教训) -> 静态门
+  (shared/server/web 三面 typecheck + check-tokens) -> 15 个
+  非付费套件串行实跑, 逐套件输出检查数/结果/耗时与总退出码。
+- 套件清单 (与 scripts/test-all.mjs 的 SUITES 同源, 新增套件须
+  同批登记入清单): arch.fitness / settings.unit / qa.synth /
+  scan.unit / page.render / codegen.snapshot / provider.contract /
+  pool.unit / sandbox.pool / integration / runner.gaps / e2e /
+  e2e-p2 / e2e-p3 / ui-fullchain。
+- 计数口径: 运行时 PASS 行计数 (ui-fullchain 用其 DONE 汇总的
+  pass= 值); 第三轮实跑基线 = 376 项 (合并轮 375 + EG-04 的
+  arch.fitness R11 新增 1)。
+- 付费面: e2e.fastcode 不在 test:all 内, 独立入口
+  `pnpm test:fastcode`; test:all 输出首尾显式标注未跑。
