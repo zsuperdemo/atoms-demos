@@ -74,7 +74,12 @@ export class AuthService {
 
   verifyCsrf(ctx: SessionContext, presented: string | null): boolean {
     if (!presented) return false;
-    return hashEquals(sha256(presented), ctx.csrfHash);
+    // 单点真源 (审查 F6-11): 期望令牌一律按当前主密钥现派生比对 —
+    // 旧实现与签发时落库的 csrf_hash 比对, 主密钥轮换后 me() 按新密钥
+    // 下发的令牌永远对不上旧哈希, 存量会话的全部写请求被 403。
+    // 落库的 csrf_hash 只作签发留痕, 不再作校验真源。
+    const expected = this.csrfTokenFor(ctx.sessionIdHash);
+    return hashEquals(Buffer.from(presented), Buffer.from(expected));
   }
 
   async logout(ctx: SessionContext): Promise<void> {

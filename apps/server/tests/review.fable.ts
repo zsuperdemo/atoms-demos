@@ -32,6 +32,8 @@ import { runCodegen } from "../src/codegen/codegen.js";
 import { scanAppFiles } from "../src/security/scan.js";
 import { PublishService } from "../src/services/publish.service.js";
 import { FastCodeProvider } from "../src/agents/fastcode.provider.js";
+import { AuthService } from "../src/services/auth.service.js";
+import { sha256 } from "../src/lib/crypto.js";
 import { DeterministicQaJudge } from "../src/agents/qa.js";
 import { loadSettings } from "../src/config/settings.js";
 
@@ -1048,12 +1050,86 @@ async function sectionProvider(): Promise<void> {
   await new Promise<void>((r) => srv.close(() => r()));
 }
 
+// ---------- H7 配置与 CSRF ----------
+async function sectionSettingsAuth(): Promise<void> {
+  console.log("== H7 配置与会话 ==");
+  const baseEnv = {
+    DATABASE_URL: "postgres://x", MASTER_KEY: Buffer.alloc(32, 7).toString("base64"),
+  } as NodeJS.ProcessEnv;
+  // F6-8: 空串配置回落默认, 不带病运行
+  {
+    const s = loadSettings({ ...baseEnv, HOST: "", LLM_MODEL: "  ", PROJECTS_DIR: "" } as NodeJS.ProcessEnv);
+    check("F6-8 空串配置回落默认", s.server.host === "127.0.0.1" && s.llm.model === "claude-haiku-4-5" && s.sandbox.projectsDir === "/tmp/atoms-projects",
+      JSON.stringify({ host: s.server.host, model: s.llm.model, dir: s.sandbox.projectsDir }));
+    let named = false;
+    try {
+      loadSettings({ ...baseEnv, FASTCODE_BASE_URL: "ftp://x" } as NodeJS.ProcessEnv);
+    } catch (e) {
+      named = String(e).includes("FASTCODE_BASE_URL");
+    }
+    check("F6-8 FASTCODE_BASE_URL 非 http(s) 被点名", named);
+  }
+  // F6-9: 布尔解析与 __Host- 一致性
+  {
+    const s = loadSettings({ ...baseEnv, COOKIE_SECURE: "true" } as NodeJS.ProcessEnv);
+    check("F6-9 COOKIE_SECURE=true 被识别为开启", s.server.cookieSecure === true && s.server.cookieName === "__Host-sid",
+      JSON.stringify({ secure: s.server.cookieSecure, name: s.server.cookieName }));
+    let named = false;
+    try {
+      loadSettings({ ...baseEnv, COOKIE_SECURE: "yes" } as NodeJS.ProcessEnv);
+    } catch (e) {
+      named = String(e).includes("COOKIE_SECURE");
+    }
+    check("F6-9 COOKIE_SECURE 非法值被点名", named);
+    named = false;
+    try {
+      loadSettings({ ...baseEnv, SESSION_COOKIE_NAME: "__Host-sid", COOKIE_SECURE: "0" } as NodeJS.ProcessEnv);
+    } catch (e) {
+      named = String(e).includes("__Host-");
+    }
+    check("F6-9 __Host- 与 secure 不一致被点名", named);
+  }
+  // F6-10: 价格表非对象/Infinity 被点名
+  {
+    let named = false;
+    try {
+      loadSettings({ ...baseEnv, LLM_MODEL_PRICES: "5" } as NodeJS.ProcessEnv);
+    } catch (e) {
+      named = String(e).includes("LLM_MODEL_PRICES");
+    }
+    check("F6-10 价格表为非对象 JSON 被点名", named);
+    named = false;
+    try {
+      loadSettings({ ...baseEnv, LLM_MODEL_PRICES: "{\"m\":{\"promptPerMillion\":1e999,\"completionPerMillion\":1}}" } as NodeJS.ProcessEnv);
+    } catch (e) {
+      named = String(e).includes("LLM_MODEL_PRICES");
+    }
+    check("F6-10 价格 Infinity 被点名", named);
+  }
+  // F6-11: 主密钥轮换后, 按新密钥下发的令牌必须能通过校验
+  {
+    const settingsA = loadSettings(baseEnv);
+    const authA = new AuthService({} as never, {} as never, {} as never, settingsA);
+    const sessionIdHash = sha256("cookie-token-x");
+    const storedHashFromOldKey = sha256(authA.csrfTokenFor(sessionIdHash));
+    const settingsB = loadSettings({
+      DATABASE_URL: "postgres://x", MASTER_KEY: Buffer.alloc(32, 9).toString("base64"),
+    } as NodeJS.ProcessEnv);
+    const authB = new AuthService({} as never, {} as never, {} as never, settingsB);
+    const ctx = { sessionIdHash, csrfHash: storedHashFromOldKey, user: {} } as never;
+    const newToken = authB.csrfTokenFor(sessionIdHash);
+    check("F6-11 密钥轮换后新令牌可校验 (不依赖落库旧哈希)", authB.verifyCsrf(ctx, newToken) === true);
+    check("F6-11 错令牌仍被拒", authB.verifyCsrf(ctx, "bogus-token") === false);
+  }
+}
+
 async function main(): Promise<void> {
   await sectionRunner();
   await sectionBusProbes();
   await sectionSandboxGit();
   await sectionScanPublish();
   await sectionProvider();
+  await sectionSettingsAuth();
   await sectionDataPg();
   console.log(failures === 0 ? "\nREVIEW FABLE ALL GREEN" : `\nREVIEW FABLE FAILURES: ${failures}`);
   process.exit(failures === 0 ? 0 : 1);

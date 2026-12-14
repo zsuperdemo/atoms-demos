@@ -66,14 +66,18 @@ export function createApp(deps: AppDeps) {
   // 在发会话前没有令牌, 只走同源校验。
   app.use("/api/*", async (c, next) => {
     if (c.req.method === "GET" || c.req.method === "HEAD") return next();
-    const session = c.get("session");
-    if (!session) return next(); // 未登录写请求由路由 requireSession 统一 401
+    // Origin 同源校验对全部写请求生效 (审查 F4-10a): 旧实现先按会话
+    // 短路, 无会话的写请求 (含签发会话的 guest 入口本身) 完全跳过
+    // Origin 校验 — 跨站表单可借此触发会话签发。令牌校验仍只对已有
+    // 会话的非认证入口执行 (签发前无令牌可验)。
     const origin = c.req.header("origin");
     if (origin) {
       const u = new URL(c.req.url);
       const expected = settings.server.publicOrigin ?? `${u.protocol}//${u.host}`;
       if (origin !== expected) throw new AppError("FORBIDDEN", "Origin 校验失败");
     }
+    const session = c.get("session");
+    if (!session) return next(); // 未登录写请求由路由 requireSession 统一 401
     const isAuthEntry = c.req.path.startsWith("/api/auth/");
     if (!isAuthEntry && !deps.auth.verifyCsrf(session, c.req.header("x-atoms-csrf") ?? null)) {
       throw new AppError("FORBIDDEN", "CSRF 令牌校验失败");
