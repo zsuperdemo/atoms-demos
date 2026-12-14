@@ -1,0 +1,116 @@
+// 设计 token 对账 (EG-01 防回归): DESIGN.md front matter 是声明真源,
+// tokens.css 是消费面; 三项检查任一失败即退出 1, 接入 web build 前置。
+// 1) 映射表内的颜色键值必须两面一致 (防 E11 型多落点漂移);
+// 2) 同值变量组只许出现在白名单 (语义不同但同值的已登记组), 新增同值
+//    别名一律拦截 (别名靠删除治理, 不靠再登记);
+// 3) web 源码里 var(--x) 引用必须都有定义。
+import { readFileSync, readdirSync, statSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const webDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const failures = [];
+const fail = (msg) => failures.push(msg);
+
+// --- 解析 DESIGN.md front matter 的 colors 段 ---
+const design = readFileSync(path.join(webDir, "DESIGN.md"), "utf8");
+const fmEnd = design.indexOf("\n---");
+const fm = design.slice(0, fmEnd);
+const designColors = {};
+{
+  let inColors = false;
+  for (const line of fm.split("\n")) {
+    if (/^colors:/.test(line)) { inColors = true; continue; }
+    if (inColors && /^\S/.test(line)) break;
+    const m = line.match(/^  ([a-z0-9-]+):\s*"(#[0-9a-fA-F]{6})"/);
+    if (inColors && m) designColors[m[1]] = m[2].toLowerCase();
+  }
+}
+
+// --- 解析 tokens.css 变量 ---
+const tokensCss = readFileSync(path.join(webDir, "src/styles/tokens.css"), "utf8");
+const cssVars = {};
+for (const m of tokensCss.matchAll(/(--[a-z0-9-]+):\s*(#[0-9a-fA-F]{6})\s*;/g)) {
+  cssVars[m[1]] = m[2].toLowerCase();
+}
+
+// --- 检查 1: 映射一致 ---
+const MAPPING = {
+  "--primary": "primary",
+  "--on-primary": "on-primary",
+  "--primary-container": "primary-container",
+  "--on-primary-container": "on-primary-container",
+  "--secondary": "secondary",
+  "--accent": "tertiary",
+  "--on-accent": "on-tertiary",
+  "--accent-deep": "accent-text-light",
+  "--accent-bright": "accent-text-dark",
+  "--neutral": "neutral",
+  "--surface": "surface",
+  "--surface-raised": "surface-raised",
+  "--surface-sunken": "surface-sunken",
+  "--outline": "outline",
+  "--outline-variant": "outline-variant",
+  "--inverse-surface": "inverse-surface",
+  "--on-inverse": "on-inverse",
+  "--ink": "on-surface",
+  "--ink-3": "on-surface-muted",
+  "--error": "error",
+  "--on-error": "on-error",
+};
+for (const [cssVar, key] of Object.entries(MAPPING)) {
+  if (cssVars[cssVar] !== designColors[key]) {
+    fail(`色值漂移: ${cssVar}=${cssVars[cssVar] ?? "<缺失>"} 与 DESIGN.md ${key}=${designColors[key] ?? "<缺失>"} 不一致`);
+  }
+}
+
+// --- 检查 2: 同值组白名单 ---
+const WHITELIST_GROUPS = [
+  ["--on-primary", "--on-error", "--surface-raised"], // 白: 主按钮字/错误字/卡面, 语义不同
+  ["--primary", "--status-progress", "--agent-bob"], // 深青: 主色/进行态/Bob 专属色
+  ["--accent-deep", "--status-warning"], // 深琥珀: 浅底强调字/警告态
+  ["--ink-3", "--status-neutral"], // 次级字色/中性态
+  ["--error", "--status-error"], // 错误基色/错误态
+];
+{
+  const byValue = new Map();
+  for (const [name, value] of Object.entries(cssVars)) {
+    if (!byValue.has(value)) byValue.set(value, []);
+    byValue.get(value).push(name);
+  }
+  const allowed = new Set(WHITELIST_GROUPS.map((g) => [...g].sort().join(",")));
+  for (const [value, names] of byValue) {
+    if (names.length > 1 && !allowed.has([...names].sort().join(","))) {
+      fail(`未登记的同值变量组 ${value}: ${names.join(", ")} — 同值别名应删除, 语义不同须先登记白名单`);
+    }
+  }
+}
+
+// --- 检查 3: 引用有定义 ---
+function walk(dir) {
+  const out = [];
+  for (const e of readdirSync(dir)) {
+    const full = path.join(dir, e);
+    if (statSync(full).isDirectory()) out.push(...walk(full));
+    else if (/\.(css|tsx?)$/.test(e) && !full.endsWith("tokens.css")) out.push(full);
+  }
+  return out;
+}
+{
+  const defined = new Set(Object.keys(cssVars));
+  // 非颜色变量 (字阶/间距等) 也在 tokens.css 内, 一并纳入定义集
+  for (const m of tokensCss.matchAll(/(--[a-z0-9-]+):/g)) defined.add(m[1]);
+  for (const f of walk(path.join(webDir, "src"))) {
+    const src = readFileSync(f, "utf8");
+    for (const m of src.matchAll(/var\((--[a-z0-9-]+)\)/g)) {
+      if (!defined.has(m[1])) fail(`${path.relative(webDir, f)} 引用未定义变量 ${m[1]}`);
+    }
+  }
+}
+
+if (failures.length > 0) {
+  console.error(`check-tokens FAIL (${failures.length}):`);
+  for (const f of failures) console.error(` - ${f}`);
+  process.exit(1);
+}
+console.log(`check-tokens OK: ${Object.keys(MAPPING).length} 个映射色一致, 同值组 ${WHITELIST_GROUPS.length} 组白名单, 引用全有定义`);
