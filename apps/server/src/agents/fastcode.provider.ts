@@ -1,5 +1,6 @@
 import { AppError, type Prd, type Spec } from "@atoms/shared";
-import { resolveRoleModel, type AgentRole } from "../config/settings.js";
+import { resolveRoleModel } from "../config/settings.js";
+import type { AgentRole, DraftAgentRole } from "@atoms/shared";
 import type { DraftProgress, GeneratedFile, LLMProviderPort, ProviderDraft, UsageInfo } from "./ports.js";
 
 /** LLM 调用段 (B1 超时按段标定的段名): 与生成管线阶段一一对应。 */
@@ -99,7 +100,7 @@ export class FastCodeProvider implements LLMProviderPort {
    * 非流式路径, 行为不变。超时覆盖全程 (含读流), 与 B1 按段标定同口径。
    */
   private async chat(
-    system: string, user: string, role: "emma" | "bob" | "alex", segment: LlmSegment,
+    system: string, user: string, role: DraftAgentRole, segment: LlmSegment,
     onProgress?: DraftProgress,
   ): Promise<{ content: string; usage: UsageInfo }> {
     const model = this.modelForRole(role);

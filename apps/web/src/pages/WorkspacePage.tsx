@@ -4,6 +4,11 @@ import type {
   ProjectDetailDTO, ProjectSummaryDTO, RunDTO, ScanFindingDTO,
 } from "@atoms/shared";
 import { EVENT_TYPES } from "@atoms/shared/events";
+import { LEAD_AGENTS } from "@atoms/shared";
+
+/** 可被 @ 指定的主导候选集 (entropy EG-04): 派生自 shared LEAD_AGENTS
+ * 单点, 本页不再以「排除 qa」的反面口径自维护一份名单。 */
+const LEAD_SET: ReadonlySet<string> = new Set<string>(LEAD_AGENTS);
 import { api, ApiClientError } from "../lib/api.js";
 import {
   AGENTS, agentInfo, fieldTypeWord, humanizeEvent, humanizeMessage, previewStatusWord,
@@ -357,7 +362,7 @@ export function WorkspacePage({
             />
             {mentionQuery !== null && (
               <ul className="mention-popup" aria-label="指定这一轮由谁带头">
-                {AGENTS.filter((a) => a.key !== "qa" && a.name.toLowerCase().startsWith(mentionQuery.toLowerCase())).map((a) => (
+                {AGENTS.filter((a) => LEAD_SET.has(a.key) && a.name.toLowerCase().startsWith(mentionQuery.toLowerCase())).map((a) => (
                   <li key={a.key}>
                     <button type="button" onClick={() => pickMention(a.key)}>
                       <Avatar agentKey={a.key} size={22} /> @{a.name}
@@ -365,7 +370,7 @@ export function WorkspacePage({
                     </button>
                   </li>
                 ))}
-                {AGENTS.every((a) => a.key === "qa" || !a.name.toLowerCase().startsWith(mentionQuery.toLowerCase())) && (
+                {AGENTS.every((a) => !LEAD_SET.has(a.key) || !a.name.toLowerCase().startsWith(mentionQuery.toLowerCase())) && (
                   <li className="small muted">没有找到这位成员</li>
                 )}
               </ul>

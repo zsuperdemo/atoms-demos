@@ -1,4 +1,4 @@
-import type { LeadAgent } from "./agents.js";
+import type { AgentRole, LeadAgent } from "./agents.js";
 
 // 生命周期与领域状态词汇 (v4 定案 4.3): 全系统各只有一套。
 
@@ -98,7 +98,7 @@ export interface MessageDTO {
   projectId: string;
   runId: string | null;
   role: "user" | "agent" | "system";
-  agent: "mike" | "emma" | "bob" | "alex" | "qa" | null;
+  agent: AgentRole | null;
   content: string;
   createdAt: string;
 }

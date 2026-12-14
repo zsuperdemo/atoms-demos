@@ -12,7 +12,9 @@
     "build": "pnpm -r run build",
     "typecheck": "pnpm -r run typecheck",
     "db:migrate": "pnpm --filter @atoms/server run db:migrate",
-    "test:integration": "pnpm --filter @atoms/server run test:integration"
+    "test:integration": "pnpm --filter @atoms/server run test:integration",
+    "test:all": "node scripts/test-all.mjs",
+    "test:fastcode": "pnpm --filter @atoms/server run test:e2e-fastcode"
   },
   "pnpm": {
     "onlyBuiltDependencies": [

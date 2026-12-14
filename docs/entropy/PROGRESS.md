@@ -129,3 +129,65 @@
 - 匿名金路: ui-fullchain 69/69 + e2e.fastcode 2 例全绿,
   EG-06 删账号路径未伤游客金路 (实证)。
 - 本 worktree 保留, 下一轮治理 (EG-04/EG-05) 在此继续。
+
+## 轮次记录 (续二)
+
+### 第三轮 (2026-12-15): 角色集合收敛 (批次一) + 全量回归统一入口 (批次二)
+
+- 基线: worktree 先 merge master (ace368a, 治理一二轮已合入) 更新
+  基线, 再开工; 改动前基线复跑 — arch.fitness + 轻量套件组 9 套
+  (settings.unit / qa.synth / scan.unit / page.render /
+  codegen.snapshot / provider.contract / pool.unit / sandbox.pool +
+  arch.fitness) 全绿 (本轮会话内实测)。
+- 验证环境注记: 本轮改动 shared 源码, worktree 的 node_modules
+  借主仓解析会落主仓旧 dist (EG-03 同型掩盖面); 本轮改法 =
+  worktree 内重建 shared dist + apps/server 与 apps/web 的
+  node_modules 改 overlay 目录 (条目仍链回主仓, 唯 @atoms/shared
+  指向 worktree packages/shared), 运行时实测解析落 worktree 新
+  dist 后再跑套件。overlay 为未跟踪本地结构, 收尾恢复原符号链接。
+
+### EG-04 角色集合三落点收敛 (批次一)
+- 基线: 三落点实测 — settings.ts:4-6 本地 AgentRole 联合 +
+  AGENT_ROLES 数组; web humanize.ts:14-20 AGENTS 键表自维护;
+  shared 无全集定义 (仅 LEAD_AGENTS 子集)。另普查出同集手写面:
+  shared 自身 types.ts/events.ts 两处内联联合、api.ts leadAgent
+  zod 字面、runner.service/stage-context/fastcode.provider 三处
+  子集联合 ("emma"|"bob"|"alex")。
+- 迁移与删旧: 见 TASK-POOL EG-04 收敛结果节。全集与子集均归
+  shared 单点: 全集 AGENT_ROLES/AgentRole、主导子集 LEAD_AGENTS
+  (既有)、起草子集 DraftAgentRole (Exclude 派生不另立名单);
+  各落点旧定义全部删除, 无平行保留。humanize 呈现表改
+  Record<AgentRole, ...> 逐键登记 + AGENT_ROLES.map 派生顺序 —
+  shared 新增角色而 web 漏登由静默 null 降级变为编译红。
+- 复审与验证: 改动后同集对照 — 轻量套件组 9 套全绿; shared /
+  server / web 三面 typecheck 全绿 (解析落 worktree 新 dist);
+  check-tokens 通过; 角色名单字面 grep 在 server/web 源码零命中
+  (shared 除外)。
+- 防回归: arch.fitness 新增 R11 — server/web 再现角色联合或名单
+  数组字面即红; 向 server lib/log.ts 注入本地联合反例实证转红、
+  还原复绿。
+
+### EG-05 全量回归统一入口 (批次二)
+- 基线: 无统一入口 — 15 个非付费套件靠逐个 tsx 直跑 + README/
+  STATUS 文档清单人工对账 (合并轮口径 375 项); 付费 e2e.fastcode
+  22 项另行实跑。
+- 迁移: 新增 scripts/test-all.mjs 并接根 package.json 的 test:all;
+  server 补 test:e2e-fastcode、根补 test:fastcode passthrough
+  (付费面独立入口成形)。入口构成: 前置校验 -> shared 构建 ->
+  静态门 (三面 typecheck + check-tokens) -> 15 套件串行; PG 集群
+  沿各套件既有手工集群自举 (harness/integration 的 /opt/atoms-pg
+  路线), 入口只校验二进制在位, 缺失即 exit 2 并明示受影响套件
+  与恢复路径, 不运行任何套件、不作跳过处理 (失败路径以改指
+  PG_BIN 的副本实证)。
+- 复审与验证: 入口实跑一轮全绿 — 20 个门/套件全 PASS, 逐套件
+  计数与合并基线逐项一致 (arch.fitness 11 = 基线 10 + R11;
+  integration 13、e2e 96、e2e-p2 45、e2e-p3 14、ui-fullchain 69
+  等), 合计 376 项; 总耗时约 80 秒。计数口径 = 运行时 PASS 行
+  计数 (ui-fullchain 用其 DONE 汇总 pass= 值)。
+- 防回归: 入口本身即防回归面 — STATUS「全量回归统一入口」节
+  已回写口径 (见主仓 docs/STATUS.md); 后续新增套件须同批把
+  套件名加入 scripts/test-all.mjs 的 SUITES 清单, 否则全量口径
+  与实跑面脱节的风险在该节登记。
+- 第三轮收尾: 两批均合回主仓 (合并纪律同前两轮: --no-ff、
+  语义复核自动合并文件、合并树复跑受影响套件); worktree 的
+  node_modules overlay 在合并验证后恢复原符号链接形态。

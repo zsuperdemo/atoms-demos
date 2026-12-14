@@ -1,9 +1,10 @@
 // 配置类型化 (v4 定案 4.2): 分组 Settings 对象, 启动时全量校验,
 // 坏键点名退出; 业务代码禁止直读 process.env, 只经组合根注入本对象。
 
-export type AgentRole = "mike" | "emma" | "bob" | "alex" | "qa";
+import { AGENT_ROLES, type AgentRole } from "@atoms/shared";
 
-const AGENT_ROLES: readonly AgentRole[] = ["mike", "emma", "bob", "alex", "qa"];
+// 角色集合单点真源在 @atoms/shared (entropy EG-04): 本文件只消费,
+// 禁止本地再定义角色名单 (arch.fitness R11 守门)。
 
 /** 角色模型解析的唯一实现 (B2 单点真源, CS-S3): 角色专属配置优先,
  * 缺省回落默认模型。Settings 面与 FastCodeProvider 面都委托本函数, 不许
