@@ -16,7 +16,7 @@
 | B4 | LLM 流式透传 | 待施工 | - |
 | B5 | 前缀缓存结构 + 按段模型口径 | 待施工 | - |
 | B6 | 代码收敛中档包 | 完成 (量级未达, 已分类) | 见 git log |
-| B7 | runner 拆分 | 待施工 | - |
+| B7 | runner 拆分 | 完成 | 见 git log |
 
 ## B1 正确性: 超时按段标定 + 失败步错误摘要 — 完成 (7a839ad)
 
@@ -129,3 +129,18 @@
 已先行收敛样板面 (repo mapper 化、路由薄处理器、settings 单行/键),
 剩余生产代码以审计自认的业务语义本体为主。继续强削只能靠增加间接层
 换行数, 与简单核原则冲突, 故按实测收口。检查项数量不变, 15 套件全绿。
+
+## B7 runner 拆分 — 完成
+
+- 结构: RunnerService 1028 → 644 行; 阶段函数迁至 services/runner/:
+  prd.stage.ts (43) / spec.stage.ts (52) / build.stage.ts (179, 含
+  verify/repair) / gates.ts (81, approvalGate + destructiveGate) /
+  git.ts (59); stage-context.ts (65) 定义 StageContext 与 RunnerDeps
+  单点, 类内状态 (executing/stopRequested/stepCounts/usageByRun) 仍由
+  RunnerService 持有, 阶段函数经 ctx 回调编排原语。
+- 契约不变: 公开 API 与导出面 (RunnerService/RunnerDeps/phaseOf/
+  parseLeadMention/git 四助手) 原样保留 (git 助手经 re-export);
+  适应度测试以目录扫描覆盖新文件, 全绿即同步验证。
+- 回归: 15 套件全绿 (含 runner.gaps 对拆分后编排面的直接覆盖)。
+- 行数: 合计 1028 → 1123 (+95 为接口与模块头, 与审计预估 +5% 同量级);
+  本批目标为可维护性而非削减, 不计入 B6 口径。
