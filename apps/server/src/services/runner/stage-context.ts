@@ -5,7 +5,7 @@
  * 仍由 RunnerService 单点持有, 行为与契约不变。
  */
 import type {
-  EventEnvelope, EventType, RunDTO, RunStatus,
+  AgentRole, DraftAgentRole, EventEnvelope, EventType, RunDTO, RunStatus,
 } from "@atoms/shared";
 import type { Settings } from "../../config/settings.js";
 import type { RunsRepo } from "../../db/repositories/runs.repo.js";
@@ -42,7 +42,7 @@ export interface StageContext {
     projectId: string,
     runId: string | null,
     type: EventType,
-    agent: "mike" | "emma" | "bob" | "alex" | "qa" | null,
+    agent: AgentRole | null,
     data: unknown,
   ): Promise<void>;
   setStatus(run: RunDTO, status: RunStatus): Promise<void>;
@@ -56,7 +56,7 @@ export interface StageContext {
   noteUsage(runId: string, usage?: {
     model: string; promptTokens: number | null; completionTokens: number | null; cachedTokens?: number | null;
   }): void;
-  progressSink(run: RunDTO, stepKey: string, agent: "emma" | "bob" | "alex"): DraftProgress;
+  progressSink(run: RunDTO, stepKey: string, agent: DraftAgentRole): DraftProgress;
   platformInternalUrl(): string;
   checkStop(runId: string): void;
   failRun(runId: string, e: unknown): Promise<void>;

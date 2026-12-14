@@ -129,3 +129,40 @@
 - 匿名金路: ui-fullchain 69/69 + e2e.fastcode 2 例全绿,
   EG-06 删账号路径未伤游客金路 (实证)。
 - 本 worktree 保留, 下一轮治理 (EG-04/EG-05) 在此继续。
+
+## 轮次记录 (续二)
+
+### 第三轮 (2026-12-15): 角色集合收敛 (批次一) + 全量回归统一入口 (批次二)
+
+- 基线: worktree 先 merge master (ace368a, 治理一二轮已合入) 更新
+  基线, 再开工; 改动前基线复跑 — arch.fitness + 轻量套件组 9 套
+  (settings.unit / qa.synth / scan.unit / page.render /
+  codegen.snapshot / provider.contract / pool.unit / sandbox.pool +
+  arch.fitness) 全绿 (本轮会话内实测)。
+- 验证环境注记: 本轮改动 shared 源码, worktree 的 node_modules
+  借主仓解析会落主仓旧 dist (EG-03 同型掩盖面); 本轮改法 =
+  worktree 内重建 shared dist + apps/server 与 apps/web 的
+  node_modules 改 overlay 目录 (条目仍链回主仓, 唯 @atoms/shared
+  指向 worktree packages/shared), 运行时实测解析落 worktree 新
+  dist 后再跑套件。overlay 为未跟踪本地结构, 收尾恢复原符号链接。
+
+### EG-04 角色集合三落点收敛 (批次一)
+- 基线: 三落点实测 — settings.ts:4-6 本地 AgentRole 联合 +
+  AGENT_ROLES 数组; web humanize.ts:14-20 AGENTS 键表自维护;
+  shared 无全集定义 (仅 LEAD_AGENTS 子集)。另普查出同集手写面:
+  shared 自身 types.ts/events.ts 两处内联联合、api.ts leadAgent
+  zod 字面、runner.service/stage-context/fastcode.provider 三处
+  子集联合 ("emma"|"bob"|"alex")。
+- 迁移与删旧: 见 TASK-POOL EG-04 收敛结果节。全集与子集均归
+  shared 单点: 全集 AGENT_ROLES/AgentRole、主导子集 LEAD_AGENTS
+  (既有)、起草子集 DraftAgentRole (Exclude 派生不另立名单);
+  各落点旧定义全部删除, 无平行保留。humanize 呈现表改
+  Record<AgentRole, ...> 逐键登记 + AGENT_ROLES.map 派生顺序 —
+  shared 新增角色而 web 漏登由静默 null 降级变为编译红。
+- 复审与验证: 改动后同集对照 — 轻量套件组 9 套全绿; shared /
+  server / web 三面 typecheck 全绿 (解析落 worktree 新 dist);
+  check-tokens 通过; 角色名单字面 grep 在 server/web 源码零命中
+  (shared 除外)。
+- 防回归: arch.fitness 新增 R11 — server/web 再现角色联合或名单
+  数组字面即红; 向 server lib/log.ts 注入本地联合反例实证转红、
+  还原复绿。

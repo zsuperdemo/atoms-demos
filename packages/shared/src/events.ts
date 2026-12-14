@@ -1,3 +1,5 @@
+import type { AgentRole } from "./agents.js";
+
 // 事件信封 (v4 定案 4.1): data 为判别联合, 按 type 收窄。
 // 生产者与消费者同批交付 (LESSONS-GUARD B3): 平台前端时间线消费全部 type。
 
@@ -33,7 +35,7 @@ export interface EventEnvelope<T extends EventType = EventType, D = unknown> {
   seq: number;
   runId: string | null;
   type: T;
-  agent: "mike" | "emma" | "bob" | "alex" | "qa" | null;
+  agent: AgentRole | null;
   data: D;
   ts: string;
 }

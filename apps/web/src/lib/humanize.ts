@@ -2,22 +2,28 @@
  * 呈现层人话映射 (产品化口径): 后端事件码、状态名与消息原文只在「详细记录」
  * 页签出现; 普通视图一律经本模块转成完整人话句。后端契约与数据不动。
  */
-import type { EventEnvelope } from "@atoms/shared";
+import { AGENT_ROLES, type AgentRole, type EventEnvelope } from "@atoms/shared";
 
 export interface AgentInfo {
-  key: string;
+  key: AgentRole;
   name: string;
   role: string; // 人话分工
   colorVar: string;
 }
 
-export const AGENTS: AgentInfo[] = [
-  { key: "mike", name: "Mike", role: "带头安排", colorVar: "var(--agent-mike)" },
-  { key: "emma", name: "Emma", role: "写计划", colorVar: "var(--agent-emma)" },
-  { key: "bob", name: "Bob", role: "定方案", colorVar: "var(--agent-bob)" },
-  { key: "alex", name: "Alex", role: "动手搭建", colorVar: "var(--agent-alex)" },
-  { key: "qa", name: "检查员", role: "做检查", colorVar: "var(--agent-qa)" },
-];
+/** 呈现表按角色全集逐键登记 (entropy EG-04): 键集由 Record<AgentRole>
+ * 在类型面钉死 — shared 新增角色而此处漏登即编译红, 不再靠 agentInfo
+ * 返回 null 静默降级; 顺序由 shared AGENT_ROLES 派生, 本文件不再自维护
+ * 一份角色名单。 */
+const AGENT_PRESENTATION: Record<AgentRole, { name: string; role: string; colorVar: string }> = {
+  mike: { name: "Mike", role: "带头安排", colorVar: "var(--agent-mike)" },
+  emma: { name: "Emma", role: "写计划", colorVar: "var(--agent-emma)" },
+  bob: { name: "Bob", role: "定方案", colorVar: "var(--agent-bob)" },
+  alex: { name: "Alex", role: "动手搭建", colorVar: "var(--agent-alex)" },
+  qa: { name: "检查员", role: "做检查", colorVar: "var(--agent-qa)" },
+};
+
+export const AGENTS: AgentInfo[] = AGENT_ROLES.map((key) => ({ key, ...AGENT_PRESENTATION[key] }));
 
 export function agentInfo(key: string | null | undefined): AgentInfo | null {
   if (!key) return null;

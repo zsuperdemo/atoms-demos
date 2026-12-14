@@ -84,10 +84,23 @@ export const specSchema = z.object({
 export type Spec = z.infer<typeof specSchema>;
 
 /**
+ * 智能体角色全集 (entropy EG-04 单点真源): 角色集合只许在此定义,
+ * server (settings 角色模型表) 与 web (humanize 呈现表) 一律派生或
+ * 引用, 禁止任何一端本地再写一份角色名单 (arch.fitness R11 守门)。
+ */
+
+/**
  * 可被 @ 指定的主导智能体 (对齐附录 N11): 被指定者在该轮担任路由与解说,
  * 其余环节 (PRD/Spec/构建/QA) 协作分工不变; 未指定时沿用 Mike 路由。
  * QA 是判定环节而非主导候选, 不入此枚举 (附录重点判定: QA 保持独立)。
  */
+export const AGENT_ROLES = ["mike", "emma", "bob", "alex", "qa"] as const;
+export type AgentRole = (typeof AGENT_ROLES)[number];
+
+/** 起草型角色: 真正调用 LLM 起草 PRD/Spec/页面的子集 (mike 只路由、
+ * qa 只判定, 均不起草); 由全集派生, 不另立名单。 */
+export type DraftAgentRole = Exclude<AgentRole, "mike" | "qa">;
+
 export const LEAD_AGENTS = ["mike", "emma", "bob", "alex"] as const;
 export type LeadAgent = (typeof LEAD_AGENTS)[number];
 

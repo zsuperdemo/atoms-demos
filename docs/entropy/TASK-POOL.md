@@ -72,7 +72,19 @@ providers/settings) 内的项只登记不实施, 待 B 线收尾后复核。
   null 静默降级)。
 - 方案: AgentRole 与角色清单迁 shared 单点, server 与 web 共同消费;
   或至少加一条对账检查。settings.ts 属 B 线文件域 — 待 B 线收尾后实施。
-- 状态: 待实施 (阻塞于 B 线文件域)。
+- 状态: 已关闭 (第三轮批次一)。收敛结果: shared/agents.ts 新增
+  AGENT_ROLES + AgentRole (全集唯一真源) 与 DraftAgentRole (起草子集,
+  由全集 Exclude 派生); 落点逐项处置 — settings.ts 本地类型与数组
+  删除改 import; shared 自身两处手写联合 (types.ts MessageDTO.agent、
+  events.ts EventEnvelope.agent) 改 AgentRole; api.ts 的 leadAgent
+  zod 改 z.enum(LEAD_AGENTS) 派生; runner.service 与 stage-context
+  的 emit/progressSink 手写联合改 AgentRole/DraftAgentRole;
+  fastcode.provider 的 chat 角色参数改 DraftAgentRole; web
+  humanize.ts 的 AGENTS 名单改 AGENT_ROLES 派生 + Record<AgentRole>
+  呈现表 (漏登新角色即编译红, 消灭 agentInfo 静默降级面);
+  WorkspacePage 提及浮层的成员口径由「排除 qa」反面表述改
+  LEAD_AGENTS 正面派生。防回归 = arch.fitness R11 (名单字面再现
+  即红, 反例实证)。
 
 ### EG-05 全量回归无统一入口 (测试与构建工具链面)
 - 证据: 根 package.json 与 apps/server/package.json 的 scripts 只有

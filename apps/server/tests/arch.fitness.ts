@@ -135,5 +135,19 @@ const inDir = (files: string[], sub: string) => files.filter((f) => f.includes(`
   check("R10 发布结果/扫描发现类型只在 shared 定义", hits.length === 0, hits.join("; "));
 }
 
+// R11 角色集合单点 (entropy EG-04): AgentRole 全集与主导子集只许在
+// packages/shared 定义; server/web 源码再现角色名单字面 (联合类型或
+// 名单数组) 即红。单个角色值的使用 (emit 实参、呈现表逐键登记) 不在此列。
+{
+  const hits: string[] = [];
+  const unionPat = /"(mike|emma|bob|alex|qa)"\s*\|\s*"(mike|emma|bob|alex|qa)"/;
+  const arrayPat = /\[\s*"mike"\s*,\s*"emma"/;
+  for (const f of [...serverFiles, ...webFiles]) {
+    const src = readFileSync(f, "utf8");
+    if (unionPat.test(src) || arrayPat.test(src)) hits.push(path.relative(repoRoot, f));
+  }
+  check("R11 角色名单只在 shared 定义 (server/web 无本地角色集合字面)", hits.length === 0, hits.join("; "));
+}
+
 console.log(failures === 0 ? "\nARCH FITNESS ALL GREEN" : `\n${failures} FAILURES`);
 process.exit(failures === 0 ? 0 : 1);

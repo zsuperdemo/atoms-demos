@@ -3,8 +3,10 @@ import {
   LEAD_AGENT_NAMES,
   prdSchema,
   specSchema,
+  type AgentRole,
   type ApprovalDTO,
   type CreateRunInput,
+  type DraftAgentRole,
   type EventEnvelope,
   type EventType,
   type LeadAgent,
@@ -110,7 +112,7 @@ export class RunnerService {
     projectId: string,
     runId: string | null,
     type: EventType,
-    agent: "mike" | "emma" | "bob" | "alex" | "qa" | null,
+    agent: AgentRole | null,
     data: unknown,
   ): Promise<void> {
     const env = await this.deps.events.append({ projectId, runId, type, agent, data });
@@ -122,7 +124,7 @@ export class RunnerService {
    * 累计字数每多 400 字或距上次满 800ms 才发一条 (一条 run 的三个
    * LLM 步合计至多数十条, 不淹事件流); 只报字数不报原文。
    */
-  private progressSink(run: RunDTO, stepKey: string, agent: "emma" | "bob" | "alex"): DraftProgress {
+  private progressSink(run: RunDTO, stepKey: string, agent: DraftAgentRole): DraftProgress {
     let lastChars = 0;
     let lastAt = 0;
     return ({ chars }) => {
