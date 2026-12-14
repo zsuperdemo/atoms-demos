@@ -82,6 +82,7 @@ input::placeholder, textarea::placeholder { color: var(--ink-3); }
 .page { max-width: 1080px; margin: 0 auto; padding: var(--space-8) var(--space-6) var(--space-12); }
 .page-head { display: flex; align-items: center; gap: var(--space-3); margin-bottom: var(--space-8); }
 .brand-mark {
+  padding: 4px;
   width: 36px; height: 36px; border-radius: var(--radius-2);
   background: var(--primary); color: var(--on-primary);
   display: inline-flex; align-items: center; justify-content: center;
@@ -176,6 +177,7 @@ input::placeholder, textarea::placeholder { color: var(--ink-3); }
   border-radius: var(--radius-full); font-size: var(--text-body-sm);
 }
 .agent-chip .avatar, .avatar {
+  padding: 4px;
   border-radius: 50%; color: #fff; display: inline-flex; align-items: center; justify-content: center;
   font-size: 12px; font-weight: 600; flex: none;
 }
@@ -263,7 +265,8 @@ li.stage-active .stage-dot { background: var(--accent); border-color: var(--acce
 .ws-rail .error-text { color: #f0a49c; }
 
 /* ---------- 中栏 ---------- */
-.status-headline { font-size: var(--text-h2); font-weight: 650; margin: 0 0 var(--space-2); }
+.status-headline { font-size: var(--text-h2); font-weight: 650; margin: 0 0 var(--space-2); text-wrap: pretty; }
+.msg p, .plan-card p { text-wrap: pretty; }
 .section-label { font-size: var(--text-label); font-weight: 600; letter-spacing: 0.06em; color: var(--ink-3); margin: var(--space-6) 0 var(--space-3); }
 .approval-card {
   background: var(--surface-raised); border: 1px solid var(--outline);
