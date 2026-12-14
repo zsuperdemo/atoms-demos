@@ -82,6 +82,9 @@ export interface Settings {
     projectsDir: string;
     portStart: number;
     portEnd: number;
+    /** 子进程 PATH 透传值: 在此单点捕获进程 env (B5), 沙箱驱动只读本字段,
+     * 不再直读 process.env (CS-S6)。 */
+    pathEnv: string;
   };
   llm: {
     /** 供应商注册表键 (E1: 走注册表不硬编码): fake | fastcode */
@@ -174,6 +177,7 @@ export function loadSettings(env: NodeJS.ProcessEnv = process.env): Settings {
       projectsDir: env["PROJECTS_DIR"] ?? "/tmp/atoms-projects",
       portStart: intIn(env, "SANDBOX_PORT_START", 19_100, 1_024, 65_535, problems),
       portEnd: intIn(env, "SANDBOX_PORT_END", 19_199, 1_024, 65_535, problems),
+      pathEnv: env["PATH"] ?? "",
     },
     llm: {
       provider: env["LLM_PROVIDER"] ?? "fake",

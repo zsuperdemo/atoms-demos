@@ -105,7 +105,7 @@ export class SubprocessSandboxDriver implements SandboxDriverPort {
     const child = spawn(process.execPath, [path.join(appDir, "server.mjs")], {
       cwd: appDir,
       env: {
-        PATH: process.env["PATH"] ?? "",
+        PATH: this.settings.sandbox.pathEnv,
         APP_PORT: String(port),
         APP_DIR: appDir,
         PROJECT_ID: projectId,
