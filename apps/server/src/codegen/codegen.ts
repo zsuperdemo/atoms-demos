@@ -34,7 +34,7 @@ export function codegenSchemaSql(projectId: string, spec: Spec): string {
     `create schema if not exists ${schema};`,
     `create table if not exists ${schema}.${entity.table} (`,
     `  id bigint generated always as identity primary key,`,
-    ...cols.map((c, i, a) => (i < a.length - 1 || true ? `${c},` : c)),
+    ...cols.map((c) => `${c},`),
     `  created_at timestamptz not null default now(),`,
     `  updated_at timestamptz not null default now()`,
     `);`,
