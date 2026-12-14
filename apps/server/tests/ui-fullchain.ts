@@ -773,10 +773,16 @@ async function scenarioExceptions(): Promise<void> {
   if (midState && midState !== "已完成") {
     await cdp.send("Page.reload", {}, pageSession);
     await sleep(1500);
+    // 产品导航为内存态路由: 刷新后回到项目列表 (生成状态在列表保留「正在生成」),
+    // 恢复路径 = 再次点进项目, 工作区按服务端事件重放恢复 — 按此真实路径断言恢复
+    await waitText(pidName, 30000);
+    await clickText(pidName);
+    await sleep(1000);
   }
   const recovered = await waitHeadline("做好了", 240000);
   const tlRows = await cdp.ev<number>("document.querySelectorAll('.tl-entry').length");
-  await record("X03", recovered && tlRows >= 5, `生成中 (${midState}) 刷新后恢复并完成, 时间线 ${tlRows} 条`);
+  const headNow = await headline().catch(() => "");
+  await record("X03", recovered && tlRows >= 5, `生成中 (${midState}) 刷新后恢复并完成, 时间线 ${tlRows} 条, 当前 headline=${headNow}`, await shot("J-reload"));
   // M14 过短需求弃权
   await goHome();
   await setField("input[aria-label='空项目名称']", "弃权测试项目");
@@ -786,8 +792,8 @@ async function scenarioExceptions(): Promise<void> {
   await waitText("还没有对话", 20000);
   await setField("textarea[aria-label='说出你想做的应用']", "abc");
   await clickText("开始生成");
-  const abstain = await waitText("需要更多信息", 60000);
-  await record("M14", abstain, "3 字需求呈现需要更多信息, 不生成版本", await shot("J-abstain"));
+  const abstain = await waitText("还差一点信息", 60000);
+  await record("M14", abstain, "3 字需求呈现还差一点信息 (弃权人话), 不生成版本", await shot("J-abstain"));
 }
 
 // ---------------- 场景 K: 移动视口主链 ----------------
