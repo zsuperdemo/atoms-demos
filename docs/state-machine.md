@@ -13,19 +13,31 @@ succeeded / succeeded_with_issues / failed / cancelled 为终态 (RUN_TERMINAL_S
 | 状态 | 进入条件 | 出边 (触发 → 目标) | reject / 超时处置 |
 |---|---|---|---|
 | queued | POST /runs 创建 (jobs 租约排队) | runner 领取 → routing | 用户取消 → cancelled |
-| routing | runner 启动 | Mike 结论 create 且项目无版本 → planning_prd; 结论 iterate 且有版本 → planning_prd (迭代形态 P2 补齐, 本批同路); Mike abstain → answering | — |
+| routing | runner 启动 | Mike 结论 create 且项目无版本 → planning_prd; 结论 iterate 且有版本 → planning_prd (P2 已落地: kind 由 createRun 按项目有无版本派生, 基线 PRD/Spec 取当前版本 run 的工件, Emma 走 draftIterationPrd 增量 — 实体名变更判契约失败, Bob 表名以基线归一, build 只补新增列不动既有数据); Mike abstain → answering | — |
 | planning_prd | 路由完成 | Emma 产 PRD 且契约校验过 → awaiting_prd; 校验失败重试 1 次仍败 → failed (CONTRACT_INVALID; 降级阶梯 P2) | — |
 | awaiting_prd | PRD 审批单已开 (deadline_at 已记) | approve → planning_spec; reject → cancelled (记 APPROVAL_REJECTED + feedback, 项目回可再次提交态, 见下注); 超时 → 保持本态 + slot_released=true (释放项目单活跃名额, G1) + approval.timeout 事件; 超时后迟到 approve → 复查名额: 无其他活跃 run 则继续 planning_spec, 有则该审批单作废并记事件 (防双活跃) | reject 有转移, 不死锁; 超时不终结 run, 只释放名额 |
 | planning_spec | PRD 已批准 | Bob 产 Spec 且分段校验过 → awaiting_spec; 校验失败重试 1 次仍败 → failed (CONTRACT_INVALID 按段记账) | — |
 | awaiting_spec | Spec 审批单已开 | approve → building; reject → cancelled (同 awaiting_prd 口径); 超时 → 保持本态 + slot_released=true + 事件 | 同上 |
 | building | Spec 已批准 | codegen + Alex 文件全落盘 + 项目库迁移应用 + 沙箱启动成功 → verifying; 任一步失败 → failed (error 记原文, A4: 结果未知时不删工作目录, 留现场) | — |
 | awaiting_destructive | 破坏性迁移待审批 | **本批不实现**: 简单核只有建表迁移, 无破坏性迁移; 状态保留在枚举内, 转移规则按定案登记: approve → building; reject → 回 Bob 改 Spec 且同指纹不得二次送审 (指纹封口); P2 随迭代 run 落地 | 登记留位 |
-| verifying | 沙箱已启动 | 冒烟自检 (预览首页 200 + 写入一行 + 列表读回) 全过 → delivering; 不过 → failed (SMOKE_FAILED; 修复阶梯 P2 的 repairing) | — |
-| repairing | QA/冒烟失败后的修复态 | **本批不实现** (P2): 登记规则: 总轮次 ≤5 + 硬预算, 超限 → failed | 登记留位 |
-| delivering | 冒烟通过 | git 提交成版本 + versions 行落账 → succeeded; git 失败重试上限 3 次, 超限 → failed (定案 4.3) | 重试有上限, 不无限循环 |
+| verifying | 沙箱已启动 | QA 三探针取证 (smoke/contract/ui) → QaJudgePort 合成 (P2): 全 pass → delivering; 有 abstain 无 fail → delivering 且终态 succeeded_with_issues; 有 fail → failed (QA_FAILED, 证据落 qa_report 工件) | — |
+| repairing | QA/冒烟失败后的修复态 | **仍不实现** (P2 后登记): 登记规则: 总轮次 ≤5 + 硬预算, 超限 → failed; QA fail 当前直接终局, 修复回路待后续批次按真实失败样本立项 | 登记留位 |
+| delivering | QA 合成非 fail | git 提交成版本 + versions 行落账 (锚点 = 交付消息) → succeeded / succeeded_with_issues (按 QA 合成); git 失败重试上限 3 次, 超限 → failed (定案 4.3) | 重试有上限, 不无限循环 |
 | answering | Mike abstain 或 question 类 run | 产出澄清问题消息 → succeeded (以提问收口, 用户回答后另起新 run) | LLM 失败出口: FakeProvider 本批不失败; 真实供应商接入后失败 → failed (登记) |
 | succeeded | 交付完成 | 终态 | — |
-| succeeded_with_issues | 带非阻断问题交付 (本批冒烟全过才交付, 暂不产生; P2 QA 三态接入后启用) | 终态 | — |
+| succeeded_with_issues | 带非阻断问题交付 (P2 已启用: QA 合成 abstain 时产生, unknown 计数在版本卡与 qa_report 工件可查) | 终态 | — |
+
+## 版本回滚与发布 (P2, 非 run 状态机, 项目级动作)
+
+- 回滚 POST /projects/:id/versions/:no/rollback: 有活跃 run 时拒绝 (RUN_ACTIVE);
+  只动代码面 (git checkout 目标提交的 app 路径 + 恢复该版本实体设置 + 沙箱重启),
+  数据面不动; 落 source=restore 新版本行 (锚点 = 回滚系统消息), 当前版本指向新行,
+  后续迭代以该行工件为基线。回滚到当前版本本身 → CONFLICT_VERSION。
+- 发布 POST /projects/:id/publish: 安全扫描门先行 — 有发现且未 confirmAnyway →
+  409 blocked (security_scans 记 blocked); 两路出路: 修掉问题重发 (复扫通过记
+  resolved) 或 confirmAnyway=true 显式放行 (记 publish_anyway); 无发现记 clean。
+  发布动作 = deployments 旧 live 置 superseded + 新行 live (one_live 唯一索引兜底),
+  发布面地址 = 该版本 preview_url (本机形态)。
 | failed | 任一阶段不可恢复失败 | 终态 (error jsonb 记 {class, message, stage}) | — |
 | cancelled | 用户取消或审批 reject 收口 | 终态 | — |
 

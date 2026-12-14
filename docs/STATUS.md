@@ -41,8 +41,8 @@
 - 模型档位 (N08): 界面只暴露已实现档位; 供应商与模型由服务端配置决定
   (LLM_PROVIDER / LLM_MODEL)。专用 key 已切 default 分组 (57 模型可用),
   按 Agent 角色分模型为 P2 配置扩展 (端口与注册表已支持, 业务代码不硬编码模型名)。
-- QA: 本批为冒烟门 (qa.smoke: 首页可达 + CRUD 读回), QA 三态评判与校准为 P2;
-  版本卡测试结果中未跑项记 not_run, 不以 boolean 冒充 (G2)。
+- QA: P1 为冒烟门; P2 已升级为三态判定 (见文末 P2 节), 版本卡 testResult
+  detail 三项 (smoke/contract/ui) 记真实三态结论, unknown 单列计数 (G2)。
 
 ## 已知缺口 (登记, 不静默)
 
@@ -60,3 +60,44 @@
 - 22:28 范围收紧令: 非核心项一律不做 (见交接包未决清单「用户令砍除」组), 不再顺延。
 - 对齐附录 N01-N10: 全部落地 (N10 限额执行面按形态分工, 见上)。N18 文档回写已完成
   (定案稿 R9 行关闭、第七节第 4 项销项)。
+
+## P2 批次 (2026-12-14 落地)
+
+核心面六项全部落地并有实测证据 (全量回归: P0 集成 / codegen 快照 / Provider
+契约 17 / QA 合成 6 / 扫描单元 6 / P1 E2E 96 / P2 E2E 34, 全部 exit 0):
+
+1. **对话迭代 run**: createRun 按项目有无版本派生 kind (create/iterate); 迭代
+   基线 = 当前版本 run 的 PRD/Spec 工件; Emma 走 draftIterationPrd (Fake 为
+   确定性字段解析, FastCode 为迭代提示词), 实体名变更判契约失败, Bob 表名以
+   基线归一; build 只补新增列 (codegenAddedColumnsSql), 既有数据行不动。
+2. **版本回滚**: POST /versions/:no/rollback — 只动代码面 (git checkout app
+   路径 + 实体设置恢复 + 沙箱重启), 数据面不动; source=restore 新行落账,
+   锚点 = 回滚系统消息 (进对话流); 有活跃 run 拒绝 (RUN_ACTIVE)。
+3. **QA 三态合成**: smoke/contract/ui 三探针在真实预览面取证, QaJudgePort
+   合成 (fail 一票否决 / abstain 单列不压 fail / 全 pass 才 pass); 报告落
+   qa_report 工件 + qa.judged 事件; abstain → succeeded_with_issues 终态。
+   contract/ui 由 not_run 转实跑。探针期望形按线面规范形派生 (LESSONS-GUARD G5)。
+4. **基础发布 + 安全扫描门**: POST /publish — deployments one-live 落账,
+   发布面 = 版本 preview_url (本机形态); 扫描 (私钥块/sk-/AKIA/ghp_/密钥赋值,
+   占位与 env 引用豁免) 有发现默认 409 blocked, Resolve All (清除后复扫,
+   记 resolved) 与 Publish Anyway (显式确认, 记 publish_anyway) 两路,
+   全部决策进 security_scans 账。
+5. **按角色分模型**: Settings LLM_MODEL_MIKE/EMMA/BOB/ALEX/QA (缺省回落
+   LLM_MODEL), FastCodeProvider 按方法路由角色 (draftPrd/draftIterationPrd→emma,
+   draftSpec→bob, draftAppPage→alex), modelForRole 可观测; 契约测试覆盖。
+6. **FastCode 真实 E2E 小样** (tests/e2e.fastcode.ts, claude-sonnet-5):
+   待办 42.3s / 记账 45.2s, 两例 run succeeded, PRD/Spec 工件 schema 校验通过,
+   QA 三项全 pass, usage 落账 (各 3 次调用, prompt 约 19.5k tokens),
+   预览 CRUD + 沙箱重启后数据仍在。
+
+形态差异与未决 (P2 新增登记):
+- 发布面为本机预览地址 (子进程沙箱形态); 生产形态的独立部署地址随 Docker
+  沙箱形态落地, 本批不伪造。
+- repairing 修复回路仍未实现: QA fail 直接终局; 待真实失败样本出现后再立项
+  (状态机文档已登记规则)。
+- 对齐附录 N11 (@ 指定/切换智能体) / N13 (模板文件存储) / N14 (生成应用
+  邮箱+会话认证) / N15 (项目缩略图) 不在本批六项范围内, 未做, 登记待后续
+  批次按核心面优先级排期; N12 (回滚+对话锚点) 本批已落地。
+- 测试环境依赖: E2E harness 按 D4 口径用 /opt/atoms-pg 手工集群 (atomspg
+  用户); 本轮环境重建步骤 (复制 embedded-pg native + ldconfig 注册 lib)
+  已实测可复现。
