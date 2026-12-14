@@ -176,7 +176,8 @@ async function main(): Promise<void> {
       LLM_PROVIDER: "fastcode",
       FASTCODE_API_KEY: apiKey,
       LLM_MODEL: MODEL,
-      LLM_REQUEST_TIMEOUT_MS: "240000",
+      // B1 验收口径: 不覆盖任何 LLM_TIMEOUT_* — 以默认按段超时直跑,
+      // 证明默认配置不再于 build 段撞 60s 全局截断。
     },
   });
   server.stdout?.on("data", (d: Buffer) => process.stdout.write(`[server] ${d}`));

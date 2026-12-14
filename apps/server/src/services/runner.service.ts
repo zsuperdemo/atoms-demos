@@ -276,11 +276,16 @@ export class RunnerService {
       await this.emit(run.projectId, run.id, "step.completed", agent, { stepKey });
       return out;
     } catch (e) {
+      // B1: 失败步必须落可读错误摘要 — 只记 stepKey 时失败根因无从追溯
+      // (极致化轮实测: 真实 build 段失败根因 UNOBSERVED)。摘要同落
+      // run_steps.output 与 step.failed 事件, 前端「详细记录」可达。
+      const errorSummary = (e instanceof Error ? e.message : String(e)).slice(0, 500);
       await this.deps.runs.recordStep({
         runId: run.id, stepKey, agent, kind, status: "failed",
         errorClass: e instanceof AppError ? e.code : "INTERNAL",
+        output: { errorSummary },
       });
-      await this.emit(run.projectId, run.id, "step.failed", agent, { stepKey });
+      await this.emit(run.projectId, run.id, "step.failed", agent, { stepKey, errorSummary });
       throw e;
     }
   }

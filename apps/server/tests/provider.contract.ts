@@ -80,7 +80,7 @@ async function main(): Promise<void> {
     }),
     async (baseUrl, captured) => {
       const provider = new FastCodeProvider({
-        baseUrl, apiKey: "test-key-abc", model: "model-from-config", timeoutMs: 5000,
+        baseUrl, apiKey: "test-key-abc", model: "model-from-config", timeouts: { prd: 5000, spec: 5000, build: 5000, iteration: 5000 },
       });
       const draft = await provider.draftPrd("做一个待办事项应用");
       const parsed = prdSchema.safeParse(draft.value);
@@ -101,7 +101,7 @@ async function main(): Promise<void> {
   await withStub(
     () => ({ status: 500, body: { error: { message: "boom" } } }),
     async (baseUrl) => {
-      const provider = new FastCodeProvider({ baseUrl, apiKey: "k", model: "m", timeoutMs: 5000 });
+      const provider = new FastCodeProvider({ baseUrl, apiKey: "k", model: "m", timeouts: { prd: 5000, spec: 5000, build: 5000, iteration: 5000 } });
       let code = "";
       try {
         await provider.draftPrd("x");
@@ -115,7 +115,7 @@ async function main(): Promise<void> {
   await withStub(
     () => ({ status: 200, body: { choices: [{ message: { content: "{}" } }] }, delayMs: 300 }),
     async (baseUrl) => {
-      const provider = new FastCodeProvider({ baseUrl, apiKey: "k", model: "m", timeoutMs: 60 });
+      const provider = new FastCodeProvider({ baseUrl, apiKey: "k", model: "m", timeouts: { prd: 60, spec: 60, build: 60, iteration: 60 } });
       let code = "";
       try {
         await provider.draftPrd("x");
@@ -137,7 +137,7 @@ async function main(): Promise<void> {
     }),
     async (baseUrl, captured) => {
       const provider = new FastCodeProvider({
-        baseUrl, apiKey: "k", model: "model-default", timeoutMs: 5000,
+        baseUrl, apiKey: "k", model: "model-default", timeouts: { prd: 5000, spec: 5000, build: 5000, iteration: 5000 },
         roleModels: { emma: "model-emma", bob: "model-bob", alex: "model-alex" },
       });
       await provider.draftPrd("做一个待办事项应用");
@@ -154,7 +154,7 @@ async function main(): Promise<void> {
     }),
     async (baseUrl, captured) => {
       const provider = new FastCodeProvider({
-        baseUrl, apiKey: "k", model: "model-default", timeoutMs: 5000,
+        baseUrl, apiKey: "k", model: "model-default", timeouts: { prd: 5000, spec: 5000, build: 5000, iteration: 5000 },
         roleModels: { alex: "model-alex" },
       });
       const spec = {
@@ -171,6 +171,31 @@ async function main(): Promise<void> {
         String(captured[0]?.body["model"]));
       check("draftAppPage usage.model 记实际模型", page.usage?.model === "model-alex",
         JSON.stringify(page.usage));
+    },
+  );
+
+  // B1 按段超时: spec 段单独标定 60ms 时 draftSpec 撞顶失败, 同一 stub 下
+  // prd 段 (5000ms) 正常 — 证明超时按段消费而非全局单值。
+  await withStub(
+    () => ({
+      status: 200,
+      body: { choices: [{ message: { content: JSON.stringify(PRD_FIXTURE) } }] },
+      delayMs: 300,
+    }),
+    async (baseUrl) => {
+      const provider = new FastCodeProvider({
+        baseUrl, apiKey: "k", model: "m",
+        timeouts: { prd: 5000, spec: 60, build: 5000, iteration: 5000 },
+      });
+      const draft = await provider.draftPrd("做一个待办事项应用");
+      check("按段超时: prd 段宽限内成功", prdSchema.safeParse(draft.value).success);
+      let code = "";
+      try {
+        await provider.draftSpec(PRD_FIXTURE as never);
+      } catch (e) {
+        code = e instanceof AppError ? e.code : "NOT_APPERROR";
+      }
+      check("按段超时: spec 段单独撞顶 → LLM_UPSTREAM", code === "LLM_UPSTREAM", code);
     },
   );
 

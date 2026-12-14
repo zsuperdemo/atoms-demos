@@ -311,6 +311,35 @@ async function scenarioAnsweringFail(): Promise<void> {
   }
 }
 
+async function scenarioStepErrorSummary(): Promise<void> {
+  console.log("== B1 失败步错误摘要落账 ==");
+  const h = await bootHarness(new FailingPrdProvider());
+  try {
+    const project = await h.projectsService.create(h.ownerId, { clientId: randomUUID(), name: "失败摘要验证" });
+    const run = await h.runner.createRun(project.id, {
+      clientId: randomUUID(),
+      requirement: "做一个记账本应用, 可以记录收入和支出",
+      autoApprove: true,
+    });
+    const done = await waitTerminal(h.runs, run.id);
+    check("供应商失败 → run failed", done.status === "failed", done.status);
+    const { rows: evRows } = await h.pool.query<{ data: { errorSummary?: string } }>(
+      "select data from events where run_id = $1 and type = 'step.failed'", [run.id],
+    );
+    check("step.failed 事件携带 errorSummary",
+      evRows.length > 0 && evRows.every((r) => (r.data.errorSummary ?? "").includes("上游供应商不可用")),
+      JSON.stringify(evRows.map((r) => r.data)));
+    const { rows: stepRows } = await h.pool.query<{ output: { errorSummary?: string } | null }>(
+      "select output from run_steps where run_id = $1 and status = 'failed'", [run.id],
+    );
+    check("run_steps.output 落 errorSummary",
+      stepRows.length > 0 && stepRows.every((r) => (r.output?.errorSummary ?? "").includes("上游供应商不可用")),
+      JSON.stringify(stepRows.map((r) => r.output)));
+  } finally {
+    await h.close();
+  }
+}
+
 async function scenarioDataApiPut(): Promise<void> {
   console.log("== G-17 生成应用数据 API 的 PUT 路径 ==");
   const h = await bootHarness(new DeterministicFakeProvider());
@@ -377,6 +406,7 @@ async function main(): Promise<void> {
     await scenarioRetryUnit();
     await scenarioPhaseUnit();
     await scenarioAnsweringFail();
+    await scenarioStepErrorSummary();
     await scenarioDataApiPut();
   } finally {
     await execFileP("pkill", ["-f", PROJECTS_DIR]).catch(() => undefined);

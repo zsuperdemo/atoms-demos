@@ -2,6 +2,9 @@ import { AppError, type Prd, type Spec } from "@atoms/shared";
 import { resolveRoleModel, type AgentRole } from "../config/settings.js";
 import type { GeneratedFile, LLMProviderPort, ProviderDraft, UsageInfo } from "./ports.js";
 
+/** LLM 调用段 (B1 超时按段标定的段名): 与生成管线阶段一一对应。 */
+export type LlmSegment = "prd" | "spec" | "build" | "iteration";
+
 export interface FastCodeConfig {
   baseUrl: string;
   apiKey: string;
@@ -9,7 +12,8 @@ export interface FastCodeConfig {
   model: string;
   /** 按角色分模型 (P2): 键为 Agent 角色, 缺省回落 model */
   roleModels?: Partial<Record<AgentRole, string>>;
-  timeoutMs: number;
+  /** 按段超时 (B1): 经 Settings.llm.timeouts 注入, chat 按段消费 */
+  timeouts: Record<LlmSegment, number>;
 }
 
 const PRD_SYSTEM = `你是产品经理 Emma。把用户的一句话需求转成结构化 PRD, 只输出一个 JSON 对象, 不要任何解释文字或代码围栏。JSON 形状:
@@ -63,10 +67,12 @@ export class FastCodeProvider implements LLMProviderPort {
     return resolveRoleModel(this.cfg.roleModels ?? {}, this.cfg.model, role);
   }
 
-  private async chat(system: string, user: string, role: "emma" | "bob" | "alex"): Promise<{ content: string; usage: UsageInfo }> {
+  private async chat(
+    system: string, user: string, role: "emma" | "bob" | "alex", segment: LlmSegment,
+  ): Promise<{ content: string; usage: UsageInfo }> {
     const model = this.modelForRole(role);
     const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), this.cfg.timeoutMs);
+    const timer = setTimeout(() => ctrl.abort(), this.cfg.timeouts[segment]);
     let res: Response;
     try {
       res = await fetch(`${this.cfg.baseUrl.replace(/\/$/, "")}/chat/completions`, {
@@ -110,7 +116,7 @@ export class FastCodeProvider implements LLMProviderPort {
   }
 
   async draftPrd(requirement: string): Promise<ProviderDraft<unknown>> {
-    const { content, usage } = await this.chat(PRD_SYSTEM, `需求: ${requirement}`, "emma");
+    const { content, usage } = await this.chat(PRD_SYSTEM, `需求: ${requirement}`, "emma", "prd");
     return { value: extractJson(content), usage };
   }
 
@@ -119,17 +125,18 @@ export class FastCodeProvider implements LLMProviderPort {
       ITERATE_SYSTEM,
       `现有 PRD: ${JSON.stringify(base)}\n变更需求: ${requirement}`,
       "emma",
+      "iteration",
     );
     return { value: extractJson(content), usage };
   }
 
   async draftSpec(prd: Prd): Promise<ProviderDraft<unknown>> {
-    const { content, usage } = await this.chat(SPEC_SYSTEM, `PRD: ${JSON.stringify(prd)}`, "bob");
+    const { content, usage } = await this.chat(SPEC_SYSTEM, `PRD: ${JSON.stringify(prd)}`, "bob", "spec");
     return { value: extractJson(content), usage };
   }
 
   async draftAppPage(spec: Spec): Promise<ProviderDraft<GeneratedFile>> {
-    const { content, usage } = await this.chat(PAGE_SYSTEM, `Spec: ${JSON.stringify(spec)}`, "alex");
+    const { content, usage } = await this.chat(PAGE_SYSTEM, `Spec: ${JSON.stringify(spec)}`, "alex", "build");
     const html = content.replace(/```(?:html)?/g, "").trim();
     if (!html.includes("<")) throw new AppError("LLM_UPSTREAM", "上游返回的页面不是 HTML");
     return { value: { path: "web/index.html", content: html }, usage };

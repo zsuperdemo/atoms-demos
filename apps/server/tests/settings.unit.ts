@@ -55,6 +55,20 @@ check(
   check("未配角色回落默认模型", modelForRole(s, "alex") === s.llm.model);
 }
 
+// 4b. B1 按段超时: 默认值按实测标定 / env 覆盖 / 越界点名
+{
+  const s = loadSettings(baseEnv());
+  check("按段超时默认值 (prd 120s / spec 180s / build 300s / iteration 120s)",
+    s.llm.timeouts.prd === 120_000 && s.llm.timeouts.spec === 180_000
+    && s.llm.timeouts.build === 300_000 && s.llm.timeouts.iteration === 120_000,
+    JSON.stringify(s.llm.timeouts));
+  const s2 = loadSettings({ ...baseEnv(), LLM_TIMEOUT_BUILD_MS: "45000" });
+  check("LLM_TIMEOUT_BUILD_MS 覆盖落值且他段不受影响",
+    s2.llm.timeouts.build === 45_000 && s2.llm.timeouts.prd === 120_000);
+  check("按段超时越界点名",
+    thrown({ ...baseEnv(), LLM_TIMEOUT_SPEC_MS: "10" }).includes("LLM_TIMEOUT_SPEC_MS"));
+}
+
 // 5. 单价表: 坏条目点名; 默认表折算可用
 check(
   "单价表坏条目点名",

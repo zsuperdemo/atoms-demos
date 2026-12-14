@@ -652,6 +652,9 @@ export function WorkspacePage({
               {events.map((e) => (
                 <li key={e.seq}>
                   #{e.seq} {e.type}{e.agent ? ` · ${e.agent}` : ""} · {new Date(e.ts).toLocaleTimeString()}
+                  {e.type === "step.failed" && typeof (e.data as { errorSummary?: unknown })?.errorSummary === "string"
+                    ? ` · ${(e.data as { errorSummary: string }).errorSummary}`
+                    : ""}
                 </li>
               ))}
               {events.length === 0 && <li className="muted">暂无记录。</li>}

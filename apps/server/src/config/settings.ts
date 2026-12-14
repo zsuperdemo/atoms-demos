@@ -77,7 +77,7 @@ export interface Settings {
     approvalSweepMs: number;
     /** 单 run 预算记账值 (元): 用户 22:31 令 Demo 不设额度硬上限,
      * 本值只作记账口径落 runs.budget_cny, 不拦截生成; 防失控靠 maxStepsPerRun
-     * 与 llm.requestTimeoutMs 两个技术上限。 */
+     * 与 llm.timeouts 按段超时两个技术上限。 */
     runBudgetCny: number;
     /** 单 run 步数上限 (防死循环技术上限, 非额度) */
     maxStepsPerRun: number;
@@ -107,8 +107,14 @@ export interface Settings {
     /** 按 Agent 角色分模型 (P2, 分组决策 22:37): LLM_MODEL_MIKE/EMMA/BOB/ALEX/QA,
      * 缺省回落 model; key 已切 default 分组, 多模型同 key 可用。 */
     roleModels: Partial<Record<AgentRole, string>>;
-    /** 单次 LLM 请求超时 (防失控技术上限, 非额度) */
-    requestTimeoutMs: number;
+    /** LLM 请求超时按段标定 (B1, 防失控技术上限, 非额度): 单一全局值与
+     * 各段实测时长不匹配 — 默认 60s 时 build 段 (整页生成, 输出最长) 稳定
+     * 撞顶失败 (极致化轮实测), 故按段给默认值 (依据 PERF-BASELINE 实测:
+     * prd 11.9–18.1s / spec 15.8–47.7s / build 成功例在整轮 42–45s 内、
+     * 失败例 94.8s 未完)。env: LLM_TIMEOUT_PRD_MS / LLM_TIMEOUT_SPEC_MS /
+     * LLM_TIMEOUT_BUILD_MS / LLM_TIMEOUT_ITERATION_MS, 运行时由供应商
+     * 适配器按调用段消费 (FastCodeProvider.chat 的 segment 参数)。 */
+    timeouts: { prd: number; spec: number; build: number; iteration: number };
     /** 模型单价表 (G-05 记账口径): 元 / 百万 token, 分 prompt/completion 两档;
      * 只用于把 usage 折算为 runs.cost_cny 记账, 不拦截生成 (用户 22:31 令)。
      * env LLM_MODEL_PRICES (JSON 对象) 整体覆盖默认表; 表外模型记账金额为 0,
@@ -211,7 +217,12 @@ export function loadSettings(env: NodeJS.ProcessEnv = process.env): Settings {
       fastcodeApiKey: env["FASTCODE_API_KEY"] || null,
       model: env["LLM_MODEL"] ?? "claude-haiku-4-5",
       roleModels: roleModelTable(env, problems),
-      requestTimeoutMs: intIn(env, "LLM_REQUEST_TIMEOUT_MS", 60_000, 1_000, 600_000, problems),
+      timeouts: {
+        prd: intIn(env, "LLM_TIMEOUT_PRD_MS", 120_000, 1_000, 900_000, problems),
+        spec: intIn(env, "LLM_TIMEOUT_SPEC_MS", 180_000, 1_000, 900_000, problems),
+        build: intIn(env, "LLM_TIMEOUT_BUILD_MS", 300_000, 1_000, 900_000, problems),
+        iteration: intIn(env, "LLM_TIMEOUT_ITERATION_MS", 120_000, 1_000, 900_000, problems),
+      },
       prices: priceTable(env, problems),
     },
     storage: { masterKey },
