@@ -327,13 +327,24 @@ li.stage-active .stage-dot { background: var(--accent); border-color: var(--acce
 @keyframes spin { to { transform: rotate(360deg); } }
 
 /* ---------- 右栏 ---------- */
-.tabs { display: flex; gap: var(--space-2); border-bottom: 1px solid var(--outline-variant); margin-bottom: var(--space-4); }
+.tabs { position: relative; display: flex; gap: var(--space-2); border-bottom: 1px solid var(--outline-variant); margin-bottom: var(--space-4); }
 .tab {
   background: none; border: none; border-bottom: 2px solid transparent; border-radius: 0;
   min-height: 44px; padding: 0 var(--space-3); color: var(--ink-2); font-weight: 500;
 }
-.tab.active { color: var(--primary); border-bottom-color: var(--primary); font-weight: 650; }
-@media (hover: hover) { .tab:hover { border-color: transparent; border-bottom-color: var(--outline); color: var(--ink); } }
+.tab.active { color: var(--primary); font-weight: 650; }
+/* 指示器: 独立元素在页签间旅行 (物体恒存); reduced-motion 时全局门
+   归零 transition, 指示器直接定位 (DESIGN 降级面登记) */
+.tab-indicator {
+  position: absolute; left: 0; bottom: 0; height: 2px;
+  background: var(--primary); border-radius: var(--radius-full);
+  transition: transform var(--dur-slow) var(--ease), width var(--dur-slow) var(--ease);
+  pointer-events: none;
+}
+@media (hover: hover) { .tab:hover { border-color: transparent; color: var(--ink); } }
+/* 页签内容面切换: 新面 200ms 淡入 + 上移 4px 落定, 旧面不做退场 */
+.tab-panel { animation: panel-in var(--dur-base) var(--ease); }
+@keyframes panel-in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
 .device-row { margin-bottom: var(--space-3); }
 .seg { min-height: 36px; padding: 0 var(--space-3); border-radius: var(--radius-full); font-size: var(--text-body-sm); }
 .seg.active { background: var(--primary); border-color: var(--primary); color: #fff; font-weight: 600; }

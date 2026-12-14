@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type {
   ApprovalDTO, ArtifactDTO, EventEnvelope, FileDTO, MessageDTO,
   ProjectDetailDTO, ProjectSummaryDTO, RunDTO, ScanFindingDTO,
@@ -66,6 +66,20 @@ export function WorkspacePage({
   const [answerText, setAnswerText] = useState("");
   const [files, setFiles] = useState<FileDTO[]>([]);
   const [tab, setTab] = useState<"preview" | "version" | "records">("preview");
+  // 页签指示器旅行 (DESIGN 状态过渡规范): 指示器为独立元素, 按当前页签
+  // 按钮的实测位置以 transform + width 过渡旅行, 不逐页签各自显隐。
+  const tabsRef = useRef<HTMLDivElement>(null);
+  const [tabInk, setTabInk] = useState<{ x: number; w: number } | null>(null);
+  useLayoutEffect(() => {
+    const measure = () => {
+      const root = tabsRef.current;
+      const btn = root?.querySelector<HTMLButtonElement>(`[data-tab="${tab}"]`);
+      if (btn) setTabInk({ x: btn.offsetLeft, w: btn.offsetWidth });
+    };
+    measure();
+    window.addEventListener("resize", measure);
+    return () => window.removeEventListener("resize", measure);
+  }, [tab]);
   const [device, setDevice] = useState<"desktop" | "tablet" | "mobile">("desktop");
   const [logs, setLogs] = useState<string[]>([]);
   const [publishBlocked, setPublishBlocked] = useState<{ versionNo: number; findings: ScanFindingDTO[] } | null>(null);
@@ -639,14 +653,18 @@ export function WorkspacePage({
       </main>
 
       <aside className="ws-side" aria-label="预览和版本">
-        <div className="tabs" role="tablist" aria-label="右栏页签">
-          <button type="button" role="tab" aria-selected={tab === "preview"} className={tab === "preview" ? "tab active" : "tab"} onClick={() => setTab("preview")}>预览</button>
-          <button type="button" role="tab" aria-selected={tab === "version"} className={tab === "version" ? "tab active" : "tab"} onClick={() => setTab("version")}>版本</button>
-          <button type="button" role="tab" aria-selected={tab === "records"} className={tab === "records" ? "tab active" : "tab"} onClick={() => setTab("records")}>详细记录</button>
+        <div className="tabs" role="tablist" aria-label="右栏页签" ref={tabsRef}>
+          <button type="button" role="tab" data-tab="preview" aria-selected={tab === "preview"} className={tab === "preview" ? "tab active" : "tab"} onClick={() => setTab("preview")}>预览</button>
+          <button type="button" role="tab" data-tab="version" aria-selected={tab === "version"} className={tab === "version" ? "tab active" : "tab"} onClick={() => setTab("version")}>版本</button>
+          <button type="button" role="tab" data-tab="records" aria-selected={tab === "records"} className={tab === "records" ? "tab active" : "tab"} onClick={() => setTab("records")}>详细记录</button>
+          {tabInk && (
+            <span className="tab-indicator" aria-hidden="true"
+              style={{ transform: `translateX(${tabInk.x}px)`, width: tabInk.w }} />
+          )}
         </div>
 
         {tab === "preview" && (
-          <div>
+          <div className="tab-panel">
             <div className="row-gap small device-row">
               <span className="muted">看多大屏幕</span>
               {(["desktop", "tablet", "mobile"] as const).map((d) => (
@@ -685,7 +703,7 @@ export function WorkspacePage({
         )}
 
         {tab === "version" && (
-          <div>
+          <div className="tab-panel">
             <div className="section-label">发布</div>
             {detail?.publish ? (
               <div className="publish-live">
@@ -769,7 +787,7 @@ export function WorkspacePage({
         )}
 
         {tab === "records" && (
-          <div>
+          <div className="tab-panel">
             <p className="small muted">这里是给懂技术的人看的原始记录, 平时不用看。</p>
             <div className="section-label">原始事件</div>
             <ul className="raw-events mono small">
