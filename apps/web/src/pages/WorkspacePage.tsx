@@ -4,44 +4,31 @@ import type {
   ProjectDetailDTO, ProjectSummaryDTO, RunDTO,
 } from "@atoms/shared";
 import { api, ApiClientError } from "../lib/api.js";
+import {
+  AGENTS, agentInfo, humanizeEvent, humanizeMessage, previewStatusWord,
+  relativeTime, stageIndex, statusSentence, versionCheckWord, STAGES,
+} from "../lib/humanize.js";
 
-const STAGES: { key: string; label: string; statuses: string[] }[] = [
-  { key: "route", label: "路由", statuses: ["queued", "routing", "answering"] },
-  { key: "prd", label: "PRD", statuses: ["planning_prd", "awaiting_prd"] },
-  { key: "spec", label: "Spec", statuses: ["planning_spec", "awaiting_spec"] },
-  { key: "build", label: "编码", statuses: ["building", "awaiting_destructive"] },
-  { key: "verify", label: "验证", statuses: ["verifying", "repairing"] },
-  { key: "deliver", label: "交付", statuses: ["delivering", "succeeded", "succeeded_with_issues"] },
-];
-
-const AGENTS = [
-  { key: "mike", name: "Mike", role: "路由" },
-  { key: "emma", name: "Emma", role: "PRD" },
-  { key: "bob", name: "Bob", role: "架构" },
-  { key: "alex", name: "Alex", role: "编码" },
-] as const;
-
-const EXAMPLES = ["做一个待办事项应用", "做一个记账本应用", "做一个图书管理应用", "做一个留言板应用", "做一个库存管理应用"];
-
+const EXAMPLES = ["做一个待办清单应用", "做一个记账本应用", "做一个图书管理应用", "做一个留言板应用"];
 const TERMINAL = ["succeeded", "succeeded_with_issues", "failed", "cancelled"];
 
-function stageIndex(status: string | null): number {
-  if (!status) return -1;
-  return STAGES.findIndex((s) => s.statuses.includes(status));
-}
-
-function agentForStatus(status: string | null): string | null {
-  switch (status) {
-    case "routing": case "answering": case "queued": return "mike";
-    case "planning_prd": case "awaiting_prd": return "emma";
-    case "planning_spec": case "awaiting_spec": return "bob";
-    case "building": case "delivering": return "alex";
-    default: return null;
-  }
-}
-
 interface PrdShape { title?: string; summary?: string }
-interface SpecShape { core?: { appName?: string; entity?: { label?: string; fields?: unknown[] } } }
+interface SpecShape {
+  core?: {
+    appName?: string;
+    entity?: { label?: string; fields?: { label?: string; key?: string }[] };
+  };
+}
+
+function Avatar({ agentKey, size = 28 }: { agentKey: string | null; size?: number }) {
+  const info = agentInfo(agentKey);
+  if (!info) return null;
+  return (
+    <span className="avatar" style={{ background: info.colorVar, width: size, height: size }} aria-hidden="true">
+      {info.name[0]}
+    </span>
+  );
+}
 
 export function WorkspacePage({
   project,
@@ -60,7 +47,7 @@ export function WorkspacePage({
   const [autoApprove, setAutoApprove] = useState(false);
   const [answerText, setAnswerText] = useState("");
   const [files, setFiles] = useState<FileDTO[]>([]);
-  const [tab, setTab] = useState<"preview" | "console" | "version">("preview");
+  const [tab, setTab] = useState<"preview" | "version" | "records">("preview");
   const [device, setDevice] = useState<"desktop" | "tablet" | "mobile">("desktop");
   const [logs, setLogs] = useState<string[]>([]);
   const [publishBlocked, setPublishBlocked] = useState<{ versionNo: number; findings: { file: string; rule: string; snippet: string }[] } | null>(null);
@@ -92,7 +79,7 @@ export function WorkspacePage({
         setRunDetail(rd);
       }
     } catch (err) {
-      setError(err instanceof ApiClientError ? err.message : "加载失败");
+      setError(err instanceof ApiClientError ? err.message : "加载失败, 请刷新页面重试");
     }
   }, [project.id]);
 
@@ -100,7 +87,7 @@ export function WorkspacePage({
     void refresh();
   }, [refresh]);
 
-  // SSE 时间线 (B3 消费点): 数据事件按 seq 消费, heartbeat 不入列 (D6)
+  // 实时进度: 数据事件按 seq 消费, 心跳帧不入列
   useEffect(() => {
     const es = new EventSource(`/api/projects/${project.id}/events?after=${lastSeq.current}`);
     const onEvent = (ev: MessageEvent) => {
@@ -121,7 +108,7 @@ export function WorkspacePage({
     return () => es.close();
   }, [project.id, refresh]);
 
-  // 活跃 run 轮询兜底 (SSE 之外的第二取证面)
+  // 进行中时定时刷新兜底
   useEffect(() => {
     if (!status || TERMINAL.includes(status)) return;
     const t = setInterval(() => void refresh(), 2500);
@@ -129,11 +116,10 @@ export function WorkspacePage({
   }, [status, refresh]);
 
   useEffect(() => {
-    if (tab !== "console") return;
+    if (tab !== "records") return;
     void api.sandboxLogs(project.id).then((r) => setLogs(r.lines)).catch(() => undefined);
   }, [tab, project.id, status]);
 
-  // @ 候选浮层 (N11): 输入末尾出现 @片段 时给出主导智能体候选
   function onRequirementChange(v: string) {
     setRequirement(v);
     const m = /(?:^|\s)@([a-zA-Z]*)$/.exec(v);
@@ -146,23 +132,28 @@ export function WorkspacePage({
     setMentionQuery(null);
   }
 
-  async function submitRequirement(e: React.FormEvent) {
-    e.preventDefault();
-    if (!requirement.trim() || busy) return;
+  async function startRun(text: string, lead?: string) {
+    if (busy) return;
     setBusy(true);
     setError(null);
     try {
-      const { run } = await api.createRun(project.id, requirement.trim(), autoApprove, chosenLead ?? undefined);
+      const { run } = await api.createRun(project.id, text, autoApprove, lead);
       runIdRef.current = run.id;
-      setRequirement("");
-      setChosenLead(null);
-      setMentionQuery(null);
       await refresh();
     } catch (err) {
-      setError(err instanceof ApiClientError ? err.message : "提交失败");
+      setError(err instanceof ApiClientError ? err.message : "没有开始成功, 请再试一次");
     } finally {
       setBusy(false);
     }
+  }
+
+  async function submitRequirement(e: React.FormEvent) {
+    e.preventDefault();
+    if (!requirement.trim()) return;
+    await startRun(requirement.trim(), chosenLead ?? undefined);
+    setRequirement("");
+    setChosenLead(null);
+    setMentionQuery(null);
   }
 
   async function decide(decision: "approve" | "reject", target?: "prd" | "spec") {
@@ -172,7 +163,7 @@ export function WorkspacePage({
       await api.decide(project.id, activeRun.id, pendingApproval.id, decision, target);
       await refresh();
     } catch (err) {
-      setError(err instanceof ApiClientError ? err.message : "决策失败");
+      setError(err instanceof ApiClientError ? err.message : "没有提交成功, 请再试一次");
     } finally {
       setBusy(false);
     }
@@ -186,7 +177,7 @@ export function WorkspacePage({
       setAnswerText("");
       await refresh();
     } catch (err) {
-      setError(err instanceof ApiClientError ? err.message : "回答失败");
+      setError(err instanceof ApiClientError ? err.message : "回答没有提交成功, 请再试一次");
     } finally {
       setBusy(false);
     }
@@ -199,7 +190,7 @@ export function WorkspacePage({
       await api.stopRun(project.id, activeRun.id);
       await refresh();
     } catch (err) {
-      setError(err instanceof ApiClientError ? err.message : "停止失败");
+      setError(err instanceof ApiClientError ? err.message : "没有停下来, 请再试一次");
     } finally {
       setBusy(false);
     }
@@ -212,7 +203,7 @@ export function WorkspacePage({
       await api.rollbackVersion(project.id, no);
       await refresh();
     } catch (err) {
-      setError(err instanceof ApiClientError ? err.message : "回滚失败");
+      setError(err instanceof ApiClientError ? err.message : "没有回成功, 请再试一次");
     } finally {
       setBusy(false);
     }
@@ -230,7 +221,7 @@ export function WorkspacePage({
       }
       await refresh();
     } catch (err) {
-      setError(err instanceof ApiClientError ? err.message : "发布失败");
+      setError(err instanceof ApiClientError ? err.message : "发布没有成功, 请再试一次");
     } finally {
       setBusy(false);
     }
@@ -242,133 +233,147 @@ export function WorkspacePage({
       await api.uploadFile(project.id, file);
       await refresh();
     } catch (err) {
-      setError(err instanceof ApiClientError ? err.message : "上传失败");
+      setError(err instanceof ApiClientError ? err.message : "文件没有传上去, 请再试一次");
     }
   }
 
   const curStage = stageIndex(status);
-  const leadAgent = agentForStatus(status);
+  const leadKey = activeRun?.leadAgent ?? null;
   const previewUrl = detail?.preview.url ?? null;
-  const version = detail?.latestVersion ?? null;
   const inClarify = status === "answering" && messages.some((m) => m.content.startsWith("澄清一下"));
+  const timeline = events.map(humanizeEvent).filter((x) => x !== null);
+  const runActive = activeRun !== null && !TERMINAL.includes(activeRun.status);
+  const prd = prdArtifact?.content as PrdShape | undefined;
+  const spec = specArtifact?.content as SpecShape | undefined;
+  const specFields = spec?.core?.entity?.fields ?? [];
 
   return (
     <div className="workspace">
-      <aside className="ws-col" aria-label="对话与阶段">
-        <button type="button" onClick={onBack}>← 返回项目列表</button>
-        <h2 style={{ fontSize: "var(--text-h2)" }}>{project.name}</h2>
+      <aside className="ws-rail" aria-label="对话">
+        <button type="button" className="btn-text on-dark" onClick={onBack}>← 全部应用</button>
+        <h2 className="rail-title">{project.name}</h2>
+        <p className="rail-status">{statusSentence(status)}</p>
 
-        <div className="agent-group" aria-label="智能体团队">
+        <div className="agent-group" aria-label="为你工作的团队">
           {AGENTS.map((a) => (
-            <span key={a.key} className={`agent-chip${leadAgent === a.key ? " lead" : ""}`} title={`${a.name} · ${a.role}`}>
-              <span className="avatar">{a.name[0]}</span>
-              <span className="small">{a.name}</span>
+            <span key={a.key} className={`agent-chip${leadKey === a.key ? " lead" : ""}`}>
+              <Avatar agentKey={a.key} size={24} />
+              <span>{a.name}</span>
+              <span className="agent-role">{a.role}</span>
+              {leadKey === a.key && <span className="lead-tag">带头</span>}
             </span>
           ))}
-          <span className="small muted">QA 于验证阶段判定</span>
         </div>
 
-        <div className="label">生成阶段</div>
+        <div className="rail-label">做到哪一步了</div>
         <ol className="stage-scale">
-          {STAGES.map((s, i) => (
-            <li key={s.key} className={i === curStage ? "active" : i < curStage || status === "succeeded" ? "done" : undefined}>
-              <span className="mono">{String(i + 1).padStart(2, "0")}</span>
-              <span>{s.label}</span>
-              {i === curStage && status ? <span className="small muted"> · {status}</span> : null}
-            </li>
-          ))}
+          {STAGES.map((s, i) => {
+            const state = status === "succeeded" || status === "succeeded_with_issues" || i < curStage
+              ? "done" : i === curStage ? "active" : "todo";
+            return (
+              <li key={s.key} className={`stage-${state}`}>
+                <span className="stage-dot" aria-hidden="true">{state === "done" ? "✓" : ""}</span>
+                <span>{s.label}</span>
+              </li>
+            );
+          })}
         </ol>
 
-        <div className="label">对话</div>
+        <div className="rail-label">对话</div>
         <div className="msg-list">
-          {messages.map((m) => (
-            <div key={m.id} className={`msg ${m.role}`}>
-              <span className="small muted">{m.role === "user" ? "我" : m.agent ?? m.role}</span>
-              <p>{m.content}</p>
-            </div>
-          ))}
-          {messages.length === 0 && <p className="muted small">暂无对话。在下方输入一句话需求开始生成。</p>}
+          {messages.map((m) => {
+            const info = agentInfo(m.agent);
+            return (
+              <div key={m.id} className={`msg ${m.role}`}>
+                {m.role !== "user" && info && (
+                  <div className="msg-head">
+                    <Avatar agentKey={m.agent} size={22} />
+                    <span>{info.name}</span>
+                    <span className="msg-role">{info.role}</span>
+                  </div>
+                )}
+                {m.role === "user" && <div className="msg-head mine"><span>我</span></div>}
+                <p>{m.role === "user" ? m.content : humanizeMessage(m.content)}</p>
+              </div>
+            );
+          })}
+          {messages.length === 0 && <p className="rail-hint">还没有对话。在下面说一句话, 就可以开始做应用了。</p>}
         </div>
 
         {inClarify && activeRun && (
           <div className="clarify-box">
-            <div className="label">澄清回合</div>
+            <div className="clarify-title">Mike 想先问你一下</div>
             <input
               value={answerText}
               onChange={(e) => setAnswerText(e.target.value)}
-              placeholder="回复澄清问题, 或直接跳过"
-              aria-label="澄清回答"
+              placeholder="把你的想法写在这里"
+              aria-label="回答问题"
             />
             <div className="row-gap">
-              <button type="button" className="primary" disabled={busy} onClick={() => void answer(false)}>回答并继续</button>
-              <button type="button" disabled={busy} onClick={() => void answer(true)}>跳过</button>
+              <button type="button" className="primary" disabled={busy} onClick={() => void answer(false)}>回答, 继续</button>
+              <button type="button" className="btn-text" disabled={busy} onClick={() => void answer(true)}>跳过这一步</button>
             </div>
           </div>
         )}
 
         <form onSubmit={submitRequirement} className="req-form">
           <div className="mention-wrap">
-            <input
-              placeholder="例如：做一个待办事项应用（可 @Bob 指定本轮主导）"
+            <textarea
+              placeholder="例如: 做一个记账本, 能记下每天花了多少钱"
               value={requirement}
               onChange={(e) => onRequirementChange(e.target.value)}
-              aria-label="需求输入"
+              aria-label="说出你想做的应用"
+              rows={3}
             />
             {mentionQuery !== null && (
-              <ul className="mention-popup" aria-label="指定主导智能体">
-                {AGENTS.filter((a) => a.name.toLowerCase().startsWith(mentionQuery.toLowerCase())).map((a) => (
+              <ul className="mention-popup" aria-label="指定这一轮由谁带头">
+                {AGENTS.filter((a) => a.key !== "qa" && a.name.toLowerCase().startsWith(mentionQuery.toLowerCase())).map((a) => (
                   <li key={a.key}>
                     <button type="button" onClick={() => pickMention(a.key)}>
-                      <span className="avatar">{a.name[0]}</span> @{a.name}
-                      <span className="muted small"> · {a.role}（本轮主导）</span>
+                      <Avatar agentKey={a.key} size={22} /> @{a.name}
+                      <span className="muted small"> · {a.role}（这一轮由他带头）</span>
                     </button>
                   </li>
                 ))}
-                {AGENTS.every((a) => !a.name.toLowerCase().startsWith(mentionQuery.toLowerCase())) && (
-                  <li className="small muted">无匹配的智能体</li>
+                {AGENTS.every((a) => a.key === "qa" || !a.name.toLowerCase().startsWith(mentionQuery.toLowerCase())) && (
+                  <li className="small muted">没有找到这位成员</li>
                 )}
               </ul>
             )}
           </div>
           {chosenLead && (
-            <div className="row-gap small">
+            <div className="row-gap small on-dark-row">
               <span className="agent-chip lead">
-                <span className="avatar">{(AGENTS.find((a) => a.key === chosenLead)?.name ?? "?")[0]}</span>
-                <span>本轮主导: {AGENTS.find((a) => a.key === chosenLead)?.name}</span>
+                <Avatar agentKey={chosenLead} size={22} />
+                <span>这一轮由 {agentInfo(chosenLead)?.name} 带头</span>
               </span>
-              <button type="button" onClick={() => setChosenLead(null)}>取消指定</button>
+              <button type="button" className="btn-text on-dark" onClick={() => setChosenLead(null)}>取消</button>
             </div>
           )}
-          <div className="row-gap small">
-            <label>
-              模型档位{" "}
-              <select aria-label="模型档位" defaultValue="standard">
-                <option value="standard">标准档（当前实现）</option>
-              </select>
-            </label>
-            <label>
-              <input type="checkbox" checked={autoApprove} onChange={(e) => setAutoApprove(e.target.checked)} />{" "}
-              自动确认计划
-            </label>
-          </div>
-          <div className="row-gap">
-            <button className="primary" type="submit" disabled={busy || !requirement.trim()}>开始生成</button>
-            {activeRun && !TERMINAL.includes(activeRun.status) && (
-              <button type="button" disabled={busy} onClick={() => void stop()}>停止</button>
-            )}
-          </div>
+          <label className="switch-row">
+            <input type="checkbox" checked={autoApprove} onChange={(e) => setAutoApprove(e.target.checked)} />
+            <span>计划写好后自动开始, 不用等我确认</span>
+          </label>
+          <button className="primary btn-lg btn-block" type="submit" disabled={busy || !requirement.trim()}>
+            {runActive ? "再提一个新要求" : "开始生成"} →
+          </button>
+          {runActive && (
+            <button type="button" className="btn-text on-dark" disabled={busy} onClick={() => void stop()}>停下来</button>
+          )}
         </form>
         <div className="example-row">
           {EXAMPLES.map((x) => (
-            <button key={x} type="button" className="chip" onClick={() => setRequirement(x)}>{x}</button>
+            <button key={x} type="button" className="chip on-dark-chip" disabled={busy}
+              onClick={() => void startRun(x)}>{x}</button>
           ))}
         </div>
 
-        <div className="label" style={{ marginTop: "var(--space-4)" }}>参考文件</div>
+        <div className="rail-label" style={{ marginTop: "var(--space-4)" }}>参考文件（可选）</div>
         <input
           type="file"
           accept=".png,.jpg,.md,.txt,.csv"
           aria-label="上传参考文件"
+          className="file-input"
           onChange={(e) => {
             const f = e.target.files?.[0];
             if (f) void upload(f);
@@ -377,169 +382,238 @@ export function WorkspacePage({
         />
         <ul className="file-list small">
           {files.map((f) => (
-            <li key={f.id}>{f.name} · {f.sizeBytes} B</li>
+            <li key={f.id}>{f.name} · {f.sizeBytes < 1024 ? `${f.sizeBytes} B` : `${(f.sizeBytes / 1024).toFixed(1)} KB`}</li>
           ))}
         </ul>
         {error && <div className="error-text" role="alert">{error}</div>}
       </aside>
 
-      <main className="ws-col" aria-label="计划确认与时间线">
-        <div className="label" style={{ marginBottom: "var(--space-3)" }}>计划确认面</div>
-        {(prdArtifact || specArtifact) ? (
-          <div className="plan-panel">
-            <section>
-              <h3>PRD 摘要 {prdArtifact ? "" : "(待生成)"}</h3>
-              {prdArtifact ? (
-                <p className="small">
-                  {String((prdArtifact.content as PrdShape).title ?? "")} — {String((prdArtifact.content as PrdShape).summary ?? "")}
-                </p>
-              ) : <p className="small muted">PRD 确认后生成 Spec。</p>}
-            </section>
-            <section>
-              <h3>Spec 摘要 {specArtifact ? "" : "(待生成)"}</h3>
-              {specArtifact ? (
-                <p className="small">
-                  {String((specArtifact.content as SpecShape).core?.appName ?? "")} · 实体{" "}
-                  {String((specArtifact.content as SpecShape).core?.entity?.label ?? "")} ·{" "}
-                  {((specArtifact.content as SpecShape).core?.entity?.fields ?? []).length} 字段
-                </p>
-              ) : <p className="small muted">尚未生成。</p>}
-            </section>
-            {pendingApproval && (
-              <div className="approval-actions">
-                <p className="small">
-                  待确认: {pendingApproval.kind === "prd" ? "PRD" : "Spec"}
-                  {pendingApproval.deadlineAt ? ` · 截止 ${new Date(pendingApproval.deadlineAt).toLocaleTimeString()}` : ""}
-                </p>
-                <div className="row-gap">
-                  <button type="button" className="primary" disabled={busy} onClick={() => void decide("approve")}>确认放行</button>
-                  <button type="button" disabled={busy} onClick={() => void decide("reject", pendingApproval.kind === "spec" ? "spec" : "prd")}>驳回本项</button>
-                  {pendingApproval.kind === "spec" && prdArtifact && (
-                    <button type="button" disabled={busy} onClick={() => void decide("reject", "prd")}>驳回 PRD</button>
-                  )}
-                </div>
-              </div>
-            )}
-          </div>
-        ) : (
-          <p className="muted small">提交需求后, PRD 与 Spec 摘要将在此同屏呈现, 一次确认放行, 可分项驳回。</p>
-        )}
-
-        <div className="label" style={{ margin: "var(--space-4) 0 var(--space-2)" }}>时间线</div>
+      <main className="ws-main" aria-label="进度">
+        <h2 className="status-headline">{statusSentence(status)}</h2>
         {activeRun && (
-          <p className="small muted" style={{ margin: "0 0 var(--space-2)" }}>
-            本轮主导: {AGENTS.find((a) => a.key === activeRun.leadAgent)?.name ?? activeRun.leadAgent}
-            {activeRun.leadAgent === "mike" ? "（默认路由）" : "（@ 指定）"}
+          <p className="small muted" style={{ margin: "0 0 var(--space-4)" }}>
+            这一轮由 {agentInfo(leadKey)?.name ?? "Mike"} 带头
+            {leadKey && leadKey !== "mike" ? "（你指定的）" : ""}
           </p>
         )}
-        <ul className="timeline small">
-          {events.map((e) => (
-            <li key={e.seq}>
-              <span className="mono muted">#{e.seq}</span> {e.type}
-              {e.agent ? <span className="muted"> · {e.agent}</span> : null}
+
+        {pendingApproval && (
+          <section className="approval-card" aria-label="请你确认">
+            <div className="approval-eyebrow">请你确认</div>
+            <h3>{pendingApproval.kind === "prd" ? "产品计划" : pendingApproval.kind === "spec" ? "搭建方案" : "一处改动"}</h3>
+            {pendingApproval.kind === "prd" && prd && (
+              <p className="approval-body">{prd.title} — {prd.summary}</p>
+            )}
+            {pendingApproval.kind === "spec" && spec && (
+              <p className="approval-body">
+                {spec.core?.appName}：会记录「{spec.core?.entity?.label}」的 {specFields.length} 项信息
+                {specFields.length > 0 && (
+                  <span className="field-chips">
+                    {specFields.map((f, i) => <span key={i} className="field-chip">{f.label ?? f.key}</span>)}
+                  </span>
+                )}
+              </p>
+            )}
+            {pendingApproval.deadlineAt && (
+              <p className="small muted">请在 {new Date(pendingApproval.deadlineAt).toLocaleTimeString()} 前确认</p>
+            )}
+            <button type="button" className="primary btn-lg btn-block" disabled={busy} onClick={() => void decide("approve")}>
+              确认, 开始搭建
+            </button>
+            <div className="row-gap approval-secondary">
+              <button type="button" className="btn-text" disabled={busy}
+                onClick={() => void decide("reject", pendingApproval.kind === "spec" ? "spec" : "prd")}>
+                这份不对, 重写
+              </button>
+              {pendingApproval.kind === "spec" && prdArtifact && (
+                <button type="button" className="btn-text" disabled={busy} onClick={() => void decide("reject", "prd")}>
+                  计划也要改
+                </button>
+              )}
+            </div>
+          </section>
+        )}
+
+        {!pendingApproval && (prdArtifact || specArtifact) && (
+          <section className="plan-card" aria-label="计划和方案">
+            <div className="plan-block">
+              <div className="plan-label">产品计划</div>
+              {prd
+                ? <p>{prd.title} — {prd.summary}</p>
+                : <p className="muted">还没有写好。</p>}
+            </div>
+            <div className="plan-block">
+              <div className="plan-label">搭建方案</div>
+              {spec
+                ? (
+                  <p>
+                    {spec.core?.appName}：会记录「{spec.core?.entity?.label}」的 {specFields.length} 项信息
+                    {specFields.length > 0 && (
+                      <span className="field-chips">
+                        {specFields.map((f, i) => <span key={i} className="field-chip">{f.label ?? f.key}</span>)}
+                      </span>
+                    )}
+                  </p>
+                )
+                : <p className="muted">计划确认后, 方案会写在这里。</p>}
+            </div>
+          </section>
+        )}
+
+        {!pendingApproval && !prdArtifact && !specArtifact && (
+          <section className="plan-card plan-empty">
+            <p>在左边说一句话, 这里会一步步告诉你做到哪了。</p>
+            <p className="small muted">先写计划给你确认, 确认后才动手搭建, 不会自作主张。</p>
+          </section>
+        )}
+
+        <div className="section-label">进度</div>
+        <ul className="timeline">
+          {timeline.map((t) => (
+            <li key={t.seq} className="tl-entry">
+              <span className="tl-avatar">
+                {t.agent
+                  ? <Avatar agentKey={t.agent} size={26} />
+                  : <span className={`tl-state state-${t.state}`} aria-hidden="true">
+                      {t.state === "done" ? "✓" : t.state === "failed" ? "✕" : t.state === "waiting" ? "!" : "•"}
+                    </span>}
+              </span>
+              <span className="tl-text">
+                {t.agent && <span className={`tl-state state-${t.state}`} aria-hidden="true">
+                  {t.state === "doing" ? <span className="spinner" /> : t.state === "done" ? "✓" : t.state === "failed" ? "✕" : t.state === "waiting" ? "!" : "•"}
+                </span>}
+                {t.text}
+              </span>
+              <span className="tl-time">{relativeTime(t.ts)}</span>
             </li>
           ))}
-          {events.length === 0 && <li className="muted">暂无事件。</li>}
+          {timeline.length === 0 && <li className="muted">还没有开始。说一句话, 进度会出现在这里。</li>}
         </ul>
       </main>
 
-      <aside className="ws-col" aria-label="预览与版本">
-        <div className="row-gap" role="tablist" aria-label="右栏页签">
-          <button type="button" className={tab === "preview" ? "primary" : ""} onClick={() => setTab("preview")}>预览</button>
-          <button type="button" className={tab === "console" ? "primary" : ""} onClick={() => setTab("console")}>Console</button>
-          <button type="button" className={tab === "version" ? "primary" : ""} onClick={() => setTab("version")}>版本</button>
+      <aside className="ws-side" aria-label="预览和版本">
+        <div className="tabs" role="tablist" aria-label="右栏页签">
+          <button type="button" role="tab" aria-selected={tab === "preview"} className={tab === "preview" ? "tab active" : "tab"} onClick={() => setTab("preview")}>预览</button>
+          <button type="button" role="tab" aria-selected={tab === "version"} className={tab === "version" ? "tab active" : "tab"} onClick={() => setTab("version")}>版本</button>
+          <button type="button" role="tab" aria-selected={tab === "records"} className={tab === "records" ? "tab active" : "tab"} onClick={() => setTab("records")}>详细记录</button>
         </div>
 
         {tab === "preview" && (
           <div>
-            <div className="row-gap small" style={{ margin: "var(--space-3) 0" }}>
-              <span className="muted">设备</span>
+            <div className="row-gap small device-row">
+              <span className="muted">看多大屏幕</span>
               {(["desktop", "tablet", "mobile"] as const).map((d) => (
-                <button key={d} type="button" className={device === d ? "primary" : ""} onClick={() => setDevice(d)}>
-                  {d === "desktop" ? "桌面" : d === "tablet" ? "平板" : "手机"}
+                <button key={d} type="button" className={device === d ? "seg active" : "seg"} onClick={() => setDevice(d)}>
+                  {d === "desktop" ? "电脑" : d === "tablet" ? "平板" : "手机"}
                 </button>
               ))}
+            </div>
+            <div className="device-frame" data-device={device}>
+              <div className="device-notch" aria-hidden="true" />
+              {previewUrl
+                ? <iframe title="应用预览" src={previewUrl} />
+                : <div className="device-empty">做好后, 应用会出现在这里, 可以直接点着试用</div>}
+            </div>
+            <div className="row-gap preview-foot">
+              <span className="small muted">现在的状态：{previewStatusWord(detail?.preview.status)}</span>
               {previewUrl && (
-                <button type="button" onClick={() => void api.restartSandbox(project.id).then(() => refresh())}>重启预览</button>
+                <button type="button" className="btn-text" onClick={() => void api.restartSandbox(project.id).then(() => refresh())}>
+                  重新打开预览
+                </button>
               )}
             </div>
-            {previewUrl ? (
-              <div className="ws-preview-frame" data-device={device}>
-                <iframe title="应用预览" src={previewUrl} />
-              </div>
-            ) : (
-              <div className="ws-preview">生成后在此实时预览</div>
-            )}
-            {detail?.preview.status && <p className="small muted">沙箱状态: {detail.preview.status}</p>}
           </div>
-        )}
-
-        {tab === "console" && (
-          <pre className="console-box small">{logs.length ? logs.join("\n") : "暂无运行时输出。"}</pre>
         )}
 
         {tab === "version" && (
           <div>
-            {detail && detail.versions.length > 0 ? (
-              <>
-                {detail.versions.map((v) => (
-                  <div key={v.no} className="version-card">
-                    <h3>版本 {v.no}{detail.latestVersionNo === v.no ? "（当前）" : ""}</h3>
-                    <p className="small">{v.summary}</p>
-                    <dl className="small">
-                      <dt>Git 分支</dt><dd className="mono">{v.branch ?? "—"}</dd>
-                      <dt>提交</dt><dd className="mono">{v.commitSha.slice(0, 8)}</dd>
-                      <dt>测试结果</dt>
-                      <dd>{v.testResult ? JSON.stringify(v.testResult) : "—"}</dd>
-                      <dt>预览链接</dt>
-                      <dd>{v.previewUrl ? <a href={v.previewUrl} target="_blank" rel="noreferrer">{v.previewUrl}</a> : "—"}</dd>
-                      <dt>对话锚点</dt>
-                      <dd>{v.anchorMessageId ? "已记录（回滚后可从此继续迭代）" : "—"}</dd>
-                    </dl>
-                    {detail.latestVersionNo !== v.no && (
-                      <button type="button" disabled={busy} onClick={() => void rollback(v.no)}>
-                        回滚到此版本（仅代码，数据不变）
-                      </button>
-                    )}
-                  </div>
-                ))}
-                <div className="label" style={{ marginTop: "var(--space-4)" }}>发布</div>
-                {detail.publish ? (
+            <div className="section-label">发布</div>
+            {detail?.publish ? (
+              <div className="publish-live">
+                <span className="live-badge" aria-hidden="true">✓</span>
+                <div>
+                  <div className="live-title">已经发布成功</div>
                   <p className="small">
-                    已发布版本 {detail.publish.versionNo}：
+                    第 {detail.publish.versionNo} 版：
                     {detail.publish.url
-                      ? <a href={detail.publish.url} target="_blank" rel="noreferrer">{detail.publish.url}</a>
-                      : "（无地址）"}
+                      ? <a href={detail.publish.url} target="_blank" rel="noreferrer">打开应用</a>
+                      : "（没有地址）"}
                     <span className="muted"> · {new Date(detail.publish.publishedAt).toLocaleString()}</span>
                   </p>
-                ) : (
-                  <p className="small muted">尚未发布。发布前会先做安全扫描。</p>
-                )}
-                <button type="button" className="primary" disabled={busy} onClick={() => void publish(false)}>
-                  发布当前版本
-                </button>
-                {publishBlocked && (
-                  <div className="error-text" role="alert" style={{ marginTop: "var(--space-3)" }}>
-                    <p>安全扫描拦下版本 {publishBlocked.versionNo} 的发布，发现 {publishBlocked.findings.length} 项：</p>
-                    <ul className="small">
-                      {publishBlocked.findings.map((f, i) => (
-                        <li key={i} className="mono">{f.file} · {f.rule} · {f.snippet}</li>
-                      ))}
-                    </ul>
-                    <div className="row-gap">
-                      <button type="button" disabled={busy} onClick={() => void publish(false)}>
-                        已处理问题，重新扫描发布（Resolve All）
-                      </button>
-                      <button type="button" disabled={busy} onClick={() => void publish(true)}>
-                        仍要发布（Publish Anyway，留痕）
-                      </button>
-                    </div>
-                  </div>
-                )}
-              </>
+                </div>
+              </div>
             ) : (
-              <p className="muted small">暂无版本。生成交付后在此呈现版本卡（描述 / 分支 / 测试结果 / 预览链接）。</p>
+              <>
+                <p className="small muted">发布前会先做一次安全检查, 通过了才能发布。</p>
+                <button type="button" className={pendingApproval ? "btn-secondary" : "primary"} disabled={busy || !detail?.latestVersionNo}
+                  onClick={() => void publish(false)}>
+                  发布应用
+                </button>
+              </>
             )}
+            {publishBlocked && (
+              <div className="publish-blocked" role="alert">
+                <p>发布前检查发现 {publishBlocked.findings.length} 处需要注意的地方, 先拦下了第 {publishBlocked.versionNo} 版的发布：</p>
+                <ul className="small mono findings">
+                  {publishBlocked.findings.map((f, i) => (
+                    <li key={i}>{f.file} · {f.rule} · {f.snippet}</li>
+                  ))}
+                </ul>
+                <div className="row-gap">
+                  <button type="button" className="btn-secondary" disabled={busy} onClick={() => void publish(false)}>
+                    我已处理, 重新检查
+                  </button>
+                  <button type="button" className="btn-text danger" disabled={busy} onClick={() => void publish(true)}>
+                    了解风险, 仍然发布
+                  </button>
+                </div>
+              </div>
+            )}
+
+            <div className="section-label" style={{ marginTop: "var(--space-6)" }}>全部版本</div>
+            {detail && detail.versions.length > 0 ? (
+              detail.versions.map((v) => {
+                const isLatest = detail.latestVersionNo === v.no;
+                return (
+                  <div key={v.no} className={`version-card${isLatest ? " latest" : ""}`}>
+                    <div className="version-head">
+                      <h3>第 {v.no} 版</h3>
+                      {isLatest && <span className="latest-badge">最新</span>}
+                    </div>
+                    <p className="small">{v.summary}</p>
+                    <p className="small muted">{versionCheckWord(v.testResult)} · {relativeTime(v.createdAt)}</p>
+                    <div className="row-gap">
+                      {v.previewUrl && <a className="btn-text linklike" href={v.previewUrl} target="_blank" rel="noreferrer">打开这一版</a>}
+                      {!isLatest && (
+                        <button type="button" className="btn-text" disabled={busy} onClick={() => void rollback(v.no)}>
+                          回到这一版
+                        </button>
+                      )}
+                    </div>
+                    {!isLatest && <p className="small muted">回到旧版本不会删掉你填过的内容。</p>}
+                  </div>
+                );
+              })
+            ) : (
+              <p className="muted small">还没有版本。做好后, 每一版都会存放在这里, 随时可以回到任何一版。</p>
+            )}
+          </div>
+        )}
+
+        {tab === "records" && (
+          <div>
+            <p className="small muted">这里是给懂技术的人看的原始记录, 平时不用看。</p>
+            <div className="section-label">原始事件</div>
+            <ul className="raw-events mono small">
+              {events.map((e) => (
+                <li key={e.seq}>
+                  #{e.seq} {e.type}{e.agent ? ` · ${e.agent}` : ""} · {new Date(e.ts).toLocaleTimeString()}
+                </li>
+              ))}
+              {events.length === 0 && <li className="muted">暂无记录。</li>}
+            </ul>
+            <div className="section-label">运行输出</div>
+            <pre className="console-box small">{logs.length ? logs.join("\n") : "暂无运行输出。"}</pre>
           </div>
         )}
       </aside>
