@@ -88,3 +88,63 @@ stopRequested/stepCounts/usageByRun) 变成跨类传递, 耦合反升。探针�
 
 (施工完成后回填: Integrate / Use / Extend / Develop / Maintain 五轴
 证据状态, 无证据标 UNOBSERVED。)
+
+## 验收节 (本轮实测结果, 与条文要求分开)
+
+### 施工结果
+
+F-1..F-9 全部落地, 逐项一 commit (43835b2 审计表 / 694c9a2 F-1 /
+ead2266 F-2 / 7a25fcf F-3 / d254b0a F-4 / d6c6e49 F-5 / 6db91a7 F-6 /
+b12f2d6 F-7 / 70726af F-8 / d4e7307 F-9)。性质分布: 纯重构 6 项
+(F-1/F-3/F-4/F-5/F-6/F-7)、行为变更 1 项 (F-2 配置校验补齐)、
+契约收紧 1 项 (F-9)、新增适应度测试 1 项 (F-8); 重构与行为变更
+未混提交。
+
+### 机器门与回归 (实测原文口径)
+
+- code_design_lint.py: 对本轮全部 13 个改动文件执行, 退出码 0 —
+  但该工具只覆盖 Python, 13 个 TS 文件全部 SKIP (0 files checked),
+  此结果不构成对 TS 代码的设计校验, 如实记录; 本仓实际机器门为
+  tsc strict + arch.fitness + 测试套件三者。
+- typecheck: shared / server / web 三面包全部 exit 0。
+- 全量回归: 基线 11 套件逐套 exit 0 (integration / codegen.snapshot /
+  provider.contract / qa.synth / scan.unit / page.render / pool.unit /
+  e2e / e2e-p2 / e2e-p3 + runner.gaps), 基线 256 项保绿零红;
+  新增 2 套件 settings.unit 12 项、arch.fitness 8 项全绿, 合计
+  276 项。arch.fitness 另做反例自检: 注入违规 import 后 R3 转红、
+  删除后恢复全绿 (能抓, 非恒绿摆设)。
+- runner.gaps 首跑红的分类 (C2 基线对照纪律): 该套件在自举阶段
+  pg_ctl 起不来 — 其写死端口 55437 被另一条工作线的基准集群
+  (/tmp/atoms-pg-data-bench, 非本线进程) 占用, 0 项检查执行即崩,
+  属环境面共享验证面撞车, 非代码回归 (本轮改动不触端口与该套件)。
+  未杀他线进程、未改仓库内测试; 改在 /tmp 隔离副本中把该套件的
+  PG/HTTP 端口平移后原样复跑: RUNNER GAPS ALL GREEN, exit 0。
+  仓库本体测试文件未为此改动一字。
+
+### 五方便验收 (逐轴证据状态)
+
+- Integrate 接入: VERIFIED (套件面) — integration 套件经 README
+  金路 (迁移 -> 起服务 -> 真实 HTTP) 全程实跑通过; README 测试
+  清单本轮补齐到与实际套件集一致。真人首试 UNOBSERVED。
+- Use 使用: VERIFIED (结构面) — 命名与落点由 arch.fitness R1-R6
+  机器钉住, 角色后缀经审计表逐项核过 (Repo/Service/Provider/
+  Port/Settings); 真人「猜落点」试验 UNOBSERVED。
+- Extend 扩展: VERIFIED (结构面) — 供应商扩展面为注册表一行 +
+  一个适配器文件, 本轮 F-3/F-9 对 runner 的供应商使用面零改动
+  (F-9 只动端口定义与 runner 内一处调用形态); 本轮未做新增
+  供应商的实作演练, 该演练面 UNOBSERVED。
+- Develop 开发: VERIFIED — runner.gaps 以替身 Provider 直接构造
+  RunnerService 驱动; qa.synth / page.render / settings.unit /
+  arch.fitness / pool.unit 均不启动框架即跑, 本轮全部实跑通过。
+- Maintain 维护: VERIFIED — F-5 抽取 (runner 1102 -> 991 行,
+  探针独立成 118 行模块) 与 F-3 双面委托均为 impl-only 变更,
+  共享契约未动 (F-9 除外, 已单列为契约收紧), 变更后全量回归
+  276 项全绿即该轴证据。
+
+### 诚实边界
+
+- CS-S7 (Fake 未跑同一契约套件) 按取舍登记未修, 触发器已写明。
+- CS-H1 的 formatter 缺位以 ADR D-2 登记偏离, 未硬改。
+- e2e.fastcode (真实付费 2 例) 本轮未重跑: 本轮改动不触供应商
+  请求面 (F-3 只改模型解析委托, provider.contract 已以 stub
+  复跑全绿), 沿用 G-15 既有实测证据。

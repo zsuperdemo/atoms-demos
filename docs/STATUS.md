@@ -164,3 +164,23 @@ docs/code-audit/GAP-INVENTORY.md):
   server/web 双 typecheck 0。
 - 不做/待用户: G-19 (N13/N14/N15) 用户已裁决不做; G-20 项目
   链接 (部署点选未回复) 与自我介绍视频 (须用户本人录制)。
+
+## codespecs 架构打磨轮 (2026-12-15, HEAD 见 git log)
+
+- 审计: docs/code-audit/CODESPECS-REVIEW.md — 按 codespecs 道 17 条
+  与文法 13 句式逐项核, HARD 5 / SCORED 8 / ADVISORY 8; 偏离登记
+  D-1 (错误代数 throw AppError 口径) 与 D-2 (formatter 未进构建)。
+- 已修 9 项 (逐项一 commit, 重构与行为变更分开): PATH 经 Settings
+  单点捕获; 配置校验补齐 (端口段交叉校验 + 角色模型超长点名,
+  新增 settings.unit 12 项); 角色模型解析单点真源; runner step
+  类型逃逸 (as never) 清除; QA 三探针抽独立模块 (runner
+  1102 -> 991 行); 日志单点 lib/log.ts; codegen 死条件清除;
+  draftIterationPrd 端口改必填; 架构适应度套件 arch.fitness
+  8 项落地 (依赖方向 + env/日志单点, 反例自检可红)。
+- 回归: 基线 256 项保绿 + 新增 20 项 = 276 项全绿; 三面包
+  typecheck 0。runner.gaps 首跑因他线基准集群占用其写死端口
+  55437 在自举阶段崩 (0 项执行, 环境面撞车非回归), 已在隔离
+  副本平移端口原样复跑全绿, 仓库测试文件未动。
+- 机器门注记: code_design_lint.py 只覆盖 Python, 对本仓 TS 文件
+  全部 SKIP (退出码 0 但 0 文件受检); 实际机器门为 tsc strict +
+  arch.fitness + 测试套件。
