@@ -66,6 +66,10 @@ async function collectAppFiles(
           continue;
         }
         out.push({ path: path.relative(appDir, full), content });
+      } else if (e.isSymbolicLink()) {
+        // 符号链接显式登记缺口 (全链路梳理 A-06): Dirent 对链接两类皆假,
+        // 旧实现无声消失, 与本函数 fail-closed 口径不符 — 不跟随、不静默。
+        incomplete.push(`符号链接未扫描: ${path.relative(appDir, full)}`);
       }
     }
   }

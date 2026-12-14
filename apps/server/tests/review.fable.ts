@@ -8,7 +8,7 @@
 import { createServer, type Server } from "node:http";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { mkdtemp, readFile, writeFile, mkdir, rm, stat, utimes } from "node:fs/promises";
+import { mkdtemp, readFile, writeFile, mkdir, rm, stat, symlink, utimes } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { AppError, prdSchema, specSchema, type Prd, type RunDTO, type Spec } from "@atoms/shared";
@@ -38,6 +38,7 @@ import { bootSuite } from "./harness.js";
 import { appTokenFor } from "../src/lib/app-token.js";
 import { DeterministicQaJudge } from "../src/agents/qa.js";
 import { loadSettings } from "../src/config/settings.js";
+import { isDbUnavailableError } from "../src/http/app.js";
 
 const execFileP = promisify(execFile);
 let failures = 0;
@@ -967,6 +968,16 @@ async function sectionScanPublish(): Promise<void> {
     check("F4-3 取证不完整时 confirmAnyway 仍拦截",
       blocked.status === "blocked" && blocked.findings.some((f) => f.rule === "scan-incomplete"),
       JSON.stringify(blocked.findings.map((f) => f.rule)));
+    // A-06 (全链路梳理): 符号链接不得静默跳过 — 显式记 scan-incomplete
+    await rm(path.join(appDir, "big.js"), { force: true });
+    const target = path.join(wd, "target.txt");
+    await writeFile(target, "linked-content", "utf8");
+    await symlink(target, path.join(appDir, "link.js"));
+    const linkBlocked = await pub.publish("proj", { confirmAnyway: true });
+    check("A-06 符号链接显式登记为取证缺口并拦截",
+      linkBlocked.status === "blocked" &&
+        linkBlocked.findings.some((f) => f.rule === "scan-incomplete" && f.snippet.includes("符号链接")),
+      JSON.stringify(linkBlocked.findings.map((f) => f.snippet)));
     await rm(wd, { recursive: true, force: true });
   }
 }
@@ -1128,6 +1139,17 @@ async function sectionSettingsAuth(): Promise<void> {
 // ---------- H8 HTTP 边界 (真实服务) ----------
 async function sectionHttp(): Promise<void> {
   console.log("== H8 HTTP 边界 ==");
+  // A-03 (全链路梳理): DB 不可用错误识别 — PG 连接类落 DB_UNAVAILABLE,
+  // 一般错误不误判 (onError 据此分 503/500)。
+  {
+    const pgErr = (code: string) => Object.assign(new Error("pg failure"), { code });
+    check("A-03 SQLSTATE 08xxx 识别为 DB 不可用", isDbUnavailableError(pgErr("08006")));
+    check("A-03 SQLSTATE 53300/57P01 识别为 DB 不可用",
+      isDbUnavailableError(pgErr("53300")) && isDbUnavailableError(pgErr("57P01")));
+    check("A-03 ECONNREFUSED 识别为 DB 不可用", isDbUnavailableError(pgErr("ECONNREFUSED")));
+    check("A-03 一般错误不误判为 DB 不可用",
+      !isDbUnavailableError(new Error("boom")) && !isDbUnavailableError(pgErr("23505")) && !isDbUnavailableError("x"));
+  }
   const suite = await bootSuite({
     pgPort: 55461, dataDir: "/tmp/atoms-pgdata-review-http", httpPort: 18099,
     dbName: "atoms_review_http", projectsDir: "/tmp/atoms-projects-review-http",

@@ -46,6 +46,18 @@ export interface AppEnv {
 
 export type AppContext = Context<AppEnv>;
 
+/** PG 连接类错误识别 (A-03): SQLSTATE 08xxx (连接异常) / 53300 (连接
+ * 数超限) / 57P01 (管理员关停), Node 连接 errno, pg 连接终止文案。 */
+export function isDbUnavailableError(e: unknown): boolean {
+  if (!(e instanceof Error)) return false;
+  const code = (e as { code?: unknown }).code;
+  if (typeof code === "string") {
+    if (code.startsWith("08") || code === "53300" || code === "57P01") return true;
+    if (["ECONNREFUSED", "ECONNRESET", "ETIMEDOUT", "EPIPE", "ENOTFOUND"].includes(code)) return true;
+  }
+  return /Connection terminated|connection timeout|ECONNREFUSED/i.test(e.message);
+}
+
 export function createApp(deps: AppDeps) {
   const app = new Hono<AppEnv>();
   const { settings } = deps;
@@ -118,6 +130,15 @@ export function createApp(deps: AppDeps) {
         },
       };
       return c.json(body, e.status as never);
+    }
+    // DB 不可用翻译 (全链路梳理 A-03): PG 连接类错误 (SQLSTATE 08 连接
+    // 异常 / 53300 连接数 / 57P01 关停, 及 Node 连接 errno 与 pg 的连接
+    // 终止文案) 统一落 DB_UNAVAILABLE 503, 不与一般 500 混同, 监控可
+    // 按码识别 DB 面故障。其余未知错误仍落 INTERNAL。
+    if (isDbUnavailableError(e)) {
+      logError(requestId, "db-unavailable", e);
+      const body: ErrorBody = { error: { code: "DB_UNAVAILABLE", message: "数据库暂时不可用, 请稍后重试", requestId } };
+      return c.json(body, 503);
     }
     logError(requestId, "unhandled", e);
     const body: ErrorBody = { error: { code: "INTERNAL", message: "内部错误", requestId } };

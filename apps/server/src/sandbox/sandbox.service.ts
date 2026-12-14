@@ -128,12 +128,16 @@ export class SubprocessSandboxDriver implements SandboxDriverPort {
     const prev = this.projectLocks.get(projectId) ?? Promise.resolve();
     let release!: () => void;
     const gate = new Promise<void>((r) => { release = r; });
-    this.projectLocks.set(projectId, prev.then(() => gate));
+    const chain = prev.then(() => gate);
+    this.projectLocks.set(projectId, chain);
     await prev;
     try {
       return await fn();
     } finally {
       release();
+      // 锁表条目回收 (全链路梳理 A-05): 本链仍是表中尾链时删除条目;
+      // 已有后来者接链时表中是后来者的链, 不误删 (与 bus 退订同形)。
+      if (this.projectLocks.get(projectId) === chain) this.projectLocks.delete(projectId);
     }
   }
 

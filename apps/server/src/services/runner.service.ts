@@ -14,6 +14,7 @@ import {
   type Prd,
   type RunDTO,
   type RunStatus,
+  RUN_TERMINAL_STATUSES,
   type Spec,
   type VersionDTO,
 } from "@atoms/shared";
@@ -370,7 +371,7 @@ export class RunnerService {
     if (!run) return;
     // 终态吸收 (审查 F1-1): 已终结的 run 不重复落 cancelled、不重复发
     // run.completed (迟到的 StopSignal 与并发收口在此失效)。
-    if (["succeeded", "succeeded_with_issues", "failed", "cancelled"].includes(run.status)) return;
+    if (RUN_TERMINAL_STATUSES.includes(run.status)) return;
     await this.deps.runs.setStatus(runId, "cancelled", { class: klass });
     await this.emit(run.projectId, runId, "run.status", null, { status: "cancelled", phase: "stopped" });
     await this.emit(run.projectId, runId, "run.completed", null, { status: "cancelled", phase: "stopped" });
@@ -452,7 +453,7 @@ export class RunnerService {
   async stop(runId: string): Promise<RunDTO> {
     const run = await this.deps.runs.get(runId);
     if (!run) throw new AppError("NOT_FOUND", "run 不存在");
-    if (["succeeded", "succeeded_with_issues", "failed", "cancelled"].includes(run.status)) {
+    if (RUN_TERMINAL_STATUSES.includes(run.status)) {
       throw new AppError("CONFLICT_VERSION", "run 已终结, 不可停止");
     }
     // 审查 F1-1: 有管线在跑 (含审批/澄清续跑段) 一律协作取消 — 先查
@@ -482,7 +483,7 @@ export class RunnerService {
     // 拦截, 不让遗留待决单复活已 cancelled/failed 的 run。
     const runBefore = await this.deps.runs.get(before.runId);
     if (!runBefore) throw new AppError("NOT_FOUND", "run 不存在");
-    if (["succeeded", "succeeded_with_issues", "failed", "cancelled"].includes(runBefore.status)) {
+    if (RUN_TERMINAL_STATUSES.includes(runBefore.status)) {
       throw new AppError("CONFLICT_VERSION", "run 已终结, 审批单不可再决策");
     }
     const decided = await this.deps.runs.decideApproval(approvalId, decision, feedback, false);
@@ -654,7 +655,7 @@ export class RunnerService {
     const run = await this.deps.runs.get(runId);
     // 终态吸收 (审查 F1-4): succeeded 同为吸收态 — 交付完成后的收尾异常
     // (消息/锚点/事件落账) 不许把已交付 run 改写为 failed。
-    if (!run || ["succeeded", "succeeded_with_issues", "failed", "cancelled"].includes(run.status)) return;
+    if (!run || RUN_TERMINAL_STATUSES.includes(run.status)) return;
     const error =
       e instanceof AppError
         ? { class: e.code, message: e.message }

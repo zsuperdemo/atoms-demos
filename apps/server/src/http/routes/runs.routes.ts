@@ -169,7 +169,7 @@ export function runRoutes(deps: AppDeps) {
   });
 
   // 参考文件上传 (N07): 类型白名单 + 大小上限在边界一处校验, 不合格直接拒绝不进生成链
-  const ALLOWED_EXTS = new Set(["png", "jpg", "md", "txt", "csv"]);
+  const ALLOWED_EXTS = new Set(["png", "jpg", "jpeg", "md", "txt", "csv"]);
   r.get("/projects/:id/files", async (c) => {
     const session = requireSession(c);
     const project = await projects.getOwned(session.user.id, c.req.param("id"));
@@ -194,7 +194,7 @@ export function runRoutes(deps: AppDeps) {
     const dotAt = file.name.lastIndexOf(".");
     const ext = dotAt > 0 ? file.name.slice(dotAt + 1).toLowerCase() : "";
     if (!ALLOWED_EXTS.has(ext)) {
-      throw new AppError("VALIDATION_FAILED", `文件类型不允许: .${ext} (仅 png/jpg/md/txt/csv)`);
+      throw new AppError("VALIDATION_FAILED", `文件类型不允许: .${ext} (仅 png/jpg/jpeg/md/txt/csv)`);
     }
     if (file.size > deps.settings.upload.maxFileBytes) {
       throw new AppError("VALIDATION_FAILED", `文件超过上限 ${deps.settings.upload.maxFileBytes} 字节`);
@@ -265,7 +265,15 @@ export function runRoutes(deps: AppDeps) {
         last = e.seq;
         void stream.writeSSE({ id: String(e.seq), event: e.type, data: JSON.stringify(e) }).catch(() => undefined);
       });
-      const backlog = await events.listAfter(project.id, last);
+      // 补发分页循环 (全链路梳理 A-01): listAfter 单页上限 500 条, 长项目
+      // 累计事件超 500 时旧实现只回最旧一页, 第 501 条至连接时刻的存量
+      // 事件两头落空。按 seq 续拉直至不足一页, 补发面才完整。
+      const backlog: EventEnvelope[] = [];
+      for (;;) {
+        const page = await events.listAfter(project.id, backlog.length ? backlog[backlog.length - 1]!.seq : last);
+        backlog.push(...page);
+        if (page.length < 500) break;
+      }
       for (const e of backlog) {
         last = e.seq;
         await stream.writeSSE({ id: String(e.seq), event: e.type, data: JSON.stringify(e) });

@@ -4,7 +4,7 @@ import type {
   ProjectDetailDTO, ProjectSummaryDTO, RunDTO, ScanFindingDTO,
 } from "@atoms/shared";
 import { EVENT_TYPES } from "@atoms/shared/events";
-import { LEAD_AGENTS } from "@atoms/shared";
+import { LEAD_AGENTS, RUN_TERMINAL_STATUSES } from "@atoms/shared";
 
 /** 可被 @ 指定的主导候选集 (entropy EG-04): 派生自 shared LEAD_AGENTS
  * 单点, 本页不再以「排除 qa」的反面口径自维护一份名单。 */
@@ -53,7 +53,8 @@ function CrossGlyph() {
 }
 
 const EXAMPLES = ["做一个待办清单应用", "做一个记账本应用", "做一个图书管理应用", "做一个留言板应用"];
-const TERMINAL = ["succeeded", "succeeded_with_issues", "failed", "cancelled"];
+/** 终态集合派生自 shared 单点真源 (全链路梳理 A-02), 本页不再自维护字面副本。 */
+const TERMINAL: readonly string[] = RUN_TERMINAL_STATUSES;
 
 interface PrdShape { title?: string; summary?: string }
 interface SpecShape {

@@ -1,5 +1,5 @@
 // P0 集成测试: 真实 PG + 真实 HTTP 打本地 server, 不 mock 自有代码。
-// 覆盖: 迁移实跑 / 游客会话 / 注册 / 登录 / CSRF / 项目空壳幂等 / 登出。
+// 覆盖: 迁移实跑 / 游客会话 / CSRF / 项目空壳幂等 / SSE 长补发 / 登出。
 // PG 供给 (LESSONS-GUARD D4): 本机以 root 运行, embedded-postgres 的 initdb 提权
 // 交接会秒退; 改手工建集群 —— 用 embedded-postgres 包自带的 PG 二进制, 以非 root
 // 系统用户 atomspg 跑 initdb/pg_ctl, server 与测试只经 DATABASE_URL 注入连接。
@@ -160,6 +160,74 @@ async function main() {
     const list = await fetch(`${BASE}/api/projects`, { headers: { cookie: anonCookie } });
     const listBody = (await list.json()) as { data: { items: unknown[] } };
     check("GET /api/projects lists 1 project", listBody.data.items.length === 1);
+
+    // SSE 长补发契约 (全链路梳理 A-01): 项目累计事件 >500 条时, 以
+    // after=0 重连须补发全部存量事件 — 旧实现单页 500 上限使第 501 条
+    // 起静默丢失。直插 620 条事件后读流计数, 须全量、无重复、达尾 seq。
+    {
+      const db = new pg.Pool({ connectionString: DB_URL });
+      const pid = p1.data.project.id;
+      await db.query(
+        `with upd as (update projects set event_seq = event_seq + 620 where id = $1 returning event_seq)
+         insert into events (project_id, seq, run_id, type, agent, data)
+         select $1, upd.event_seq - 620 + g, null, 'run.status', null, '{}'::jsonb
+           from upd, generate_series(1, 620) as g`,
+        [pid],
+      );
+      const seqRow = await db.query<{ event_seq: string }>(
+        "select event_seq from projects where id = $1", [pid]);
+      const lastSeq = Number(seqRow.rows[0]!.event_seq);
+      await db.end();
+      check("A-01 夹具事件已落库 (event_seq=620)", lastSeq === 620, `seq=${lastSeq}`);
+
+      const ctrl = new AbortController();
+      const resp = await fetch(`${BASE}/api/projects/${pid}/events?after=0`, {
+        headers: { cookie: anonCookie }, signal: ctrl.signal,
+      });
+      check("A-01 SSE 连接 200", resp.status === 200, `got ${resp.status}`);
+      const ids: number[] = [];
+      const reader = resp.body!.getReader();
+      const decoder = new TextDecoder();
+      let buf = "";
+      const deadline = Date.now() + 15_000;
+      try {
+        while (ids.length < 620 && Date.now() < deadline) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buf += decoder.decode(value, { stream: true });
+          let at: number;
+          while ((at = buf.indexOf("\n\n")) >= 0) {
+            const frame = buf.slice(0, at);
+            buf = buf.slice(at + 2);
+            const m = frame.match(/^id: (\d+)$/m);
+            if (m) ids.push(Number(m[1]));
+          }
+        }
+      } finally {
+        ctrl.abort();
+        await reader.cancel().catch(() => undefined);
+      }
+      check("A-01 >500 事件重连补发全量 (620 条)", ids.length === 620, `got ${ids.length}`);
+      check("A-01 补发无重复且达尾 seq",
+        new Set(ids).size === ids.length && Math.max(...ids) === 620,
+        `unique=${new Set(ids).size} max=${ids.length ? Math.max(...ids) : 0}`);
+    }
+
+    // 上传白名单两面 (全链路梳理 F-UI-09): .jpeg 与 .jpg 同族须放行,
+    // 名单外仍拒 (服务端 ALLOWED_EXTS 与前端 accept 逐项同集)。
+    {
+      const up = async (name: string) => {
+        const fd = new FormData();
+        fd.append("file", new File([new Uint8Array([1, 2, 3])], name));
+        return fetch(`${BASE}/api/projects/${p1.data.project.id}/files`, {
+          method: "POST", headers: { cookie: anonCookie, "x-atoms-csrf": csrf }, body: fd,
+        });
+      };
+      const jpeg = await up("ref.jpeg");
+      check("F-UI-09 .jpeg 上传放行 201", jpeg.status === 201, `got ${jpeg.status}`);
+      const exe = await up("evil.exe");
+      check("F-UI-09 名单外 .exe 仍拒 422", exe.status === 422, `got ${exe.status}`);
+    }
 
     // 登出后 /api/me -> 401 (登出本身是写操作, 需 csrf)
     const logout = await fetch(`${BASE}/api/auth/logout`, {

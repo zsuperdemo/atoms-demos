@@ -150,6 +150,12 @@ async function main(): Promise<void> {
     const pidC2 = (await sandboxes.get("projc001"))!.pid!;
     check("池关闭时重启换新进程 (冷启)", pidC2 !== pidC1, `${pidC1} vs ${pidC2}`);
     await cold.stop("projc001");
+
+    // ---- 项目锁条目回收 (全链路梳理 A-05): 全部锁链走完后表中不留条目 ----
+    const locksOf = (d: unknown) => (d as { projectLocks: Map<string, unknown> }).projectLocks;
+    check("A-05 项目锁条目已回收 (两驱动锁表为空)",
+      locksOf(driver).size === 0 && locksOf(cold).size === 0,
+      `driver=${locksOf(driver).size} cold=${locksOf(cold).size}`);
   } finally {
     stub.close();
     // 池进程按设计在 stop 后存活待复用, 测试退出前须按运行时路径认领

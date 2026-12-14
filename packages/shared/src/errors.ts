@@ -1,6 +1,10 @@
 // 错误代数 (v4 定案 4.3, G-08 处置后口径): 全系统唯一错误表达。
 // 错误以 throw AppError 贯穿服务层, HTTP 层统一翻译为 ErrorBody;
 // 定案原设的 Result 返回值形态从未接线, 已摘除 (见 GAP-INVENTORY G-08)。
+// 目录纪律 (全链路梳理 A-03): 目录只留有真实抛出/翻译点的码。原预留的
+// RATE_LIMITED / QUOTA_EXCEEDED 从未被抛出 (与 22:31 不限额口径一致),
+// 已摘除, 按需新增时同批接线; DB_UNAVAILABLE 由 HTTP 边界把 PG 连接类
+// 错误翻译得出 (app.ts onError), 非预留。
 
 export const ERROR_CODES = {
   UNAUTHENTICATED: { http: 401, retryable: false },
@@ -9,8 +13,6 @@ export const ERROR_CODES = {
   VALIDATION_FAILED: { http: 422, retryable: false },
   CONFLICT_VERSION: { http: 409, retryable: false },
   RUN_ACTIVE: { http: 409, retryable: false },
-  RATE_LIMITED: { http: 429, retryable: true },
-  QUOTA_EXCEEDED: { http: 429, retryable: false },
   INTERNAL: { http: 500, retryable: true },
   LLM_UPSTREAM: { http: 502, retryable: true },
   STEP_LIMIT_EXCEEDED: { http: 500, retryable: false },
