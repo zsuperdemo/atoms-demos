@@ -475,6 +475,14 @@ async function scenarioIterateRollback(): Promise<void> {
   const iterate = async (text: string): Promise<boolean> => {
     await setField("textarea[aria-label='说出你想做的应用']", text);
     await clickTextRetry("开始生成");
+    // 防陈旧状态误判: 上一轮的「做好了」headline 在新 run 接管前仍在 DOM 中,
+    // approveToDone 首轮询会误读为已完成 — 先等 headline 离开「做好了」再进审批环
+    const t0 = Date.now();
+    while (Date.now() - t0 < 60000) {
+      const h = await headline().catch(() => "");
+      if (h && !h.includes("做好了")) break;
+      await sleep(500);
+    }
     return approveToDone();
   };
   const okV2 = await iterate("在待办应用里新增一个优先级字段 priority, 类型整数, 展示名 优先级");
