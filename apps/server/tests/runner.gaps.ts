@@ -25,7 +25,7 @@ import { InProcEventBus } from "../src/events/bus.js";
 import { DeterministicFakeProvider } from "../src/agents/fake.provider.js";
 import type { LLMProviderPort, ProviderDraft } from "../src/agents/ports.js";
 import { SubprocessSandboxDriver } from "../src/sandbox/sandbox.service.js";
-import { RunnerService, commitWithRetry } from "../src/services/runner.service.js";
+import { RunnerService, commitWithRetry, phaseOf } from "../src/services/runner.service.js";
 import { PublishService } from "../src/services/publish.service.js";
 import { DeterministicQaJudge } from "../src/agents/qa.js";
 import { Argon2Hasher } from "../src/lib/password.js";
@@ -259,6 +259,27 @@ async function scenarioRetryUnit(): Promise<void> {
   calls = 0;
   await commitWithRetry(async () => { calls += 1; return "ok"; }, 3, 0);
   check("一次成功不重试", calls === 1, `calls=${calls}`);
+  // 默认参数面 (生产调用不传 attempts): 默认上限必须同为 3
+  calls = 0;
+  const shaDefault = await commitWithRetry(async () => {
+    calls += 1;
+    if (calls < 3) throw new Error("index.lock 存在 (注入)");
+    return "def";
+  });
+  check("默认上限同为 3 次", shaDefault === "def" && calls === 3, `calls=${calls}`);
+}
+
+async function scenarioPhaseUnit(): Promise<void> {
+  console.log("== G-16 基线: phaseOf 状态→相位投影 ==");
+  check("queued → starting", phaseOf("queued") === "starting", phaseOf("queued"));
+  check("succeeded → stopped", phaseOf("succeeded") === "stopped");
+  check("succeeded_with_issues → stopped", phaseOf("succeeded_with_issues") === "stopped");
+  check("cancelled → stopped", phaseOf("cancelled") === "stopped");
+  check("failed → failed", phaseOf("failed") === "failed");
+  check("building → running", phaseOf("building") === "running");
+  check("repairing → running", phaseOf("repairing") === "running");
+  check("awaiting_destructive → running", phaseOf("awaiting_destructive") === "running");
+  check("answering → running", phaseOf("answering") === "running");
 }
 
 async function scenarioAnsweringFail(): Promise<void> {
@@ -354,6 +375,7 @@ async function main(): Promise<void> {
     await scenarioRepairSuccess();
     await scenarioRepairFail();
     await scenarioRetryUnit();
+    await scenarioPhaseUnit();
     await scenarioAnsweringFail();
     await scenarioDataApiPut();
   } finally {
