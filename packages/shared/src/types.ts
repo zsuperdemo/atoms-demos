@@ -164,6 +164,9 @@ export interface ProjectDetailDTO {
   project: ProjectSummaryDTO;
   preview: PreviewDTO;
   activeRun: RunDTO | null;
+  /** 最近一次 run 的 id (含已终结): 详情页重进时回落定位计划/审批面
+   * (审查 F5-6: 无活跃 run 时前端无从恢复上次 run 的计划卡与待决审批)。 */
+  lastRunId: string | null;
   latestVersionNo: number | null;
   latestVersion: VersionDTO | null;
   /** 全部版本 (按 no 升序, 版本卡列表与回滚入口消费) */

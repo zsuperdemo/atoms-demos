@@ -34,6 +34,8 @@ import { PublishService } from "../src/services/publish.service.js";
 import { FastCodeProvider } from "../src/agents/fastcode.provider.js";
 import { AuthService } from "../src/services/auth.service.js";
 import { sha256 } from "../src/lib/crypto.js";
+import { bootSuite } from "./harness.js";
+import { appTokenFor } from "../src/lib/app-token.js";
 import { DeterministicQaJudge } from "../src/agents/qa.js";
 import { loadSettings } from "../src/config/settings.js";
 
@@ -1123,6 +1125,119 @@ async function sectionSettingsAuth(): Promise<void> {
   }
 }
 
+// ---------- H8 HTTP 边界 (真实服务) ----------
+async function sectionHttp(): Promise<void> {
+  console.log("== H8 HTTP 边界 ==");
+  const suite = await bootSuite({
+    pgPort: 55461, dataDir: "/tmp/atoms-pgdata-review-http", httpPort: 18099,
+    dbName: "atoms_review_http", projectsDir: "/tmp/atoms-projects-review-http",
+    sandboxStart: 19600, sandboxEnd: 19609, pgLogFile: "/tmp/atoms-pg-review-http.log",
+  });
+  try {
+    const base = suite.base;
+    // F4-10a: 无会话写请求带跨站 Origin → 403 (guest 签发入口)
+    {
+      const r = await fetch(`${base}/api/auth/guest`, {
+        method: "POST", headers: { origin: "https://evil.example" },
+      });
+      check("F4-10a guest 入口跨站 Origin 被拒", r.status === 403, `got ${r.status}`);
+    }
+    const guest = await fetch(`${base}/api/auth/guest`, { method: "POST" });
+    const cookie = guest.headers.getSetCookie().map((s) => s.split(";")[0]).join("; ");
+    const { data: gdata } = (await guest.json()) as { data: { csrfToken: string } };
+    const csrf = gdata.csrfToken;
+    const authH = { cookie, "x-atoms-csrf": csrf, "content-type": "application/json" };
+    const mkProject = async (name: string): Promise<string> => {
+      const r = await fetch(`${base}/api/projects`, {
+        method: "POST", headers: authH, body: JSON.stringify({ name, clientId: randomUUID() }),
+      });
+      const b = (await r.json()) as { data: { project: { id: string } } };
+      return b.data.project.id;
+    };
+    const projA = await mkProject("http-a");
+    const projB = await mkProject("http-b");
+    // 造 run + 待决审批单 (直插行, 绕开管线)。F4-1 的攻击形态: 同项目
+    // 另一条 run 的审批单经本 run 路径提交 — 旧实现先执行后比对。
+    const pgc = await suite.pgClient();
+    const runInsB = await pgc.query<{ id: string }>(
+      "insert into runs (project_id, kind, status, budget_cny) values ($1, 'create', 'awaiting_prd', 10) returning id",
+      [projB],
+    );
+    const runB = runInsB.rows[0]!.id;
+    const runInsA = await pgc.query<{ id: string }>(
+      "insert into runs (project_id, kind, status, budget_cny) values ($1, 'create', 'succeeded', 10) returning id",
+      [projA],
+    );
+    const runA = runInsA.rows[0]!.id;
+    const runInsA2 = await pgc.query<{ id: string }>(
+      "insert into runs (project_id, kind, status, budget_cny) values ($1, 'create', 'awaiting_prd', 10) returning id",
+      [projA],
+    );
+    const runA2 = runInsA2.rows[0]!.id;
+    const apIns = await pgc.query<{ id: string }>(
+      "insert into approvals (run_id, kind) values ($1, 'prd') returning id",
+      [runA2],
+    );
+    const approvalA2 = apIns.rows[0]!.id;
+    // F4-1: 经 runA 的路径决策 runA2 的审批单 → 404 且单据未被执行
+    {
+      const r = await fetch(`${base}/api/projects/${projA}/runs/${runA}/approvals/${approvalA2}`, {
+        method: "POST", headers: authH, body: JSON.stringify({ decision: "approve" }),
+      });
+      const after = await pgc.query<{ decision: string | null }>("select decision from approvals where id = $1", [approvalA2]);
+      check("F4-1 错位审批单先验归属不执行", r.status === 404 && after.rows[0]!.decision === null,
+        `http=${r.status} decision=${String(after.rows[0]!.decision)}`);
+    }
+    // F4-7: zValidator 路由收到非法 JSON → 400 而非 500
+    {
+      const r = await fetch(`${base}/api/projects/${projA}/runs`, {
+        method: "POST", headers: authH, body: "{not-json",
+      });
+      check("F4-7 非法 JSON 返回 400", r.status === 400, `got ${r.status}`);
+    }
+    // F4-6: answer 收到 JSON null 体 → 400 VALIDATION_FAILED (旧实现 500)
+    {
+      const r = await fetch(`${base}/api/projects/${projA}/runs/${runA2}/answer`, {
+        method: "POST", headers: authH, body: "null",
+      });
+      const b = (await r.json()) as { error?: { code?: string } };
+      check("F4-6 answer null 体返回 VALIDATION_FAILED", r.status === 422 && b.error?.code === "VALIDATION_FAILED",
+        `http=${r.status} code=${b.error?.code}`);
+    }
+    // F4-6: publish versionNo=1.5 → 400
+    {
+      const r = await fetch(`${base}/api/projects/${projA}/publish`, {
+        method: "POST", headers: authH, body: JSON.stringify({ versionNo: 1.5 }),
+      });
+      check("F4-6 publish 非整数 versionNo 被拒", r.status === 422, `got ${r.status}`);
+    }
+    // F4-6: rollback "2abc" → 400 (旧实现 parseInt 得 2 放行)
+    {
+      const r = await fetch(`${base}/api/projects/${projA}/versions/2abc/rollback`, {
+        method: "POST", headers: authH, body: "{}",
+      });
+      check("F4-6 rollback 版本号严格整数串", r.status === 422, `got ${r.status}`);
+    }
+    // F4-6: 内部面 rowId 非整数 → 400 (旧实现 NaN 直达 repo 变 500)
+    {
+      const token = appTokenFor(Buffer.alloc(32, 7), projA);
+      const r = await fetch(`${base}/internal/apps/${projA}/data/abc`, {
+        method: "PUT", headers: { "x-app-token": token, "content-type": "application/json" }, body: "{}",
+      });
+      check("F4-6 内部面 rowId 非整数被拒 (非 500)", r.status === 422, `got ${r.status}`);
+    }
+    // F5-6: 详情带 lastRunId
+    {
+      const r = await fetch(`${base}/api/projects/${projB}/detail`, { headers: { cookie } });
+      const b = (await r.json()) as { data: { lastRunId: string | null } };
+      check("F5-6 详情返回 lastRunId", b.data.lastRunId === runB, JSON.stringify(b.data.lastRunId));
+    }
+    await pgc.end();
+  } finally {
+    await suite.stop();
+  }
+}
+
 async function main(): Promise<void> {
   await sectionRunner();
   await sectionBusProbes();
@@ -1130,6 +1245,7 @@ async function main(): Promise<void> {
   await sectionScanPublish();
   await sectionProvider();
   await sectionSettingsAuth();
+  await sectionHttp();
   await sectionDataPg();
   console.log(failures === 0 ? "\nREVIEW FABLE ALL GREEN" : `\nREVIEW FABLE FAILURES: ${failures}`);
   process.exit(failures === 0 ? 0 : 1);

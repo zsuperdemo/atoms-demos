@@ -1,4 +1,5 @@
 import { Hono, type Context } from "hono";
+import { HTTPException } from "hono/http-exception";
 import { getCookie, setCookie, deleteCookie } from "hono/cookie";
 import { randomUUID } from "node:crypto";
 import { AppError, type ErrorBody } from "@atoms/shared";
@@ -104,6 +105,19 @@ export function createApp(deps: AppDeps) {
         error: { code: e.code, message: e.message, details: e.details, requestId },
       };
       return c.json(body, e.http as never);
+    }
+    // 框架异常保留其状态码 (审查 F4-7): zValidator 对非法 JSON 抛的
+    // HTTPException(400) 旧实现被统一译为 500 INTERNAL, 客户端无法
+    // 区分请求错误与服务端故障。4xx 按框架状态码回统一错误体。
+    if (e instanceof HTTPException) {
+      const body: ErrorBody = {
+        error: {
+          code: e.status === 400 ? "VALIDATION_FAILED" : "INTERNAL",
+          message: e.status === 400 ? "请求格式不合法" : "内部错误",
+          requestId,
+        },
+      };
+      return c.json(body, e.status as never);
     }
     logError(requestId, "unhandled", e);
     const body: ErrorBody = { error: { code: "INTERNAL", message: "内部错误", requestId } };

@@ -129,6 +129,15 @@ export class RunsRepo {
     return rows[0] ? toRunDTO(rows[0]) : null;
   }
 
+  /** 最近一次 run 的 id (含已终结与已释放名额者): 详情回落定位用 (F5-6)。 */
+  async latestRunId(projectId: string): Promise<string | null> {
+    const { rows } = await this.db.query<{ id: string }>(
+      "select id from runs where project_id = $1 order by created_at desc limit 1",
+      [projectId],
+    );
+    return rows[0]?.id ?? null;
+  }
+
   async setStatus(id: string, status: RunStatus, error?: unknown): Promise<void> {
     const terminal = (RUN_TERMINAL_STATUSES as readonly string[]).includes(status);
     // 终态吸收 (审查 F1-1/F2-6): 已落终态的 run 不再被任何写者改写状态 —

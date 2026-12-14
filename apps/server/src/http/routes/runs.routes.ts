@@ -8,6 +8,7 @@ import {
   AppError,
   approvalDecisionInput,
   createRunInput,
+  type EventEnvelope,
   type ProjectDetailDTO,
   type Spec,
 } from "@atoms/shared";
@@ -30,6 +31,7 @@ export function runRoutes(deps: AppDeps) {
     const project = await projects.getOwned(session.user.id, c.req.param("id"));
     const previewRow = await sandboxesRepo.get(project.id);
     const activeRun = await runs.getActive(project.id);
+    const lastRunId = await runs.latestRunId(project.id);
     const latestVersion = await appData.latestVersion(project.id);
     const versions = await appData.listVersions(project.id);
     const live = await appData.latestLiveDeployment(project.id);
@@ -39,6 +41,7 @@ export function runRoutes(deps: AppDeps) {
         ? { status: previewRow.status, url: previewRow.url, port: previewRow.port }
         : { status: "none", url: null, port: null },
       activeRun,
+      lastRunId,
       latestVersionNo: project.currentVersionNo,
       latestVersion,
       versions,
@@ -87,10 +90,14 @@ export function runRoutes(deps: AppDeps) {
       const run = await runs.get(c.req.param("runId"));
       if (!run || run.projectId !== project.id) throw new AppError("NOT_FOUND", "run 不存在");
       const input = c.req.valid("json");
+      // 归属先验后执行 (审查 F4-1): 旧实现先执行决策再比对 runId —
+      // 他人项目的审批单可被本项目路径实际操作 (续跑/驳回真实生效),
+      // 事后比对只拦住响应不拦效果。先查单验归属, 不属本 run 直接 404。
+      const existing = await runs.getApproval(c.req.param("approvalId"));
+      if (!existing || existing.runId !== run.id) throw new AppError("NOT_FOUND", "审批单不存在");
       const approval = await runner.decide(
         c.req.param("approvalId"), input.decision, input.feedback ?? null, input.target,
       );
-      if (approval.runId !== run.id) throw new AppError("NOT_FOUND", "审批单不存在");
       return c.json({ data: { approval } });
     },
   );
@@ -100,8 +107,20 @@ export function runRoutes(deps: AppDeps) {
     const project = await projects.getOwned(session.user.id, c.req.param("id"));
     const run = await runs.get(c.req.param("runId"));
     if (!run || run.projectId !== project.id) throw new AppError("NOT_FOUND", "run 不存在");
-    const body = (await c.req.json().catch(() => ({}))) as { text?: string; skip?: boolean };
-    const updated = await runner.answer(run.id, body.skip ? null : (body.text ?? null));
+    // 请求形状在边界校验 (审查 F4-6): JSON null 体旧实现会在 body.skip
+    // 处抛 TypeError 变 500; text 非字符串同理。形状不合直接 400 类错误。
+    const raw: unknown = await c.req.json().catch(() => null);
+    if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {
+      throw new AppError("VALIDATION_FAILED", "请求体须为 JSON 对象");
+    }
+    const body = raw as { text?: unknown; skip?: unknown };
+    if (body.text !== undefined && body.text !== null && typeof body.text !== "string") {
+      throw new AppError("VALIDATION_FAILED", "text 须为字符串");
+    }
+    if (body.skip !== undefined && typeof body.skip !== "boolean") {
+      throw new AppError("VALIDATION_FAILED", "skip 须为布尔值");
+    }
+    const updated = await runner.answer(run.id, body.skip ? null : ((body.text as string | null | undefined) ?? null));
     return c.json({ data: { run: updated } });
   });
 
@@ -109,7 +128,10 @@ export function runRoutes(deps: AppDeps) {
   r.post("/projects/:id/versions/:no/rollback", async (c) => {
     const session = requireSession(c);
     const project = await projects.getOwned(session.user.id, c.req.param("id"));
-    const no = Number.parseInt(c.req.param("no"), 10);
+    // 严格整数串 (审查 F4-6): parseInt("2abc") 旧实现得 2 静默放行。
+    const noRaw = c.req.param("no");
+    if (!/^\d+$/.test(noRaw)) throw new AppError("VALIDATION_FAILED", "版本号不合法");
+    const no = Number.parseInt(noRaw, 10);
     if (!Number.isInteger(no) || no < 1) throw new AppError("VALIDATION_FAILED", "版本号不合法");
     const version = await runner.rollback(project.id, no);
     return c.json({ data: { version } });
@@ -119,7 +141,17 @@ export function runRoutes(deps: AppDeps) {
   r.post("/projects/:id/publish", async (c) => {
     const session = requireSession(c);
     const project = await projects.getOwned(session.user.id, c.req.param("id"));
-    const body = (await c.req.json().catch(() => ({}))) as { versionNo?: number; confirmAnyway?: boolean };
+    // 形状校验 (审查 F4-6): null 体旧实现抛 TypeError 500; versionNo
+    // 1.5 这类非整数旧实现原样下传。形状不合在边界拒绝。
+    const raw: unknown = await c.req.json().catch(() => null);
+    if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {
+      throw new AppError("VALIDATION_FAILED", "请求体须为 JSON 对象");
+    }
+    const body = raw as { versionNo?: unknown; confirmAnyway?: unknown };
+    if (body.versionNo !== undefined
+      && (typeof body.versionNo !== "number" || !Number.isInteger(body.versionNo) || body.versionNo < 1)) {
+      throw new AppError("VALIDATION_FAILED", "versionNo 须为正整数");
+    }
     const result = await deps.publish.publish(project.id, {
       versionNo: typeof body.versionNo === "number" ? body.versionNo : undefined,
       confirmAnyway: body.confirmAnyway === true,
@@ -148,10 +180,19 @@ export function runRoutes(deps: AppDeps) {
   r.post("/projects/:id/files", async (c) => {
     const session = requireSession(c);
     const project = await projects.getOwned(session.user.id, c.req.param("id"));
+    // 大小预检在整包入内存之前 (审查 F4-9): content-length 明显超限
+    // (文件上限 + multipart 包裹余量) 直接拒绝, 不先 parseBody 全量驻留。
+    const contentLength = Number(c.req.header("content-length") ?? "0");
+    if (Number.isFinite(contentLength) && contentLength > deps.settings.upload.maxFileBytes + 65_536) {
+      throw new AppError("VALIDATION_FAILED", `文件超过上限 ${deps.settings.upload.maxFileBytes} 字节`);
+    }
     const body = await c.req.parseBody();
     const file = body["file"];
     if (!(file instanceof File)) throw new AppError("VALIDATION_FAILED", "缺少 file 字段");
-    const ext = (file.name.split(".").pop() ?? "").toLowerCase();
+    // 扩展名须有点号分隔 (审查 F4-9): 无扩展名文件 "png" 旧实现按
+    // split 尾段得到 "png" 被误放行。
+    const dotAt = file.name.lastIndexOf(".");
+    const ext = dotAt > 0 ? file.name.slice(dotAt + 1).toLowerCase() : "";
     if (!ALLOWED_EXTS.has(ext)) {
       throw new AppError("VALIDATION_FAILED", `文件类型不允许: .${ext} (仅 png/jpg/md/txt/csv)`);
     }
@@ -210,18 +251,34 @@ export function runRoutes(deps: AppDeps) {
     const after = Number.parseInt(afterRaw, 10) || 0;
     return streamSSE(c, async (stream) => {
       let last = after;
+      // 先订阅后补发 (审查 F4-8): 旧顺序 (先查表补发再订阅) 在查询与
+      // 订阅之间存在窗口, 窗口内发布且已落表的事件两头落空 — 客户端
+      // 永久漏事件且无重发可对。先订阅进缓冲, 补发后按 seq 去重冲刷。
+      const buffered: EventEnvelope[] = [];
+      let live = false;
+      const unsubEarly = bus.subscribe(project.id, (e) => {
+        if (!live) {
+          buffered.push(e);
+          return;
+        }
+        if (e.seq <= last) return;
+        last = e.seq;
+        void stream.writeSSE({ id: String(e.seq), event: e.type, data: JSON.stringify(e) }).catch(() => undefined);
+      });
       const backlog = await events.listAfter(project.id, last);
       for (const e of backlog) {
         last = e.seq;
         await stream.writeSSE({ id: String(e.seq), event: e.type, data: JSON.stringify(e) });
       }
+      for (const e of buffered.sort((a, b) => a.seq - b.seq)) {
+        if (e.seq <= last) continue;
+        last = e.seq;
+        await stream.writeSSE({ id: String(e.seq), event: e.type, data: JSON.stringify(e) });
+      }
+      live = true;
       await new Promise<void>((resolve) => {
         let closed = false;
-        const unsub = bus.subscribe(project.id, (e) => {
-          if (closed || e.seq <= last) return;
-          last = e.seq;
-          void stream.writeSSE({ id: String(e.seq), event: e.type, data: JSON.stringify(e) }).catch(() => undefined);
-        });
+        const unsub = unsubEarly;
         const hb = setInterval(() => {
           void stream.writeSSE({ event: "heartbeat", data: "{}" }).catch(() => undefined);
         }, 15_000);
@@ -265,27 +322,44 @@ export function internalRoutes(deps: AppDeps) {
     return c.json({ data: { items } });
   });
 
+  // 内部面形状校验 (审查 F4-6): rowId 非整数 (NaN) 旧实现直达 repo
+  // 触发 PG 类型错误变 500; JSON null 体同理。边界处一律 400 类拒绝。
+  function rowIdOf(raw: string): number {
+    const n = Number(raw);
+    if (!Number.isInteger(n) || n < 1) throw new AppError("VALIDATION_FAILED", "rowId 不合法");
+    return n;
+  }
+  async function jsonObjectBody(c: { req: { json: () => Promise<unknown> } }): Promise<Record<string, unknown>> {
+    const raw: unknown = await c.req.json().catch(() => null);
+    if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {
+      throw new AppError("VALIDATION_FAILED", "请求体须为 JSON 对象");
+    }
+    return raw as Record<string, unknown>;
+  }
+
   r.post("/apps/:projectId/data", async (c) => {
     const projectId = c.req.param("projectId");
     const entity = await entityOf(projectId);
-    const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+    const body = await jsonObjectBody(c);
     const item = await appData.insertRow(projectId, entity, body);
     return c.json({ data: { item } }, 201);
   });
 
   r.put("/apps/:projectId/data/:rowId", async (c) => {
     const projectId = c.req.param("projectId");
+    const rowId = rowIdOf(c.req.param("rowId"));
     const entity = await entityOf(projectId);
-    const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
-    const item = await appData.updateRow(projectId, entity, Number(c.req.param("rowId")), body);
+    const body = await jsonObjectBody(c);
+    const item = await appData.updateRow(projectId, entity, rowId, body);
     if (!item) throw new AppError("NOT_FOUND", "记录不存在");
     return c.json({ data: { item } });
   });
 
   r.delete("/apps/:projectId/data/:rowId", async (c) => {
     const projectId = c.req.param("projectId");
+    const rowId = rowIdOf(c.req.param("rowId"));
     const entity = await entityOf(projectId);
-    const removed = await appData.deleteRow(projectId, entity, Number(c.req.param("rowId")));
+    const removed = await appData.deleteRow(projectId, entity, rowId);
     if (!removed) throw new AppError("NOT_FOUND", "记录不存在");
     return c.body(null, 204);
   });
