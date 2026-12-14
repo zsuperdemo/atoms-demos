@@ -201,7 +201,7 @@ export class DeterministicFakeProvider implements LLMProviderPort {
         return `        <label>${f.label}<input name="${f.name}" type="${inputType}"${step}${f.required ? " required" : ""}></label>`;
       })
       .join("\n");
-    const fieldNames = entity.fields.map((f) => f.name).join(",");
+    const fieldSpecs = entity.fields.map((f) => ({ name: f.name, type: f.type }));
     const content = `<!doctype html>
 <html lang="zh-CN">
 <head>
@@ -255,10 +255,21 @@ ${inputs}
 </div>
 </div>
 <script>
-const FIELDS = "${fieldNames}".split(",");
+const FIELDS = ${JSON.stringify(fieldSpecs)};
 const form = document.getElementById("f");
 const rowsEl = document.getElementById("rows");
 let editingId = null;
+function datePart(v) {
+  if (typeof v !== "string") return "";
+  const m = /^(\\d{4})-(\\d{2})-(\\d{2})/.exec(v);
+  return m ? m[0] : "";
+}
+function formatDate(v) {
+  const p = datePart(v);
+  if (!p) return v === null || v === undefined ? "" : String(v);
+  const parts = p.split("-");
+  return parts[0] + "年" + Number(parts[1]) + "月" + Number(parts[2]) + "日";
+}
 async function load() {
   const res = await fetch("/api/items");
   const body = await res.json();
@@ -274,16 +285,16 @@ async function load() {
   }
   for (const row of body.data.items) {
     const tr = document.createElement("tr");
-    for (const name of FIELDS) {
+    for (const f of FIELDS) {
       const td = document.createElement("td");
-      const v = row[name];
+      const v = row[f.name];
       if (typeof v === "boolean") {
         const badge = document.createElement("span");
         badge.className = "badge " + (v ? "yes" : "no");
         badge.textContent = v ? "是" : "否";
         td.appendChild(badge);
       } else {
-        td.textContent = v === null || v === undefined ? "" : String(v);
+        td.textContent = v === null || v === undefined ? "" : f.type === "date" ? formatDate(v) : String(v);
       }
       tr.appendChild(td);
     }
@@ -302,11 +313,12 @@ async function load() {
 }
 function startEdit(row) {
   editingId = row.id;
-  for (const name of FIELDS) {
-    const el = form.elements.namedItem(name);
+  for (const f of FIELDS) {
+    const el = form.elements.namedItem(f.name);
     if (!el) continue;
-    if (el.type === "checkbox") el.checked = !!row[name];
-    else el.value = row[name] === null || row[name] === undefined ? "" : String(row[name]);
+    if (el.type === "checkbox") el.checked = !!row[f.name];
+    else if (el.type === "date") el.value = datePart(row[f.name]);
+    else el.value = row[f.name] === null || row[f.name] === undefined ? "" : String(row[f.name]);
   }
   document.getElementById("submitBtn").textContent = "保存修改";
   document.getElementById("cancelEdit").style.display = "";
@@ -322,11 +334,11 @@ document.getElementById("cancelEdit").addEventListener("click", () => { form.res
 form.addEventListener("submit", async (ev) => {
   ev.preventDefault();
   const data = {};
-  for (const name of FIELDS) {
-    const el = form.elements.namedItem(name);
-    if (el.type === "checkbox") data[name] = el.checked;
-    else if (el.type === "number") data[name] = el.value === "" ? null : Number(el.value);
-    else data[name] = el.value === "" ? null : el.value;
+  for (const f of FIELDS) {
+    const el = form.elements.namedItem(f.name);
+    if (el.type === "checkbox") data[f.name] = el.checked;
+    else if (el.type === "number") data[f.name] = el.value === "" ? null : Number(el.value);
+    else data[f.name] = el.value === "" ? null : el.value;
   }
   const res = await fetch(editingId ? "/api/items/" + editingId : "/api/items", { method: editingId ? "PUT" : "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(data) });
   if (!res.ok) { alert("保存失败"); return; }
