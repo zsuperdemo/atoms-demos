@@ -55,6 +55,8 @@ export function WorkspacePage({
   const [events, setEvents] = useState<EventEnvelope[]>([]);
   const [runDetail, setRunDetail] = useState<{ run: RunDTO; artifacts: ArtifactDTO[]; approvals: ApprovalDTO[] } | null>(null);
   const [requirement, setRequirement] = useState("");
+  const [chosenLead, setChosenLead] = useState<string | null>(null);
+  const [mentionQuery, setMentionQuery] = useState<string | null>(null);
   const [autoApprove, setAutoApprove] = useState(false);
   const [answerText, setAnswerText] = useState("");
   const [files, setFiles] = useState<FileDTO[]>([]);
@@ -131,15 +133,30 @@ export function WorkspacePage({
     void api.sandboxLogs(project.id).then((r) => setLogs(r.lines)).catch(() => undefined);
   }, [tab, project.id, status]);
 
+  // @ 候选浮层 (N11): 输入末尾出现 @片段 时给出主导智能体候选
+  function onRequirementChange(v: string) {
+    setRequirement(v);
+    const m = /(?:^|\s)@([a-zA-Z]*)$/.exec(v);
+    setMentionQuery(m ? (m[1] ?? "") : null);
+  }
+
+  function pickMention(key: string) {
+    setChosenLead(key);
+    setRequirement((prev) => prev.replace(/(^|\s)@[a-zA-Z]*$/, "$1").replace(/\s+$/, ""));
+    setMentionQuery(null);
+  }
+
   async function submitRequirement(e: React.FormEvent) {
     e.preventDefault();
     if (!requirement.trim() || busy) return;
     setBusy(true);
     setError(null);
     try {
-      const { run } = await api.createRun(project.id, requirement.trim(), autoApprove);
+      const { run } = await api.createRun(project.id, requirement.trim(), autoApprove, chosenLead ?? undefined);
       runIdRef.current = run.id;
       setRequirement("");
+      setChosenLead(null);
+      setMentionQuery(null);
       await refresh();
     } catch (err) {
       setError(err instanceof ApiClientError ? err.message : "提交失败");
@@ -233,7 +250,7 @@ export function WorkspacePage({
   const leadAgent = agentForStatus(status);
   const previewUrl = detail?.preview.url ?? null;
   const version = detail?.latestVersion ?? null;
-  const inClarify = status === "answering" && messages.some((m) => m.agent === "mike" && m.content.startsWith("澄清一下"));
+  const inClarify = status === "answering" && messages.some((m) => m.content.startsWith("澄清一下"));
 
   return (
     <div className="workspace">
@@ -290,12 +307,38 @@ export function WorkspacePage({
         )}
 
         <form onSubmit={submitRequirement} className="req-form">
-          <input
-            placeholder="例如：做一个待办事项应用"
-            value={requirement}
-            onChange={(e) => setRequirement(e.target.value)}
-            aria-label="需求输入"
-          />
+          <div className="mention-wrap">
+            <input
+              placeholder="例如：做一个待办事项应用（可 @Bob 指定本轮主导）"
+              value={requirement}
+              onChange={(e) => onRequirementChange(e.target.value)}
+              aria-label="需求输入"
+            />
+            {mentionQuery !== null && (
+              <ul className="mention-popup" aria-label="指定主导智能体">
+                {AGENTS.filter((a) => a.name.toLowerCase().startsWith(mentionQuery.toLowerCase())).map((a) => (
+                  <li key={a.key}>
+                    <button type="button" onClick={() => pickMention(a.key)}>
+                      <span className="avatar">{a.name[0]}</span> @{a.name}
+                      <span className="muted small"> · {a.role}（本轮主导）</span>
+                    </button>
+                  </li>
+                ))}
+                {AGENTS.every((a) => !a.name.toLowerCase().startsWith(mentionQuery.toLowerCase())) && (
+                  <li className="small muted">无匹配的智能体</li>
+                )}
+              </ul>
+            )}
+          </div>
+          {chosenLead && (
+            <div className="row-gap small">
+              <span className="agent-chip lead">
+                <span className="avatar">{(AGENTS.find((a) => a.key === chosenLead)?.name ?? "?")[0]}</span>
+                <span>本轮主导: {AGENTS.find((a) => a.key === chosenLead)?.name}</span>
+              </span>
+              <button type="button" onClick={() => setChosenLead(null)}>取消指定</button>
+            </div>
+          )}
           <div className="row-gap small">
             <label>
               模型档位{" "}
@@ -383,6 +426,12 @@ export function WorkspacePage({
         )}
 
         <div className="label" style={{ margin: "var(--space-4) 0 var(--space-2)" }}>时间线</div>
+        {activeRun && (
+          <p className="small muted" style={{ margin: "0 0 var(--space-2)" }}>
+            本轮主导: {AGENTS.find((a) => a.key === activeRun.leadAgent)?.name ?? activeRun.leadAgent}
+            {activeRun.leadAgent === "mike" ? "（默认路由）" : "（@ 指定）"}
+          </p>
+        )}
         <ul className="timeline small">
           {events.map((e) => (
             <li key={e.seq}>

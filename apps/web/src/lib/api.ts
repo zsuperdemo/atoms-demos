@@ -66,11 +66,12 @@ export const api = {
     }),
   projectDetail: (id: string) => call<ProjectDetailDTO>("GET", `/api/projects/${id}/detail`),
   projectMessages: (id: string) => call<{ items: MessageDTO[] }>("GET", `/api/projects/${id}/messages`),
-  createRun: (id: string, requirement: string, autoApprove: boolean) =>
+  createRun: (id: string, requirement: string, autoApprove: boolean, leadAgent?: string) =>
     call<{ run: RunDTO }>("POST", `/api/projects/${id}/runs`, {
       clientId: crypto.randomUUID(),
       requirement,
       autoApprove,
+      ...(leadAgent ? { leadAgent } : {}),
     }),
   getRun: (id: string, runId: string) =>
     call<{ run: RunDTO; artifacts: ArtifactDTO[]; approvals: ApprovalDTO[] }>(
