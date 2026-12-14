@@ -1,28 +1,56 @@
-/* calm-workbench 静场工作台 token (v4 定案 5.1; 预设原值, 待渲染验收后转定稿)
-   姿态 sovereign / Operate / software; 高密度档; 动效最低档。 */
+/* 平台 token 真源 = apps/web/DESIGN.md front matter (calm-workbench 精修版)。
+   组件只消费本文件变量, 不写裸值。改值先改 DESIGN.md 并跑 validate_design.py。 */
 :root {
+  /* 色彩 (DESIGN.md colors) */
   --primary: #13524e;
+  --on-primary: #ffffff;
   --primary-container: #dcebe8;
-  --error: #a13a2e;
-  --warning: #835417;
-  --surface: #f5f7f6;
+  --on-primary-container: #0e3b37;
+  --secondary: #47635d;
+  --accent: #e8930c;
+  --on-accent: #2a1703;
+  --accent-deep: #9a5200;
+  --accent-bright: #f5b04c;
+  --neutral: #f6f2ea;
+  --surface: #fbf9f4;
   --surface-raised: #ffffff;
-  --surface-sunken: #ecf0ef;
-  --neutral: #e8eceb;
-  --outline-variant: #d8dedd;
-  --ink: #17201e;
+  --surface-sunken: #efeade;
+  --surface-muted: #efeade;
+  --outline: #c9c2b2;
+  --outline-variant: #e3ddcf;
+  --inverse-surface: #0d3532;
+  --inverse-raised: #14423e;
+  --on-inverse: #eaf3f0;
+  --on-inverse-muted: #a9c4bd;
+  --ink: #1c2422;
   --ink-2: #43514d;
-  --ink-3: #63736e;
+  --ink-3: #5c665f;
+  --muted: #5c665f;
+  --error: #a62b1f;
+  --on-error: #ffffff;
+  --error-container: #f9e8e4;
+  --success: #2e7d46;
+  --warning: #9a5200;
 
+  /* 智能体专属色 (DESIGN.md Components 登记) */
+  --agent-mike: #2e6da4;
+  --agent-emma: #7a4e9e;
+  --agent-bob: #13524e;
+  --agent-alex: #3e7a3a;
+  --agent-qa: #a85b12;
+
+  /* 字体 */
   --font-sans: "IBM Plex Sans", "Noto Sans SC", -apple-system, "Segoe UI", sans-serif;
   --font-mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, monospace;
 
+  /* 字阶 (DESIGN.md typography; 正文下限 13px, 辅助下限 12px) */
   --text-label: 12px;
   --text-body-sm: 13px;
-  --text-body: 14px;
-  --text-h2: 16px;
-  --text-h1: 24px;
+  --text-body: 15px;
+  --text-h2: 22px;
+  --text-h1: 32px;
 
+  /* 间距 4px 栅格 */
   --space-1: 4px;
   --space-2: 8px;
   --space-3: 12px;
@@ -31,15 +59,30 @@
   --space-8: 32px;
   --space-12: 48px;
 
+  /* 圆角 */
   --radius-0: 0;
-  --radius-1: 2px;
-  --radius-2: 4px;
-  --radius-3: 6px;
-  --radius-4: 8px;
+  --radius-1: 6px;
+  --radius-2: 10px;
+  --radius-3: 14px;
+  --radius-4: 18px;
+  --radius-5: 24px;
   --radius-full: 9999px;
 
-  --row-h: 40px;
-  --control-h: 32px;
-  --touch: 44px;
+  /* 阴影 (DESIGN.md elevation; raised 带顶部 1px 高光) */
+  --shadow-raised: inset 0 1px 0 rgba(255, 255, 255, 0.65), 0 1px 2px rgba(19, 60, 55, 0.07), 0 6px 18px rgba(19, 60, 55, 0.08);
+  --shadow-overlay: 0 12px 32px rgba(19, 60, 55, 0.16);
+  --shadow-modal: 0 24px 56px rgba(13, 53, 50, 0.28);
   --raised-ring: 0 0 0 1px var(--outline-variant);
+
+  /* 尺寸: 主要可点元素 >= 40px, 主按钮 44px */
+  --row-h: 44px;
+  --control-h: 40px;
+  --control-h-lg: 48px;
+  --touch: 44px;
+
+  /* 动效 (DESIGN.md motion; 总帽 300ms) */
+  --dur-fast: 120ms;
+  --dur-base: 200ms;
+  --dur-slow: 300ms;
+  --ease: cubic-bezier(0.2, 0, 0, 1);
 }
