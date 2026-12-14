@@ -254,6 +254,10 @@ export function WorkspacePage({
   const previewUrl = detail?.preview.url ?? null;
   const inClarify = status === "answering" && messages.some((m) => m.content.startsWith("澄清一下"));
   const timeline = events.map(humanizeEvent).filter((x) => x !== null);
+  // 历史上的「正在」条目在后续条目出现后即视为已完成, 不许永久转圈
+  for (let i = 0; i < timeline.length - 1; i++) {
+    if (timeline[i]!.state === "doing") timeline[i] = { ...timeline[i]!, state: "done" };
+  }
   const runActive = activeRun !== null && !TERMINAL.includes(activeRun.status);
   const prd = prdArtifact?.content as PrdShape | undefined;
   const spec = specArtifact?.content as SpecShape | undefined;

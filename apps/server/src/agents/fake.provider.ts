@@ -225,7 +225,7 @@ export class DeterministicFakeProvider implements LLMProviderPort {
   form button[type="submit"]:hover { filter: brightness(1.1); }
   .table-card { padding: 6px 0; overflow-x: auto; }
   table { border-collapse: collapse; width: 100%; }
-  th { font-size: 12px; letter-spacing: 0.05em; color: #6b7268; background: #fbfaf6; text-align: left; padding: 10px 14px; overflow-wrap: anywhere; }
+  th { font-size: 12px; letter-spacing: 0.05em; color: #6b7268; background: #fbfaf6; text-align: left; padding: 10px 14px; white-space: nowrap; }
   td { border-top: 1px solid #eee9dc; padding: 10px 14px; text-align: left; font-size: 14px; overflow-wrap: anywhere; }
   tbody tr:nth-child(even) { background: #faf7f0; }
   tbody tr:hover { background: #f3efe3; }
