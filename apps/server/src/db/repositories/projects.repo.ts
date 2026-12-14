@@ -65,6 +65,16 @@ export class ProjectsRepo {
     return rows[0] ? toDTO(rows[0]) : null;
   }
 
+  /** 项目数据库口令密文原文 (发布门增强包 E-06): 发布扫描的自有凭据值
+   * 匹配需解密比对; DTO 面不带此字段, 只许组合根经此窄口读取。 */
+  async getDbPasswordEnc(id: string): Promise<Buffer | null> {
+    const { rows } = await this.db.query<{ db_password_enc: Buffer }>(
+      "select db_password_enc from projects where id = $1 and deleted_at is null",
+      [id],
+    );
+    return rows[0]?.db_password_enc ?? null;
+  }
+
   async findOwned(ownerId: string, id: string): Promise<ProjectSummaryDTO | null> {
     const { rows } = await this.db.query<ProjectRow>(
       "select * from projects where id = $1 and owner_id = $2 and deleted_at is null",

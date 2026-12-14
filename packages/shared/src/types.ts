@@ -131,12 +131,26 @@ export interface PublishDTO {
 }
 
 /** 安全扫描发现项 (契约镜像, entropy EG-03): 产生逻辑在 server 的
- * security/scan, 形状以本定义为唯一真源, 两端共同消费。 */
+ * security/scan, 形状以本定义为唯一真源, 两端共同消费。
+ * 发布门增强包 (E-06/E-07): severity 分级 (仅 critical 阻断发布) +
+ * category 分类 + hash 内容指纹 (baseline 与待复扫销账按指纹对账,
+ * 指纹为 sha256 摘要, 不含凭据明文)。 */
+export type ScanSeverity = "critical" | "high" | "medium" | "low";
+export type ScanCategory = "secret" | "data-access" | "scan-coverage";
+
 export interface ScanFindingDTO {
   file: string;
   rule: string;
   snippet: string;
+  severity: ScanSeverity;
+  category: ScanCategory;
+  hash: string;
 }
+
+/** Publish Anyway 放行理由枚举 (E-08): 必选其一, 自由文本仅作补充说明。
+ * fix-later = 先发布, 问题记入待复扫清单; false-positive = 确认误报,
+ * 该条进项目 baseline 不再重复报; urgent = 急需发布, 仅本次放行。 */
+export type PublishAnywayReason = "fix-later" | "false-positive" | "urgent";
 
 /** 发布动作结果 (entropy EG-03 收敛): 服务端返回与前端解析共用本定义,
  * 禁止任一端再本地定义同形类型。 */
@@ -146,8 +160,16 @@ export interface PublishResultDTO {
   url: string | null;
   scanId: string;
   findings: ScanFindingDTO[];
-  /** clean | blocked | publish_anyway | resolved (留痕口径见 migration 0004) */
+  /** clean | blocked | publish_anyway | resolved | warnings (留痕口径见 migration 0004/0008) */
   decision: string;
+  /** 本次扫描后仍未处理的待复扫清单 (E-08: fix-later 放行留 open 的项,
+   * 复扫已清除的自动销账, 不在此列) */
+  openFindings: ScanFindingDTO[];
+  /** 已发布版本被本次扫描命中 critical 的待处理提示 (E-08 发布后复扫);
+   * 不自动下线, 无则 null */
+  liveAlert: { versionNo: number; criticalCount: number } | null;
+  /** decision = publish_anyway 时的放行理由留痕; 其余为 null */
+  anywayReason: PublishAnywayReason | null;
 }
 
 export interface FileDTO {
@@ -173,4 +195,8 @@ export interface ProjectDetailDTO {
   versions: VersionDTO[];
   /** 当前发布面; 未发布为 null */
   publish: PublishDTO | null;
+  /** 待复扫清单 (E-08): 发布前先呈; 复扫清除后自动销账 */
+  openFindings: ScanFindingDTO[];
+  /** 已发布版本最近一次被拦扫描命中 critical 的待处理提示; 无则 null */
+  scanAlert: { versionNo: number; criticalCount: number } | null;
 }

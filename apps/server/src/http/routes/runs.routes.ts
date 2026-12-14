@@ -48,6 +48,9 @@ export function runRoutes(deps: AppDeps) {
       publish: live
         ? { versionNo: live.versionNo, url: live.url, publishedAt: (live.liveAt ?? live.createdAt).toISOString() }
         : null,
+      // E-08 治理面在 PublishService/账本落地后填充 (本步先给空面占位)
+      openFindings: [],
+      scanAlert: null,
     };
     return c.json({ data: detail });
   });

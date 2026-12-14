@@ -210,7 +210,7 @@ export class AppDataRepo {
     projectId: string;
     versionNo: number;
     findings: unknown;
-    decision: "clean" | "blocked" | "publish_anyway" | "resolved";
+    decision: "clean" | "blocked" | "publish_anyway" | "resolved" | "warnings";
   }): Promise<string> {
     const { rows } = await this.db.query<{ id: string }>(
       `insert into security_scans (project_id, version_no, findings, decision)

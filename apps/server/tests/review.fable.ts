@@ -945,6 +945,7 @@ async function sectionScanPublish(): Promise<void> {
       getVersion: async (_p: string, no: number) => versions.find((v) => v.no === no) ?? null,
       recordSecurityScan: async (input: unknown) => { scans.push(input); return "scan-1"; },
       listSecurityScans: async () => [],
+      latestLiveDeployment: async () => null,
       publishVersion: async (_p: string, no: number) => { published.push(no); },
     };
     const pub = new PublishService({
@@ -952,6 +953,8 @@ async function sectionScanPublish(): Promise<void> {
       events: { append: async () => ({}) } as never,
       bus: { publish: () => undefined } as never,
       sandbox: { workdirFor: () => wd } as never,
+      settings: { scan: { entropyThreshold: 4.5 } } as never,
+      ownSecrets: async () => [],
     });
     let code: string | null = null;
     try {

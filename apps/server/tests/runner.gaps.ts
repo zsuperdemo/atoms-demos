@@ -106,7 +106,7 @@ async function bootHarness(provider: LLMProviderPort, net: NetOpts = NET1): Prom
     settings, runs: runsRepo, events: eventsRepo, bus, appData: appDataRepo,
     provider, sandbox, qa: new DeterministicQaJudge(),
   });
-  const publish = new PublishService({ appData: appDataRepo, events: eventsRepo, bus, sandbox });
+  const publish = new PublishService({ appData: appDataRepo, events: eventsRepo, bus, sandbox, settings, ownSecrets: async () => [] });
   const app = createApp({
     settings, db: pool, auth, projects: projectsService,
     runs: runsRepo, events: eventsRepo, bus, appData: appDataRepo, files: filesRepo,

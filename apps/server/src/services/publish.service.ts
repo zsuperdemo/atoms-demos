@@ -1,17 +1,22 @@
 import { readdir, readFile, stat } from "node:fs/promises";
 import path from "node:path";
-import { AppError, type PublishResultDTO } from "@atoms/shared";
+import { AppError, type PublishResultDTO, type ScanFindingDTO } from "@atoms/shared";
+import type { Settings } from "../config/settings.js";
 import type { AppDataRepo } from "../db/repositories/appdata.repo.js";
 import type { EventsRepo } from "../db/repositories/events.repo.js";
 import type { EventBusPort } from "../events/bus.js";
 import type { SandboxDriverPort } from "../sandbox/sandbox.service.js";
-import { scanAppFiles } from "../security/scan.js";
+import { findingHash, scanAppFiles } from "../security/scan.js";
 
 export interface PublishDeps {
   appData: AppDataRepo;
   events: EventsRepo;
   bus: EventBusPort;
   sandbox: SandboxDriverPort;
+  settings: Settings;
+  /** 平台自有凭据明文供给 (E-06): 组合根以项目 id 派生应用令牌并解密
+   * 项目数据库口令后注入; 扫描只在内存中比对, 不落库不进日志。 */
+  ownSecrets: (projectId: string) => Promise<{ label: string; value: string }[]>;
 }
 
 const SKIP_EXTS = new Set([".png", ".jpg", ".jpeg", ".gif", ".ico", ".pdf", ".zip", ".woff", ".woff2"]);
@@ -78,11 +83,16 @@ async function collectAppFiles(
 }
 
 /**
- * 基础发布 + 安全扫描门 (P2): 发布 = 把某版本标记 live 并给出发布面地址
- * (本机形态为该版本预览地址)。发布前先扫描生成代码与配置:
- * 有发现默认拦下 (blocked 留痕), 用户两条出路 — Resolve All (修掉问题后
- * 重新发布, 复扫通过记 resolved) 或 Publish Anyway (显式确认放行,
- * publish_anyway 留痕)。扫描无发现记 clean。
+ * 基础发布 + 安全扫描门 (P2 + 发布门增强包 E-06/E-07/E-08): 发布 = 把某
+ * 版本标记 live 并给出发布面地址 (本机形态为该版本预览地址)。发布前先
+ * 扫描生成代码与配置, 门语义按发现分级 (E-07):
+ * - 仅 critical 阻断发布 (blocked 留痕); high 及以下提示后直接发布
+ *   (decision = warnings, 发现随发布记录留痕);
+ * - critical 被拦后两条出路 — 修掉问题重新发布 (复扫通过记 resolved)
+ *   或 Publish Anyway 显式放行 (publish_anyway 留痕, 治理见 E-08);
+ * - 取证不完整 (scan-incomplete) 与 critical 同级且不可放行
+ *   (fail-closed, 审查 F4-3 口径不变)。
+ * 扫描无发现记 clean。
  */
 export class PublishService {
   constructor(private readonly deps: PublishDeps) {}
@@ -107,12 +117,20 @@ export class PublishService {
 
     const appDir = path.join(this.deps.sandbox.workdirFor(projectId), "app");
     const { files, incomplete } = await collectAppFiles(appDir);
-    const findings = scanAppFiles(files);
+    const findings = scanAppFiles(files, {
+      projectId,
+      ownSecrets: await this.deps.ownSecrets(projectId),
+      entropyThreshold: this.deps.settings.scan.entropyThreshold,
+    });
     // 审查 F4-3: 取证不完整与有发现同级拦截 (fail-closed): 缺口以
-    // scan-incomplete 发现形态呈现, confirmAnyway 亦不可越过 — 证据
-    // 不全时不许人工放行, 先补齐可扫描面。
+    // scan-incomplete 发现形态呈现 (critical/scan-coverage), confirmAnyway
+    // 亦不可越过 — 证据不全时不许人工放行, 先补齐可扫描面。
     for (const gap of incomplete) {
-      findings.push({ file: "(scan)", rule: "scan-incomplete", snippet: gap });
+      findings.push({
+        file: "(scan)", rule: "scan-incomplete", snippet: gap,
+        severity: "critical", category: "scan-coverage",
+        hash: findingHash("scan-incomplete", "(scan)", gap),
+      });
     }
 
     if (findings.length > 0 && (!opts.confirmAnyway || incomplete.length > 0)) {
@@ -122,7 +140,10 @@ export class PublishService {
       await this.emit(projectId, "publish.scanned", {
         versionNo: version.no, decision: "blocked", findings: findings.length,
       });
-      return { status: "blocked", versionNo: version.no, url: null, scanId, findings, decision: "blocked" };
+      return {
+        status: "blocked", versionNo: version.no, url: null, scanId, findings,
+        decision: "blocked", openFindings: [], liveAlert: null, anywayReason: null,
+      };
     }
 
     let decision: "clean" | "publish_anyway" | "resolved";
@@ -143,6 +164,9 @@ export class PublishService {
     const url = version.previewUrl;
     await this.deps.appData.publishVersion(projectId, version.no, url);
     await this.emit(projectId, "publish.live", { versionNo: version.no, url, decision });
-    return { status: "live", versionNo: version.no, url, scanId, findings, decision };
+    return {
+      status: "live", versionNo: version.no, url, scanId, findings, decision,
+      openFindings: [], liveAlert: null, anywayReason: null,
+    };
   }
 }

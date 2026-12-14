@@ -92,5 +92,17 @@ check(
   check("表外模型记账为 0", costCnyFor(s, "no-such-model", 100, 100) === 0);
 }
 
+// 9. E-06 熵阈值: 默认 4.5 / env 覆盖 / 非数与越界点名 (floatIn 口径)
+{
+  const s = loadSettings(baseEnv());
+  check("熵阈值默认 4.5", s.scan.entropyThreshold === 4.5, String(s.scan.entropyThreshold));
+}
+{
+  const s = loadSettings({ ...baseEnv(), SCAN_ENTROPY_THRESHOLD: "5.1" });
+  check("熵阈值 env 覆盖生效", s.scan.entropyThreshold === 5.1, String(s.scan.entropyThreshold));
+}
+check("熵阈值非数点名", thrown({ ...baseEnv(), SCAN_ENTROPY_THRESHOLD: "abc" }).includes("SCAN_ENTROPY_THRESHOLD"));
+check("熵阈值越界点名", thrown({ ...baseEnv(), SCAN_ENTROPY_THRESHOLD: "9" }).includes("SCAN_ENTROPY_THRESHOLD"));
+
 console.log(failures === 0 ? "\nSETTINGS UNIT ALL GREEN" : `\n${failures} FAILURES`);
 process.exit(failures === 0 ? 0 : 1);

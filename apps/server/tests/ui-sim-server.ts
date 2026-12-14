@@ -90,6 +90,7 @@ runner.startSweeper();
 
 const publish = new PublishService({
   appData: appDataRepo, events: eventsRepo, bus, sandbox: sandboxDriver,
+  settings, ownSecrets: async () => [],
 });
 
 const app = createApp({

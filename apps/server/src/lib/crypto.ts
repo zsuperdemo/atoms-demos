@@ -1,4 +1,4 @@
-import { createCipheriv, createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 
 export function sha256(data: string | Buffer): Buffer {
   return createHash("sha256").update(data).digest();
@@ -19,6 +19,17 @@ export function encryptSecret(key: Buffer, plaintext: string): Buffer {
   const cipher = createCipheriv("aes-256-gcm", key, iv);
   const ct = Buffer.concat([cipher.update(plaintext, "utf8"), cipher.final()]);
   return Buffer.concat([iv, cipher.getAuthTag(), ct]);
+}
+
+/** encryptSecret 的逆操作 (发布门增强包 E-06: 发布扫描需以项目数据库
+ * 口令明文做自有凭据值匹配, 组合根解密后只在内存中短暂持有)。 */
+export function decryptSecret(key: Buffer, blob: Buffer): string {
+  const iv = blob.subarray(0, 12);
+  const tag = blob.subarray(12, 28);
+  const ct = blob.subarray(28);
+  const decipher = createDecipheriv("aes-256-gcm", key, iv);
+  decipher.setAuthTag(tag);
+  return Buffer.concat([decipher.update(ct), decipher.final()]).toString("utf8");
 }
 
 export function randomHex(bytes: number): string {

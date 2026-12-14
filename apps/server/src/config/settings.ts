@@ -140,6 +140,13 @@ export interface Settings {
     /** 32 字节 base64, 加密项目数据库密码 */
     masterKey: Buffer;
   };
+  scan: {
+    /** 高熵串检测阈值 (发布门增强包 E-06): 字符串字面量的香农熵
+     * (bit/字符) 达到此值且字符类别混合时记 high 发现。env
+     * SCAN_ENTROPY_THRESHOLD, 默认 4.5 (十六进制哈希串熵上限 4.0 不误报,
+     * 随机令牌串通常 5.0+); 运行时由发布扫描消费, 命中片段标注实测熵值。 */
+    entropyThreshold: number;
+  };
 }
 
 /** 角色模型表解析: 空值视为未设置; 超长值点名报错 (CS-S2) — 不静默丢弃
@@ -196,6 +203,20 @@ function intIn(env: NodeJS.ProcessEnv, key: string, def: number, min: number, ma
   const n = Number(raw);
   if (!Number.isInteger(n) || n < min || n > max) {
     problems.push(`${key}: 须为 ${min}..${max} 的整数, 收到 "${raw}"`);
+    return def;
+  }
+  return n;
+}
+
+/** 浮点配置统一解析 (发布门增强包 E-06): 非数/越界点名报错, 不静默回落 —
+ * 阈值类配置若被误填成 0 或空串, 扫描面会整面失效或整面误报, 与
+ * intIn 同口径在启动期暴露。 */
+function floatIn(env: NodeJS.ProcessEnv, key: string, def: number, min: number, max: number, problems: string[]): number {
+  const raw = env[key];
+  if (raw === undefined || raw === "") return def;
+  const n = Number(raw);
+  if (!Number.isFinite(n) || n < min || n > max) {
+    problems.push(`${key}: 须为 ${min}..${max} 的数值, 收到 "${raw}"`);
     return def;
   }
   return n;
@@ -277,6 +298,9 @@ export function loadSettings(env: NodeJS.ProcessEnv = process.env): Settings {
       priceWarnings: [],
     },
     storage: { masterKey },
+    scan: {
+      entropyThreshold: floatIn(env, "SCAN_ENTROPY_THRESHOLD", 4.5, 3.5, 6.0, problems),
+    },
   };
 
   // 交叉校验 (CS-S2): 端口段起止倒置时 allocatePort 候选集为空、只会误报

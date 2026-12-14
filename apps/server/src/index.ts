@@ -21,6 +21,8 @@ import { AuthService } from "./services/auth.service.js";
 import { ProjectsService } from "./services/projects.service.js";
 import { createApp } from "./http/app.js";
 import { logError, logInfo } from "./lib/log.js";
+import { appTokenFor } from "./lib/app-token.js";
+import { decryptSecret } from "./lib/crypto.js";
 
 const settings = loadSettings();
 for (const w of settings.llm.priceWarnings) {
@@ -63,6 +65,18 @@ void runner.recoverInterrupted().then((n) => {
 
 const publish = new PublishService({
   appData: appDataRepo, events: eventsRepo, bus, sandbox: sandboxDriver,
+  settings,
+  // E-06 自有凭据供给: 应用令牌按项目派生; 数据库口令密文解密后只在
+  // 扫描内存比对中短暂持有, 不落库不进日志 (decryptSecret 与
+  // encryptSecret 同在 lib/crypto 单点)。
+  ownSecrets: async (projectId) => {
+    const out = [{ label: "应用令牌", value: appTokenFor(settings.storage.masterKey, projectId) }];
+    const enc = await projectsRepo.getDbPasswordEnc(projectId);
+    if (enc) {
+      out.push({ label: "数据库口令", value: decryptSecret(settings.storage.masterKey, enc) });
+    }
+    return out;
+  },
 });
 
 const app = createApp({
