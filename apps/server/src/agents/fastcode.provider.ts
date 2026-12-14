@@ -38,7 +38,7 @@ const PAGE_SYSTEM = `你是工程师 Alex。按 Spec 生成单文件 HTML 应用
 - 样式成体系 (与平台模板同规): 顶部主色标题带 (主色底、白字标题); 页面暖纸底 (#f7f4ee), 内容居中限宽 880px; 表单与表格各放一张白色圆角卡片 (圆角 14px、细边、多层浅阴影); 表单字段标签在输入框上方, 输入框高 40px、圆角 8px; 提交按钮主色填充、高 42px、圆角 8px; 表格表头 12px 灰字、行间细分隔线、偶数行浅底斑马纹、悬停高亮; 布尔值用圆角徽记呈现 (是 = 主色底白字, 否 = 灰底); 日期字段在表格中以「YYYY年M月D日」呈现 (如 2026年1月5日), 不许显示 ISO 原始串, 编辑回填日期输入框时须转回 YYYY-MM-DD; 单元格与标题一律 overflow-wrap: anywhere, 长内容换行不撑破布局; 空列表时表格内显示一行提示文字。`;
 
 /** 从模型文本中提取 JSON: 容忍代码围栏与前后杂字, 取第一个完整对象。 */
-export function extractJson(text: string): unknown {
+function extractJson(text: string): unknown {
   const fenced = text.replace(/```(?:json)?/g, "");
   const start = fenced.indexOf("{");
   const end = fenced.lastIndexOf("}");

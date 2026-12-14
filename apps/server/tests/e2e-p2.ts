@@ -6,75 +6,19 @@
  * 场景 B: 干净项目直发成功 → 埋假密钥被扫描拦下 (blocked 留痕)
  *         → Publish Anyway 放行 (publish_anyway 留痕) → 清除后复扫发布 (resolved)。
  */
-import { execFile, spawn } from "node:child_process";
-import { mkdir, rm, writeFile, unlink } from "node:fs/promises";
+import { writeFile, unlink } from "node:fs/promises";
 import path from "node:path";
-import { promisify } from "node:util";
-import { Client } from "pg";
-import { createPool } from "../src/db/pool.js";
-import { runMigrations } from "../src/db/migrate.js";
+import type { Client } from "pg";
+import { bootSuite, createCheck, makeClient, sleep, type Session } from "./harness.js";
 
-const execFileP = promisify(execFile);
-const PG_BIN = "/opt/atoms-pg/native/bin";
 const PG_PORT = 55435;
 const DATA_DIR = "/tmp/atoms-pg-data-e2e-p2";
 const HTTP_PORT = 18083;
 const BASE = `http://127.0.0.1:${HTTP_PORT}`;
 const PROJECTS_DIR = "/tmp/atoms-projects-e2e-p2";
-const DB_URL = `postgres://postgres@127.0.0.1:${PG_PORT}/atoms_p2`;
 
-let failures = 0;
-function check(name: string, cond: boolean, detail?: string): void {
-  if (cond) console.log(`  PASS ${name}`);
-  else {
-    failures += 1;
-    console.log(`  FAIL ${name}${detail ? ` — ${detail}` : ""}`);
-  }
-}
-
-interface Session { cookie: string; csrf: string }
-
-async function guest(): Promise<Session> {
-  const res = await fetch(`${BASE}/api/auth/guest`, { method: "POST" });
-  const cookie = res.headers.get("set-cookie") ?? "";
-  const body = (await res.json()) as { data: { csrfToken: string } };
-  return { cookie: cookie.split(";")[0] ?? "", csrf: body.data.csrfToken };
-}
-
-async function api<T>(
-  s: Session, method: string, p: string, body?: unknown,
-): Promise<{ status: number; json: T }> {
-  const res = await fetch(`${BASE}${p}`, {
-    method,
-    headers: {
-      cookie: s.cookie,
-      "content-type": "application/json",
-      ...(method !== "GET" ? { "x-atoms-csrf": s.csrf } : {}),
-    },
-    body: body === undefined ? undefined : JSON.stringify(body),
-  });
-  const json = (await res.json().catch(() => ({}))) as T;
-  return { status: res.status, json };
-}
-
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-
-async function waitRunStatus(
-  s: Session, projectId: string, runId: string, want: string[], timeoutMs = 120000,
-): Promise<string> {
-  const t0 = Date.now();
-  let last = "";
-  while (Date.now() - t0 < timeoutMs) {
-    const { json } = await api<{ data: { run: { status: string } } }>(
-      s, "GET", `/api/projects/${projectId}/runs/${runId}`,
-    );
-    last = json.data.run.status;
-    if (want.includes(last)) return last;
-    if (["failed", "cancelled"].includes(last) && !want.includes(last)) return last;
-    await sleep(500);
-  }
-  return last;
-}
+const { check, bump, finish } = createCheck();
+const { guest, api, waitRunStatus } = makeClient(BASE, { waitTimeoutMs: 120_000 });
 
 interface DetailShape {
   preview: { url: string | null };
@@ -342,79 +286,37 @@ async function scenarioC(s: Session): Promise<void> {
 }
 
 async function main(): Promise<void> {
-  await rm(DATA_DIR, { recursive: true, force: true });
-  await rm(PROJECTS_DIR, { recursive: true, force: true });
-  await mkdir(DATA_DIR, { recursive: true });
-  await execFileP("chown", ["-R", "atomspg:atomspg", DATA_DIR]);
-  const asPg = (bin: string, args: string[]) =>
-    execFileP("runuser", ["-u", "atomspg", "--", bin, ...args]);
-  await asPg(`${PG_BIN}/initdb`, ["-D", DATA_DIR, "-U", "postgres", "--auth=trust", "--no-instructions"]);
-  await asPg(`${PG_BIN}/pg_ctl`, ["-D", DATA_DIR, "-o", `-p ${PG_PORT} -k /tmp`, "-l", "/tmp/atoms-pg-e2e-p2.log", "start"]);
-  const admin = new Client({ connectionString: `postgres://postgres@127.0.0.1:${PG_PORT}/postgres` });
-  await admin.connect();
-  await admin.query("create database atoms_p2");
-  await admin.end();
-  const pool = createPool(DB_URL);
-  const applied = await runMigrations(pool);
-  console.log(`migrations applied: ${applied.join(", ") || "(none)"}`);
-  await pool.end();
-
-  const server = spawn("node", ["--import", "tsx", "src/index.ts"], {
-    cwd: new URL("..", import.meta.url).pathname,
-    env: {
-      ...process.env,
-      DATABASE_URL: DB_URL,
-      MASTER_KEY: Buffer.alloc(32, 7).toString("base64"),
-      PORT: String(HTTP_PORT),
-      PROJECTS_DIR,
-      SANDBOX_PORT_START: "19300",
-      SANDBOX_PORT_END: "19399",
-    },
+  const suite = await bootSuite({
+    pgPort: PG_PORT, dataDir: DATA_DIR, httpPort: HTTP_PORT, dbName: "atoms_p2",
+    projectsDir: PROJECTS_DIR, sandboxStart: 19300, sandboxEnd: 19399,
+    pgLogFile: "/tmp/atoms-pg-e2e-p2.log",
   });
-  server.stdout?.on("data", (d: Buffer) => process.stdout.write(`[server] ${d}`));
-  server.stderr?.on("data", (d: Buffer) => process.stdout.write(`[server:err] ${d}`));
-
   try {
-    let healthy = false;
-    for (let i = 0; i < 60; i++) {
-      try {
-        const r = await fetch(`${BASE}/healthz`);
-        if (r.ok) { healthy = true; break; }
-      } catch { /* retry */ }
-      await sleep(500);
-    }
-    if (!healthy) throw new Error("server did not become healthy");
-
     const s = await guest();
-    const pg = new Client({ connectionString: DB_URL });
-    await pg.connect();
+    const pg = await suite.pgClient();
     try {
       await scenarioA(s, pg);
     } catch (e) {
-      failures += 1;
+      bump();
       console.log(`  FAIL scenario A threw: ${e instanceof Error ? e.message : String(e)}`);
     }
     try {
       await scenarioB(s, pg);
     } catch (e) {
-      failures += 1;
+      bump();
       console.log(`  FAIL scenario B threw: ${e instanceof Error ? e.message : String(e)}`);
     }
     try {
       await scenarioC(s);
     } catch (e) {
-      failures += 1;
+      bump();
       console.log(`  FAIL scenario C threw: ${e instanceof Error ? e.message : String(e)}`);
     }
     await pg.end();
   } finally {
-    server.kill("SIGTERM");
-    await execFileP("pkill", ["-f", PROJECTS_DIR]).catch(() => undefined);
-    await execFileP("runuser", ["-u", "atomspg", "--", `${PG_BIN}/pg_ctl`, "-D", DATA_DIR, "stop", "-m", "fast"])
-      .catch(() => undefined);
+    await suite.stop();
   }
-  console.log(failures === 0 ? "\nP2 E2E ALL GREEN" : `\nP2 E2E FAILURES: ${failures}`);
-  process.exit(failures === 0 ? 0 : 1);
+  finish("P2 E2E");
 }
 
 void main();

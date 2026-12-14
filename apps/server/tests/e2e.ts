@@ -5,113 +5,17 @@
  * 另测: SSE Last-Event-Id 续传 / 审批超时释放名额 / stop 终态 / reject / 文件上传白名单。
  * 零付费调用 (DeterministicFakeProvider)。逐例留证, 不只报总数。
  */
-import { execFile, spawn } from "node:child_process";
-import { mkdir, rm } from "node:fs/promises";
-import { promisify } from "node:util";
-import { Client } from "pg";
-import { createPool } from "../src/db/pool.js";
-import { runMigrations } from "../src/db/migrate.js";
+import type { Client } from "pg";
+import { bootSuite, createCheck, makeClient, sleep, type Session } from "./harness.js";
 
-const execFileP = promisify(execFile);
-const PG_BIN = "/opt/atoms-pg/native/bin";
 const PG_PORT = 55434;
 const DATA_DIR = "/tmp/atoms-pg-data-e2e";
 const HTTP_PORT = 18082;
 const BASE = `http://127.0.0.1:${HTTP_PORT}`;
 const PROJECTS_DIR = "/tmp/atoms-projects-e2e";
-const DB_URL = `postgres://postgres@127.0.0.1:${PG_PORT}/atoms_p1`;
 
-let failures = 0;
-function check(name: string, cond: boolean, detail?: string): void {
-  if (cond) console.log(`  PASS ${name}`);
-  else {
-    failures += 1;
-    console.log(`  FAIL ${name}${detail ? ` — ${detail}` : ""}`);
-  }
-}
-
-interface Session { cookie: string; csrf: string }
-
-async function guest(): Promise<Session> {
-  const res = await fetch(`${BASE}/api/auth/guest`, { method: "POST" });
-  const cookie = res.headers.get("set-cookie") ?? "";
-  const body = (await res.json()) as { data: { csrfToken: string } };
-  return { cookie: cookie.split(";")[0] ?? "", csrf: body.data.csrfToken };
-}
-
-async function api<T>(
-  s: Session, method: string, path: string, body?: unknown,
-): Promise<{ status: number; json: T }> {
-  const res = await fetch(`${BASE}${path}`, {
-    method,
-    headers: {
-      cookie: s.cookie,
-      "content-type": "application/json",
-      ...(method !== "GET" ? { "x-atoms-csrf": s.csrf } : {}),
-    },
-    body: body === undefined ? undefined : JSON.stringify(body),
-  });
-  const json = (await res.json().catch(() => ({}))) as T;
-  return { status: res.status, json };
-}
-
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-
-async function waitRunStatus(
-  s: Session, projectId: string, runId: string, want: string[], timeoutMs = 90000,
-): Promise<string> {
-  const t0 = Date.now();
-  let last = "";
-  while (Date.now() - t0 < timeoutMs) {
-    const { json } = await api<{ data: { run: { status: string } } }>(
-      s, "GET", `/api/projects/${projectId}/runs/${runId}`,
-    );
-    last = json.data.run.status;
-    if (want.includes(last)) return last;
-    if (["failed", "cancelled"].includes(last) && !want.includes(last)) return last;
-    await sleep(500);
-  }
-  return last;
-}
-
-/** 读 SSE 直到 predicate 命中或超时; 返回收到的事件列表。 */
-async function readSse(
-  s: Session, projectId: string, after: number,
-  predicate: (envs: { seq: number; type: string }[]) => boolean, timeoutMs = 15000,
-): Promise<{ seq: number; type: string }[]> {
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
-  const envs: { seq: number; type: string }[] = [];
-  try {
-    const res = await fetch(`${BASE}/api/projects/${projectId}/events?after=${after}`, {
-      headers: { cookie: s.cookie },
-      signal: ctrl.signal,
-    });
-    const reader = res.body!.getReader();
-    const decoder = new TextDecoder();
-    let buf = "";
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      buf += decoder.decode(value, { stream: true });
-      const frames = buf.split("\n\n");
-      buf = frames.pop() ?? "";
-      for (const frame of frames) {
-        const dataLine = frame.split("\n").find((l) => l.startsWith("data:"));
-        if (!dataLine) continue;
-        try {
-          const env = JSON.parse(dataLine.slice(5)) as { seq: number; type: string };
-          envs.push(env);
-        } catch { /* heartbeat 等非数据帧 */ }
-      }
-      if (predicate(envs)) break;
-    }
-  } catch { /* abort 属预期 */ } finally {
-    clearTimeout(timer);
-    ctrl.abort();
-  }
-  return envs;
-}
+const { check, bump, finish } = createCheck();
+const { guest, api, waitRunStatus, readSse } = makeClient(BASE);
 
 interface CaseDef {
   name: string;
@@ -330,74 +234,29 @@ async function extraTests(s: Session): Promise<void> {
 }
 
 async function main(): Promise<void> {
-  await rm(DATA_DIR, { recursive: true, force: true });
-  await rm(PROJECTS_DIR, { recursive: true, force: true });
-  await mkdir(DATA_DIR, { recursive: true });
-  await execFileP("chown", ["-R", "atomspg:atomspg", DATA_DIR]);
-  const asPg = (bin: string, args: string[]) =>
-    execFileP("runuser", ["-u", "atomspg", "--", bin, ...args]);
-  await asPg(`${PG_BIN}/initdb`, ["-D", DATA_DIR, "-U", "postgres", "--auth=trust", "--no-instructions"]);
-  await asPg(`${PG_BIN}/pg_ctl`, ["-D", DATA_DIR, "-o", `-p ${PG_PORT} -k /tmp`, "-l", "/tmp/atoms-pg-e2e.log", "start"]);
-  const admin = new Client({ connectionString: `postgres://postgres@127.0.0.1:${PG_PORT}/postgres` });
-  await admin.connect();
-  await admin.query("create database atoms_p1");
-  await admin.end();
-  const pool = createPool(DB_URL);
-  const applied = await runMigrations(pool);
-  console.log(`migrations applied: ${applied.join(", ") || "(none)"}`);
-  await pool.end();
-
-  const server = spawn("node", ["--import", "tsx", "src/index.ts"], {
-    cwd: new URL("..", import.meta.url).pathname,
-    env: {
-      ...process.env,
-      DATABASE_URL: DB_URL,
-      MASTER_KEY: Buffer.alloc(32, 7).toString("base64"),
-      PORT: String(HTTP_PORT),
-      PROJECTS_DIR,
-      SANDBOX_PORT_START: "19200",
-      SANDBOX_PORT_END: "19299",
-      PLATFORM_INTERNAL_URL: BASE,
-      APPROVAL_TIMEOUT_MS: "3000",
-      APPROVAL_SWEEP_MS: "200",
-    },
+  const suite = await bootSuite({
+    pgPort: PG_PORT, dataDir: DATA_DIR, httpPort: HTTP_PORT, dbName: "atoms_p1",
+    projectsDir: PROJECTS_DIR, sandboxStart: 19200, sandboxEnd: 19299,
+    pgLogFile: "/tmp/atoms-pg-e2e.log",
+    env: { PLATFORM_INTERNAL_URL: BASE, APPROVAL_TIMEOUT_MS: "3000", APPROVAL_SWEEP_MS: "200" },
   });
-  server.stdout?.on("data", (d: Buffer) => process.stdout.write(`[server] ${d}`));
-  server.stderr?.on("data", (d: Buffer) => process.stdout.write(`[server:err] ${d}`));
-
   try {
-    let healthy = false;
-    for (let i = 0; i < 60; i++) {
-      try {
-        const r = await fetch(`${BASE}/healthz`);
-        if (r.ok) { healthy = true; break; }
-      } catch { /* retry */ }
-      await sleep(500);
-    }
-    if (!healthy) throw new Error("server did not become healthy");
-
     const s = await guest();
-    const pg = new Client({ connectionString: DB_URL });
-    await pg.connect();
+    const pg = await suite.pgClient();
     for (const def of CASES) {
       try {
         await runCase(s, def, pg);
       } catch (e) {
-        failures += 1;
+        bump();
         console.log(`  FAIL case ${def.name} threw: ${e instanceof Error ? e.message : String(e)}`);
       }
     }
     await extraTests(s);
     await pg.end();
   } finally {
-    server.kill("SIGTERM");
-    // 清理本测试的沙箱子进程 (归属: 命令行含 PROJECTS_DIR, D3 只杀自有)
-    await execFileP("pkill", ["-f", PROJECTS_DIR]).catch(() => undefined);
-    await execFileP("runuser", ["-u", "atomspg", "--", `${PG_BIN}/pg_ctl`, "-D", DATA_DIR, "stop", "-m", "fast"])
-      .catch(() => undefined);
+    await suite.stop();
   }
-  console.log(failures === 0 ? "\nE2E ALL GREEN" : `\nE2E FAILURES: ${failures}`);
-  process.exit(failures === 0 ? 0 : 1);
+  finish("E2E");
 }
 
 void main();

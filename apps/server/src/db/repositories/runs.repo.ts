@@ -51,6 +51,27 @@ const toRunDTO = (r: RunRow): RunDTO => ({
   endedAt: r.ended_at?.toISOString() ?? null,
 });
 
+/** 消息行 → DTO (D4: 三处内联映射收敛为单点, 与 toRunDTO 同模式)。 */
+interface MessageRow {
+  id: string; project_id: string; run_id: string | null;
+  role: MessageDTO["role"]; agent: MessageDTO["agent"]; content: string; created_at: Date;
+}
+
+const toMessageDTO = (r: MessageRow): MessageDTO => ({
+  id: r.id, projectId: r.project_id, runId: r.run_id, role: r.role,
+  agent: r.agent, content: r.content, createdAt: r.created_at.toISOString(),
+});
+
+/** 工件行 → DTO (D4: 三处内联映射收敛为单点)。 */
+interface ArtifactRow {
+  id: string; run_id: string; kind: ArtifactDTO["kind"]; version: number; content: unknown; created_at: Date;
+}
+
+const toArtifactDTO = (r: ArtifactRow): ArtifactDTO => ({
+  id: r.id, runId: r.run_id, kind: r.kind, version: r.version,
+  content: r.content, createdAt: r.created_at.toISOString(),
+});
+
 const isUniqueViolation = (e: unknown, constraint: string): boolean =>
   typeof e === "object" && e !== null && (e as { code?: string; constraint?: string }).code === "23505" &&
   (e as { constraint?: string }).constraint === constraint;
@@ -154,33 +175,20 @@ export class RunsRepo {
     agent: MessageDTO["agent"];
     content: string;
   }): Promise<MessageDTO> {
-    const { rows } = await this.db.query<{
-      id: string; project_id: string; run_id: string | null;
-      role: MessageDTO["role"]; agent: MessageDTO["agent"]; content: string; created_at: Date;
-    }>(
+    const { rows } = await this.db.query<MessageRow>(
       `insert into messages (id, project_id, run_id, role, agent, content)
        values ($1, $2, $3, $4, $5, $6) returning *`,
       [randomUUID(), input.projectId, input.runId, input.role, input.agent, input.content],
     );
-    const r = rows[0]!;
-    return {
-      id: r.id, projectId: r.project_id, runId: r.run_id, role: r.role,
-      agent: r.agent, content: r.content, createdAt: r.created_at.toISOString(),
-    };
+    return toMessageDTO(rows[0]!);
   }
 
   async listMessages(projectId: string, limit = 200): Promise<MessageDTO[]> {
-    const { rows } = await this.db.query<{
-      id: string; project_id: string; run_id: string | null;
-      role: MessageDTO["role"]; agent: MessageDTO["agent"]; content: string; created_at: Date;
-    }>(
+    const { rows } = await this.db.query<MessageRow>(
       "select * from messages where project_id = $1 order by created_at asc limit $2",
       [projectId, limit],
     );
-    return rows.map((r) => ({
-      id: r.id, projectId: r.project_id, runId: r.run_id, role: r.role,
-      agent: r.agent, content: r.content, createdAt: r.created_at.toISOString(),
-    }));
+    return rows.map(toMessageDTO);
   }
 
   // ---- artifacts ----
@@ -190,40 +198,31 @@ export class RunsRepo {
     kind: ArtifactDTO["kind"];
     content: unknown;
   }): Promise<ArtifactDTO> {
-    const { rows } = await this.db.query<{
-      id: string; run_id: string; kind: ArtifactDTO["kind"]; version: number; content: unknown; created_at: Date;
-    }>(
+    const { rows } = await this.db.query<ArtifactRow>(
       `insert into artifacts (project_id, run_id, kind, version, content)
        select $1, $2, $3, coalesce(max(version), 0) + 1, $4::jsonb
          from artifacts where project_id = $1 and kind = $3
        returning *`,
       [input.projectId, input.runId, input.kind, JSON.stringify(input.content)],
     );
-    const r = rows[0]!;
-    return { id: r.id, runId: r.run_id, kind: r.kind, version: r.version, content: r.content, createdAt: r.created_at.toISOString() };
+    return toArtifactDTO(rows[0]!);
   }
 
   async listArtifacts(runId: string): Promise<ArtifactDTO[]> {
-    const { rows } = await this.db.query<{
-      id: string; run_id: string; kind: ArtifactDTO["kind"]; version: number; content: unknown; created_at: Date;
-    }>(
+    const { rows } = await this.db.query<ArtifactRow>(
       "select * from artifacts where run_id = $1 order by created_at asc",
       [runId],
     );
-    return rows.map((r) => ({
-      id: r.id, runId: r.run_id, kind: r.kind, version: r.version, content: r.content, createdAt: r.created_at.toISOString(),
-    }));
+    return rows.map(toArtifactDTO);
   }
 
   async latestArtifact(projectId: string, kind: ArtifactDTO["kind"]): Promise<ArtifactDTO | null> {
-    const { rows } = await this.db.query<{
-      id: string; run_id: string; kind: ArtifactDTO["kind"]; version: number; content: unknown; created_at: Date;
-    }>(
+    const { rows } = await this.db.query<ArtifactRow>(
       "select * from artifacts where project_id = $1 and kind = $2 order by version desc limit 1",
       [projectId, kind],
     );
     const r = rows[0];
-    return r ? { id: r.id, runId: r.run_id, kind: r.kind, version: r.version, content: r.content, createdAt: r.created_at.toISOString() } : null;
+    return r ? toArtifactDTO(r) : null;
   }
 
   // ---- approvals ----

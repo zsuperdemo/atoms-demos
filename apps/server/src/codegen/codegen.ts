@@ -20,7 +20,7 @@ export function appSchemaName(projectId: string): string {
   return `app_${projectId}`;
 }
 
-export function codegenSchemaSql(projectId: string, spec: Spec): string {
+function codegenSchemaSql(projectId: string, spec: Spec): string {
   const schema = appSchemaName(projectId);
   const { entity } = spec.core;
   const cols = entity.fields
@@ -57,7 +57,7 @@ function pascal(name: string): string {
     .join("");
 }
 
-export function codegenApiTypes(spec: Spec): string {
+function codegenApiTypes(spec: Spec): string {
   const { entity } = spec.core;
   const name = pascal(entity.name);
   const fields = entity.fields
@@ -81,7 +81,7 @@ export function codegenApiTypes(spec: Spec): string {
   ].join("\n");
 }
 
-export function codegenManifest(projectId: string, spec: Spec): string {
+function codegenManifest(projectId: string, spec: Spec): string {
   const { core } = spec;
   // 键序固定构造, 保证字节稳定
   const manifest = {

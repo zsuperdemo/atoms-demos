@@ -1,4 +1,4 @@
-import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, timingSafeEqual, type DecipherGCM } from "node:crypto";
+import { createCipheriv, createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 
 export function sha256(data: string | Buffer): Buffer {
   return createHash("sha256").update(data).digest();
@@ -21,21 +21,8 @@ export function encryptSecret(key: Buffer, plaintext: string): Buffer {
   return Buffer.concat([iv, cipher.getAuthTag(), ct]);
 }
 
-export function decryptSecret(key: Buffer, blob: Buffer): string {
-  const iv = blob.subarray(0, 12);
-  const tag = blob.subarray(12, 28);
-  const ct = blob.subarray(28);
-  const decipher = createDecipheriv("aes-256-gcm", key, iv) as DecipherGCM;
-  decipher.setAuthTag(tag);
-  return Buffer.concat([decipher.update(ct), decipher.final()]).toString("utf8");
-}
-
 export function randomHex(bytes: number): string {
   return randomBytes(bytes).toString("hex");
-}
-
-export function hmacHex(key: string, data: string): string {
-  return createHmac("sha256", key).update(data).digest("hex");
 }
 
 /** HMAC-SHA256 (Buffer 密钥), 供 CSRF 令牌派生。 */

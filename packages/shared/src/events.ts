@@ -1,27 +1,31 @@
 // 事件信封 (v4 定案 4.1): data 为判别联合, 按 type 收窄。
 // 生产者与消费者同批交付 (LESSONS-GUARD B3): 平台前端时间线消费全部 type。
 
-export type EventType =
-  | "run.created"
-  | "run.status"
-  | "step.started"
-  | "step.progress"
-  | "step.completed"
-  | "step.failed"
-  | "message.created"
-  | "artifact.created"
-  | "approval.required"
-  | "approval.decided"
-  | "approval.timeout"
-  | "sandbox.status"
-  | "preview.ready"
-  | "qa.judged"
-  | "version.created"
-  | "version.rolled_back"
-  | "publish.scanned"
-  | "publish.live"
-  | "file.uploaded"
-  | "run.completed";
+/** 事件类型单点真源 (D5): 类型与运行时清单同源派生, 消费者 (前端 SSE 订阅等) 禁止再手抄一份清单。 */
+export const EVENT_TYPES = [
+  "run.created",
+  "run.status",
+  "step.started",
+  "step.progress",
+  "step.completed",
+  "step.failed",
+  "message.created",
+  "artifact.created",
+  "approval.required",
+  "approval.decided",
+  "approval.timeout",
+  "sandbox.status",
+  "preview.ready",
+  "qa.judged",
+  "version.created",
+  "version.rolled_back",
+  "publish.scanned",
+  "publish.live",
+  "file.uploaded",
+  "run.completed",
+] as const;
+
+export type EventType = (typeof EVENT_TYPES)[number];
 
 export interface EventEnvelope<T extends EventType = EventType, D = unknown> {
   version: 1;

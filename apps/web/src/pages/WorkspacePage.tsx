@@ -3,6 +3,7 @@ import type {
   ApprovalDTO, ArtifactDTO, EventEnvelope, FileDTO, MessageDTO,
   ProjectDetailDTO, ProjectSummaryDTO, RunDTO,
 } from "@atoms/shared";
+import { EVENT_TYPES } from "@atoms/shared";
 import { api, ApiClientError } from "../lib/api.js";
 import {
   AGENTS, agentInfo, fieldTypeWord, humanizeEvent, humanizeMessage, previewStatusWord,
@@ -124,11 +125,7 @@ export function WorkspacePage({
         }
       } catch { /* 非数据帧忽略 */ }
     };
-    const types = ["run.created", "run.status", "step.started", "step.progress", "step.completed", "step.failed",
-      "message.created", "artifact.created", "approval.required", "approval.decided",
-      "approval.timeout", "sandbox.status", "preview.ready", "version.created", "run.completed", "file.uploaded",
-      "qa.judged", "version.rolled_back", "publish.scanned", "publish.live"];
-    for (const t of types) es.addEventListener(t, onEvent);
+    for (const t of EVENT_TYPES) es.addEventListener(t, onEvent);
     return () => es.close();
   }, [project.id, refresh]);
 

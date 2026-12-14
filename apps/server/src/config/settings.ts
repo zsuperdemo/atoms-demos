@@ -3,7 +3,7 @@
 
 export type AgentRole = "mike" | "emma" | "bob" | "alex" | "qa";
 
-export const AGENT_ROLES: readonly AgentRole[] = ["mike", "emma", "bob", "alex", "qa"];
+const AGENT_ROLES: readonly AgentRole[] = ["mike", "emma", "bob", "alex", "qa"];
 
 /** 角色模型解析的唯一实现 (B2 单点真源, CS-S3): 角色专属配置优先,
  * 缺省回落默认模型。Settings 面与 FastCodeProvider 面都委托本函数, 不许

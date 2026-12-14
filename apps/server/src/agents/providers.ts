@@ -9,7 +9,7 @@ import { FastCodeProvider } from "./fastcode.provider.js";
  * 不改 Agent 与编排。默认 fake (测试替身, 可复现); fastcode 为用户定案的
  * 自建中转 (22:31 令), 经 LLM_PROVIDER=fastcode 切换, key 只从 env 注入。
  */
-export const PROVIDER_REGISTRY: Record<string, (settings: Settings) => LLMProviderPort> = {
+const PROVIDER_REGISTRY: Record<string, (settings: Settings) => LLMProviderPort> = {
   fake: () => new DeterministicFakeProvider(),
   fastcode: (settings) => {
     if (!settings.llm.fastcodeApiKey) {
