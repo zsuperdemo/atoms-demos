@@ -19,8 +19,12 @@ export interface Settings {
     /** 审批等待上限, 超时释放项目活跃名额 (定案 4.3 / G1) */
     approvalTimeoutMs: number;
     approvalSweepMs: number;
-    /** 单 run 预算上限 (元); 成本参数首轮实测后重定标 (定案 3.3) */
+    /** 单 run 预算记账值 (元): 用户 22:31 令 Demo 不设额度硬上限,
+     * 本值只作记账口径落 runs.budget_cny, 不拦截生成; 防失控靠 maxStepsPerRun
+     * 与 llm.requestTimeoutMs 两个技术上限。 */
     runBudgetCny: number;
+    /** 单 run 步数上限 (防死循环技术上限, 非额度) */
+    maxStepsPerRun: number;
   };
   upload: {
     /** 参考文件单文件上限 (N07/N10, 边界一处校验) */
@@ -36,8 +40,16 @@ export interface Settings {
     memoryMb: number;
   };
   llm: {
-    /** 供应商注册表键 (E1: 走注册表不硬编码); 本批只注册 fake */
+    /** 供应商注册表键 (E1: 走注册表不硬编码): fake | fastcode */
     provider: string;
+    /** FastCode OpenAI 兼容面 base URL (FASTCODE_BASE_URL) */
+    fastcodeBaseUrl: string;
+    /** FastCode API Key: 只从服务端 env 读 (FASTCODE_API_KEY), 禁进仓库/前端/日志 */
+    fastcodeApiKey: string | null;
+    /** 模型名 (LLM_MODEL): 业务代码禁止硬编码模型名 (E1); 按 Agent 分模型在 P2 以配置扩展 */
+    model: string;
+    /** 单次 LLM 请求超时 (防失控技术上限, 非额度) */
+    requestTimeoutMs: number;
   };
   storage: {
     /** 32 字节 base64, 加密项目数据库密码 */
@@ -101,6 +113,7 @@ export function loadSettings(env: NodeJS.ProcessEnv = process.env): Settings {
       approvalTimeoutMs: intIn(env, "APPROVAL_TIMEOUT_MS", 600_000, 1_000, 86_400_000, problems),
       approvalSweepMs: intIn(env, "APPROVAL_SWEEP_MS", 1_000, 100, 60_000, problems),
       runBudgetCny: intIn(env, "RUN_BUDGET_CNY", 10, 1, 10_000, problems),
+      maxStepsPerRun: intIn(env, "PIPELINE_MAX_STEPS_PER_RUN", 64, 4, 10_000, problems),
     },
     upload: {
       maxFileBytes: intIn(env, "UPLOAD_MAX_FILE_BYTES", 5_242_880, 1_024, 104_857_600, problems),
@@ -112,7 +125,13 @@ export function loadSettings(env: NodeJS.ProcessEnv = process.env): Settings {
       cpuCores: intIn(env, "SANDBOX_CPU_CORES", 1, 1, 16, problems),
       memoryMb: intIn(env, "SANDBOX_MEMORY_MB", 512, 64, 32_768, problems),
     },
-    llm: { provider: env["LLM_PROVIDER"] ?? "fake" },
+    llm: {
+      provider: env["LLM_PROVIDER"] ?? "fake",
+      fastcodeBaseUrl: env["FASTCODE_BASE_URL"] ?? "https://fastcode.world/v1",
+      fastcodeApiKey: env["FASTCODE_API_KEY"] || null,
+      model: env["LLM_MODEL"] ?? "claude-haiku-4-5",
+      requestTimeoutMs: intIn(env, "LLM_REQUEST_TIMEOUT_MS", 60_000, 1_000, 600_000, problems),
+    },
     storage: { masterKey },
   };
 

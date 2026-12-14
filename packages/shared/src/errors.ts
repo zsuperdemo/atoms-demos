@@ -13,6 +13,8 @@ export const ERROR_CODES = {
   RATE_LIMITED: { http: 429, retryable: true },
   QUOTA_EXCEEDED: { http: 429, retryable: false },
   INTERNAL: { http: 500, retryable: true },
+  LLM_UPSTREAM: { http: 502, retryable: true },
+  STEP_LIMIT_EXCEEDED: { http: 500, retryable: false },
   DB_UNAVAILABLE: { http: 503, retryable: true },
 } as const;
 

@@ -75,6 +75,8 @@ export class RunnerService {
   private sweepTimer: NodeJS.Timeout | null = null;
   private readonly executing = new Set<string>();
   private readonly stopRequested = new Set<string>();
+  private readonly stepCounts = new Map<string, number>();
+  private readonly usageByRun = new Map<string, { calls: number; promptTokens: number; completionTokens: number; model: string }>();
 
   constructor(private readonly deps: RunnerDeps) {}
 
@@ -200,6 +202,12 @@ export class RunnerService {
     kind: "llm" | "tool" | "gate",
     fn: () => Promise<T>,
   ): Promise<T> {
+    // 步数上限 (防死循环技术上限, 非额度): 超限即终局, 不再继续消耗
+    const n = (this.stepCounts.get(run.id) ?? 0) + 1;
+    this.stepCounts.set(run.id, n);
+    if (n > this.settings.pipeline.maxStepsPerRun) {
+      throw new AppError("STEP_LIMIT_EXCEEDED", `单 run 步数超过上限 ${this.settings.pipeline.maxStepsPerRun}`);
+    }
     await this.deps.runs.recordStep({ runId: run.id, stepKey, agent, kind, status: "started" });
     await this.emit(run.projectId, run.id, "step.started", agent as never, { stepKey });
     try {
@@ -217,6 +225,30 @@ export class RunnerService {
     }
   }
 
+  /** 用量记账 (只记不拦): 累加到内存, run 终局时落 state; 记账失败不拦截生成。 */
+  private noteUsage(runId: string, usage?: { model: string; promptTokens: number | null; completionTokens: number | null }): void {
+    if (!usage) return;
+    const cur = this.usageByRun.get(runId) ?? { calls: 0, promptTokens: 0, completionTokens: 0, model: usage.model };
+    cur.calls += 1;
+    cur.promptTokens += usage.promptTokens ?? 0;
+    cur.completionTokens += usage.completionTokens ?? 0;
+    cur.model = usage.model;
+    this.usageByRun.set(runId, cur);
+  }
+
+  private async flushUsage(runId: string): Promise<void> {
+    const usage = this.usageByRun.get(runId);
+    this.usageByRun.delete(runId);
+    this.stepCounts.delete(runId);
+    if (!usage) return;
+    try {
+      const state = await this.deps.runs.getState(runId);
+      await this.deps.runs.updateState(runId, { ...state, usage });
+    } catch {
+      // 记账失败不拦截生成 (用户 22:31 令): 静默放弃本次落账
+    }
+  }
+
   /** Emma: PRD 产出 + 契约校验 (失败重试 1 次, 再败 CONTRACT_INVALID 终局; 降级阶梯 P2)。 */
   private async producePrd(run: RunDTO): Promise<{ content: Prd; artifactId: string } | null> {
     await this.setStatus(run, "planning_prd");
@@ -224,8 +256,9 @@ export class RunnerService {
     for (let attempt = 0; attempt < 2; attempt++) {
       try {
         const content = await this.step(run, `emma.prd.${attempt}`, "emma", "llm", async () => {
-          const raw = await this.deps.provider.draftPrd(run.requirement ?? "");
-          return prdSchema.parse(raw);
+          const draft = await this.deps.provider.draftPrd(run.requirement ?? "");
+          this.noteUsage(run.id, draft.usage);
+          return prdSchema.parse(draft.value);
         });
         const artifact = await this.deps.runs.createArtifact({
           projectId: run.projectId, runId: run.id, kind: "prd", content,
@@ -254,8 +287,9 @@ export class RunnerService {
     for (let attempt = 0; attempt < 2 && !spec; attempt++) {
       try {
         spec = await this.step(run, `bob.spec.${attempt}`, "bob", "llm", async () => {
-          const raw = await this.deps.provider.draftSpec(prd);
-          return specSchema.parse(raw);
+          const draft = await this.deps.provider.draftSpec(prd);
+          this.noteUsage(run.id, draft.usage);
+          return specSchema.parse(draft.value);
         });
         const artifact = await this.deps.runs.createArtifact({
           projectId: run.projectId, runId: run.id, kind: "spec", content: spec,
@@ -309,6 +343,7 @@ export class RunnerService {
   }
 
   private async finalizeCancelled(runId: string, klass: string): Promise<void> {
+    await this.flushUsage(runId);
     const run = await this.deps.runs.get(runId);
     if (!run) return;
     this.stopRequested.delete(runId);
@@ -455,8 +490,9 @@ export class RunnerService {
     const projectId = run.projectId;
     const generated = await this.step(run, "alex.build", "alex", "tool", async () => {
       const cg = runCodegen(projectId, spec);
-      const page = await this.deps.provider.draftAppPage(spec);
-      const files = [...cg.files, page];
+      const pageDraft = await this.deps.provider.draftAppPage(spec);
+      this.noteUsage(run.id, pageDraft.usage);
+      const files = [...cg.files, pageDraft.value];
       const appDir = await this.deps.sandbox.writeAppFiles(projectId, files);
       await this.deps.appData.applySchemaSql(cg.schemaSql);
       const settings = (await this.deps.appData.getProjectSettings(projectId)) ?? {};
@@ -530,10 +566,12 @@ export class RunnerService {
       content: `生成完成: ${spec.core.appName} 已启动预览 (版本 ${versionNo}), 可在右侧预览中交互, 数据已持久化。`,
     });
     await this.emit(run.projectId, run.id, "message.created", "alex", { role: "agent" });
+    await this.flushUsage(run.id);
     await this.emit(run.projectId, run.id, "run.completed", null, { status: "succeeded", phase: "stopped" });
   }
 
   private async failRun(runId: string, e: unknown): Promise<void> {
+    await this.flushUsage(runId);
     const run = await this.deps.runs.get(runId);
     if (!run || run.status === "failed" || run.status === "cancelled") return;
     const error =

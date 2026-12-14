@@ -1,5 +1,5 @@
 import type { FieldSpec, Prd, Spec } from "@atoms/shared";
-import type { GeneratedFile, LLMProviderPort } from "./ports.js";
+import type { GeneratedFile, LLMProviderPort, ProviderDraft } from "./ports.js";
 
 /**
  * DeterministicFakeProvider — 测试替身, 不是智能实现。
@@ -113,7 +113,7 @@ function pickTemplate(requirement: string): EntityTemplate {
 export class DeterministicFakeProvider implements LLMProviderPort {
   readonly id = "fake-deterministic";
 
-  async draftPrd(requirement: string): Promise<unknown> {
+  async draftPrd(requirement: string): Promise<ProviderDraft<unknown>> {
     const tpl = pickTemplate(requirement);
     const prd: Prd = {
       version: 1,
@@ -132,10 +132,10 @@ export class DeterministicFakeProvider implements LLMProviderPort {
         `WHEN 用户删除一条${tpl.entityLabel}, THE APP SHALL 在列表中移除且刷新后不复现`,
       ],
     };
-    return prd;
+    return { value: prd };
   }
 
-  async draftSpec(prd: Prd): Promise<unknown> {
+  async draftSpec(prd: Prd): Promise<ProviderDraft<unknown>> {
     const tpl = pickTemplate(prd.title + prd.summary);
     const table = prd.entity.name.endsWith("s") ? prd.entity.name : `${prd.entity.name}s`;
     const spec: Spec = {
@@ -161,10 +161,10 @@ export class DeterministicFakeProvider implements LLMProviderPort {
       ],
       deps: { packages: [] },
     };
-    return spec;
+    return { value: spec };
   }
 
-  async draftAppPage(spec: Spec): Promise<GeneratedFile> {
+  async draftAppPage(spec: Spec): Promise<ProviderDraft<GeneratedFile>> {
     const { entity, design, appName } = spec.core;
     const inputs = entity.fields
       .map((f) => {
@@ -247,6 +247,6 @@ load();
 </body>
 </html>
 `;
-    return { path: "web/index.html", content };
+    return { value: { path: "web/index.html", content } };
   }
 }

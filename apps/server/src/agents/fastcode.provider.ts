@@ -1,0 +1,114 @@
+import { AppError, type Prd, type Spec } from "@atoms/shared";
+import type { GeneratedFile, LLMProviderPort, ProviderDraft, UsageInfo } from "./ports.js";
+
+export interface FastCodeConfig {
+  baseUrl: string;
+  apiKey: string;
+  model: string;
+  timeoutMs: number;
+}
+
+const PRD_SYSTEM = `你是产品经理 Emma。把用户的一句话需求转成结构化 PRD, 只输出一个 JSON 对象, 不要任何解释文字或代码围栏。JSON 形状:
+{"version":1,"title":"应用标题(<=80字)","summary":"一句话摘要(<=500字)","entity":{"name":"实体程序名(snake_case)","label":"实体展示名","fields":[{"name":"字段名(snake_case)","label":"展示名","type":"text|integer|decimal|boolean|date","required":true|false}]},"features":["功能点(<=8条)"],"acceptance":["验收标准(<=8条)"]}
+字段 1-12 个, 至少包含一个标题类 text 字段。`;
+
+const SPEC_SYSTEM = `你是架构师 Bob。把 PRD 转成结构化 Spec, 只输出一个 JSON 对象, 不要任何解释文字或代码围栏。JSON 形状:
+{"version":1,"core":{"appName":"应用名","entity":{"name":"与PRD实体同名","label":"展示名","table":"数据表名(snake_case)","fields":[与PRD相同的字段数组]},"endpoints":[{"method":"GET|POST|PUT|DELETE","path":"/api/items","purpose":"说明"}],"pages":[{"path":"/","purpose":"说明"}],"design":{"primaryColor":"#RRGGBB","density":"comfortable|compact"}},"filePlan":[{"path":"web/index.html","generator":"alex","dependency":"narrow","purpose":"说明"}],"deps":{"packages":[]}}
+endpoints 必须覆盖 GET/POST/PUT/DELETE 的 /api/items[/:id] 集合; filePlan 1-16 项; deps.packages 必须为空数组。`;
+
+const PAGE_SYSTEM = `你是工程师 Alex。按 Spec 生成单文件 HTML 应用页, 只输出 HTML 全文, 不要解释文字。要求:
+- 页面含标题、新增表单 (按 entity.fields 生成输入项)、列表区;
+- 用 fetch 调用相对路径 /api/items 完成 GET 列表 / POST 新增 / DELETE 删除 (按 id);
+- 响应信封形状为 {data:{items:[...]}} 与 {data:{item:{...}}};
+- 字段展示用 label, 提交用 name; 基础内联样式, 主色用 Spec 的 design.primaryColor。`;
+
+/** 从模型文本中提取 JSON: 容忍代码围栏与前后杂字, 取第一个完整对象。 */
+export function extractJson(text: string): unknown {
+  const fenced = text.replace(/```(?:json)?/g, "");
+  const start = fenced.indexOf("{");
+  const end = fenced.lastIndexOf("}");
+  if (start < 0 || end <= start) throw new AppError("LLM_UPSTREAM", "上游返回不含 JSON 对象");
+  try {
+    return JSON.parse(fenced.slice(start, end + 1)) as unknown;
+  } catch {
+    throw new AppError("LLM_UPSTREAM", "上游返回的 JSON 无法解析");
+  }
+}
+
+interface ChatCompletion {
+  choices?: { message?: { content?: string } }[];
+  usage?: { prompt_tokens?: number; completion_tokens?: number };
+}
+
+/**
+ * FastCode 适配器 (用户 22:31 定案): 自建中转, OpenAI 兼容 /v1 chat completions。
+ * base URL / API Key / 模型名全部经 Settings 注入 (E1: 业务代码不硬编码);
+ * 上游一切失败 (网络/超时/HTTP 非 2xx/响应形状不符) 统一翻译为 LLM_UPSTREAM。
+ */
+export class FastCodeProvider implements LLMProviderPort {
+  readonly id = "fastcode";
+
+  constructor(private readonly cfg: FastCodeConfig) {}
+
+  private async chat(system: string, user: string): Promise<{ content: string; usage: UsageInfo }> {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), this.cfg.timeoutMs);
+    let res: Response;
+    try {
+      res = await fetch(`${this.cfg.baseUrl.replace(/\/$/, "")}/chat/completions`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          authorization: `Bearer ${this.cfg.apiKey}`,
+        },
+        body: JSON.stringify({
+          model: this.cfg.model,
+          messages: [
+            { role: "system", content: system },
+            { role: "user", content: user },
+          ],
+          temperature: 0.2,
+        }),
+        signal: ctrl.signal,
+      });
+    } catch (e) {
+      throw new AppError("LLM_UPSTREAM", `FastCode 请求失败: ${e instanceof Error ? e.message : String(e)}`);
+    } finally {
+      clearTimeout(timer);
+    }
+    if (!res.ok) {
+      const text = await res.text().catch(() => "");
+      throw new AppError("LLM_UPSTREAM", `FastCode 上游 HTTP ${res.status}: ${text.slice(0, 200)}`);
+    }
+    const json = (await res.json().catch(() => null)) as ChatCompletion | null;
+    const content = json?.choices?.[0]?.message?.content;
+    if (typeof content !== "string" || content.length === 0) {
+      throw new AppError("LLM_UPSTREAM", "FastCode 响应缺少 choices[0].message.content");
+    }
+    return {
+      content,
+      usage: {
+        model: this.cfg.model,
+        promptTokens: json?.usage?.prompt_tokens ?? null,
+        completionTokens: json?.usage?.completion_tokens ?? null,
+      },
+    };
+  }
+
+  async draftPrd(requirement: string): Promise<ProviderDraft<unknown>> {
+    const { content, usage } = await this.chat(PRD_SYSTEM, `需求: ${requirement}`);
+    return { value: extractJson(content), usage };
+  }
+
+  async draftSpec(prd: Prd): Promise<ProviderDraft<unknown>> {
+    const { content, usage } = await this.chat(SPEC_SYSTEM, `PRD: ${JSON.stringify(prd)}`);
+    return { value: extractJson(content), usage };
+  }
+
+  async draftAppPage(spec: Spec): Promise<ProviderDraft<GeneratedFile>> {
+    const { content, usage } = await this.chat(PAGE_SYSTEM, `Spec: ${JSON.stringify(spec)}`);
+    const html = content.replace(/```(?:html)?/g, "").trim();
+    if (!html.includes("<")) throw new AppError("LLM_UPSTREAM", "上游返回的页面不是 HTML");
+    return { value: { path: "web/index.html", content: html }, usage };
+  }
+}

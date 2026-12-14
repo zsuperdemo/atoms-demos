@@ -1,0 +1,150 @@
+/**
+ * FastCodeProvider 契约测试 (供应商定案 22:31): 本地 stub 记录请求并回放夹具,
+ * 不调真实上游。断言: 请求体形状 (model 走配置/消息结构/Bearer 头) /
+ * 响应解析 (PRD 经 Zod 校验通过, usage 映射) / 错误翻译 (HTTP 500 与超时 → LLM_UPSTREAM) /
+ * 注册表 (fastcode 无 key 时拒绝构造)。
+ */
+import { createServer, type Server } from "node:http";
+import { AppError, prdSchema } from "@atoms/shared";
+import { FastCodeProvider } from "../src/agents/fastcode.provider.js";
+import { createProvider } from "../src/agents/providers.js";
+import { loadSettings } from "../src/config/settings.js";
+
+let failures = 0;
+function check(name: string, cond: boolean, detail?: string): void {
+  if (cond) console.log(`  PASS ${name}`);
+  else {
+    failures += 1;
+    console.log(`  FAIL ${name}${detail ? ` — ${detail}` : ""}`);
+  }
+}
+
+const PRD_FIXTURE = {
+  version: 1,
+  title: "待办事项",
+  summary: "记录并管理待办任务",
+  entity: {
+    name: "task",
+    label: "任务",
+    fields: [
+      { name: "title", label: "标题", type: "text", required: true },
+      { name: "done", label: "已完成", type: "boolean", required: false },
+    ],
+  },
+  features: ["新增任务", "标记完成"],
+  acceptance: ["可新增并在列表读回"],
+};
+
+interface Captured { url: string; body: Record<string, unknown>; authorization: string | null }
+
+async function withStub(
+  handler: (count: number) => { status: number; body: unknown; delayMs?: number },
+  fn: (baseUrl: string, captured: Captured[]) => Promise<void>,
+): Promise<void> {
+  const captured: Captured[] = [];
+  let count = 0;
+  const server: Server = createServer((req, res) => {
+    const chunks: Buffer[] = [];
+    req.on("data", (c: Buffer) => chunks.push(c));
+    req.on("end", () => {
+      const body = JSON.parse(Buffer.concat(chunks).toString("utf8")) as Record<string, unknown>;
+      captured.push({ url: req.url ?? "", body, authorization: req.headers.authorization ?? null });
+      const out = handler(count++);
+      const send = () => {
+        res.writeHead(out.status, { "content-type": "application/json" });
+        res.end(JSON.stringify(out.body));
+      };
+      if (out.delayMs) setTimeout(send, out.delayMs);
+      else send();
+    });
+  });
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  const addr = server.address() as { port: number };
+  try {
+    await fn(`http://127.0.0.1:${addr.port}/v1`, captured);
+  } finally {
+    server.close();
+  }
+}
+
+async function main(): Promise<void> {
+  console.log("[contract] FastCodeProvider vs local stub");
+
+  await withStub(
+    () => ({
+      status: 200,
+      body: {
+        choices: [{ message: { content: JSON.stringify(PRD_FIXTURE) } }],
+        usage: { prompt_tokens: 123, completion_tokens: 45 },
+      },
+    }),
+    async (baseUrl, captured) => {
+      const provider = new FastCodeProvider({
+        baseUrl, apiKey: "test-key-abc", model: "model-from-config", timeoutMs: 5000,
+      });
+      const draft = await provider.draftPrd("做一个待办事项应用");
+      const parsed = prdSchema.safeParse(draft.value);
+      check("PRD 夹具经 Zod 校验通过", parsed.success, parsed.success ? "" : String(parsed.error));
+      check("请求路径为 /v1/chat/completions", captured[0]?.url === "/v1/chat/completions", captured[0]?.url);
+      check("请求 model 来自配置", captured[0]?.body["model"] === "model-from-config",
+        String(captured[0]?.body["model"]));
+      const messages = captured[0]?.body["messages"] as { role: string }[] | undefined;
+      check("请求 messages 为 system+user 两段",
+        Array.isArray(messages) && messages.length === 2 && messages[0]?.role === "system" && messages[1]?.role === "user");
+      check("Authorization 为 Bearer key", captured[0]?.authorization === "Bearer test-key-abc");
+      check("usage 映射 (prompt/completion/model)",
+        draft.usage?.promptTokens === 123 && draft.usage?.completionTokens === 45 && draft.usage?.model === "model-from-config",
+        JSON.stringify(draft.usage));
+    },
+  );
+
+  await withStub(
+    () => ({ status: 500, body: { error: { message: "boom" } } }),
+    async (baseUrl) => {
+      const provider = new FastCodeProvider({ baseUrl, apiKey: "k", model: "m", timeoutMs: 5000 });
+      let code = "";
+      try {
+        await provider.draftPrd("x");
+      } catch (e) {
+        code = e instanceof AppError ? e.code : "NOT_APPERROR";
+      }
+      check("上游 500 翻译为 LLM_UPSTREAM", code === "LLM_UPSTREAM", code);
+    },
+  );
+
+  await withStub(
+    () => ({ status: 200, body: { choices: [{ message: { content: "{}" } }] }, delayMs: 300 }),
+    async (baseUrl) => {
+      const provider = new FastCodeProvider({ baseUrl, apiKey: "k", model: "m", timeoutMs: 60 });
+      let code = "";
+      try {
+        await provider.draftPrd("x");
+      } catch (e) {
+        code = e instanceof AppError ? e.code : "NOT_APPERROR";
+      }
+      check("请求超时翻译为 LLM_UPSTREAM", code === "LLM_UPSTREAM", code);
+    },
+  );
+
+  // 注册表: fastcode 无 key 拒绝构造; fake 为默认
+  const baseEnv = {
+    DATABASE_URL: "postgres://u:p@127.0.0.1:1/db",
+    MASTER_KEY: Buffer.alloc(32, 1).toString("base64"),
+  };
+  let threw = false;
+  try {
+    createProvider(loadSettings({ ...baseEnv, LLM_PROVIDER: "fastcode" }));
+  } catch {
+    threw = true;
+  }
+  check("fastcode 无 key 时注册表拒绝构造", threw);
+  const fake = createProvider(loadSettings({ ...baseEnv }));
+  check("默认供应商为 fake", fake.id === "fake-deterministic", fake.id);
+  const fc = createProvider(loadSettings({ ...baseEnv, LLM_PROVIDER: "fastcode", FASTCODE_API_KEY: "k" }));
+  check("fastcode 有 key 时构造成功", fc.id === "fastcode", fc.id);
+
+  console.log(failures === 0 ? "\nCONTRACT ALL GREEN" : `\nCONTRACT FAILURES: ${failures}`);
+  process.exit(failures === 0 ? 0 : 1);
+}
+
+void main();
