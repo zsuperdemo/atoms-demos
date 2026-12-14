@@ -1,5 +1,5 @@
 import { spawn, type ChildProcess } from "node:child_process";
-import { createServer } from "node:net";
+import { createConnection } from "node:net";
 import { mkdir, writeFile, copyFile, readFile, appendFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -19,10 +19,18 @@ export interface SandboxDriverPort {
 const TEMPLATE_SERVER = fileURLToPath(new URL("../../../../template/app/server.mjs", import.meta.url));
 
 function portFree(port: number): Promise<boolean> {
+  // 连接探针口径: bind 探针会被 TIME_WAIT 误判占用, 导致重启时端口漂移、
+  // 既有预览 URL 失效; 连接被拒 = 无监听者 = 可用 (与 E8 取证面纪律一致:
+  // 以"能否连通"这一结论面为准, 不以 bind 形式面为准)。
   return new Promise((resolve) => {
-    const srv = createServer();
-    srv.once("error", () => resolve(false));
-    srv.listen(port, "127.0.0.1", () => srv.close(() => resolve(true)));
+    const sock = createConnection({ port, host: "127.0.0.1" });
+    const done = (free: boolean) => {
+      sock.destroy();
+      resolve(free);
+    };
+    sock.once("connect", () => done(false));
+    sock.once("error", () => done(true));
+    setTimeout(() => done(false), 500);
   });
 }
 
@@ -72,6 +80,16 @@ export class SubprocessSandboxDriver implements SandboxDriverPort {
     for (let p = this.settings.sandbox.portStart; p <= this.settings.sandbox.portEnd; p++) candidates.push(p);
     for (const p of candidates) {
       if (p !== existing?.port && used.has(p)) continue;
+      if (p === existing?.port) {
+        // 重启复用原端口是预览 URL 稳定性的前提: 进程刚退出时端口处于
+        // 瞬态 (探针事件延迟/残余连接), 单次探针误判即造成端口漂移,
+        // 故对原端口做有界重试 (6 次 x 300ms), 仍占用才让位。
+        for (let i = 0; i < 6; i++) {
+          if (await portFree(p)) return p;
+          await new Promise((r) => setTimeout(r, 300));
+        }
+        continue;
+      }
       if (await portFree(p)) return p;
     }
     throw new AppError("INTERNAL", "沙箱端口账本已满, 无可用端口");
