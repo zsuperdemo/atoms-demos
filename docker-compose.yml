@@ -23,6 +23,10 @@ services:
       MASTER_KEY: ${MASTER_KEY:?MASTER_KEY required, see .env.example}
       HOST: 0.0.0.0
       PORT: "8080"
+      # 浏览器公开入口原点: 写操作的 Origin 同源校验以此为准 (经 web 反代时
+      # 请求 Host 是 server:8080, 与浏览器 Origin 不同, 不设此值浏览器写操作
+      # 会被 Origin 校验拒绝 — P3 界面终检实测, 见 docs/HIGHLIGHTS.md 难点 7)
+      PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:-http://localhost:4173}
       COOKIE_SECURE: ${COOKIE_SECURE:-0}
     depends_on:
       db:
