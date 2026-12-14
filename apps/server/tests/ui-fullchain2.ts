@@ -253,7 +253,8 @@ async function currentProjectIdByName(name: string): Promise<string | null> {
     return hit ? hit.id : null;
   })()`);
 }
-/** 在工作区走完两道审批直到完成 (autoApprove 关闭时) */
+/** 走完审批直到完成 (autoApprove 关闭时; F-UI-01 合并确认口径下
+ * 一次确认即全程, 循环内的点击只作兜底) */
 async function approveToDone(timeoutMs = 240000): Promise<boolean> {
   const t0 = Date.now();
   while (Date.now() - t0 < timeoutMs) {
@@ -307,9 +308,10 @@ async function scenarioMainChain(): Promise<void> {
   await record("M01", await waitText("开始了", 10000), "时间线出现开始条目, 等待态呈现");
   const card = await cdp.ev<boolean>(`(() => {
     const c = document.querySelector('.approval-card');
-    return !!c && c.innerText.includes('产品计划') && c.innerText.includes('确认, 开始搭建') && c.innerText.includes('这份不对, 重写');
+    return !!c && c.innerText.includes('产品计划') && c.innerText.includes('搭建方案') && c.innerText.includes('确认, 开始搭建') && c.innerText.includes('这份不对, 重写');
   })()`);
-  await record("M02", card, "计划确认面含计划摘要/确认主按钮/驳回次级", await shot("B-approval-prd"));
+  await record("M02", card, "计划确认面双摘要同屏 (计划+方案子块)/确认主按钮/驳回次级", await shot("B-approval-prd"));
+  const projName = await cdp.ev<string>("document.querySelector('.rail-title')?.innerText ?? ''");
   const rail = await cdp.ev<boolean>(`(() => {
     const chips = [...document.querySelectorAll('.agent-chip')];
     return chips.length === 5 && chips.some((c) => c.innerText.includes('检查员')) && chips.some((c) => c.innerText.includes('带头'));
@@ -329,10 +331,38 @@ async function scenarioMainChain(): Promise<void> {
   await record("M04", rejPrd && rejPrdMsg, "驳回计划后本轮收口, 呈现没有通过与可重新提交说明", await shot("B-reject-prd"));
   const rePrd = await resubmit();
   if (!rePrd) { await record("M03", false, "驳回后重新提交未再达计划确认面"); return; }
-  // M03 确认 PRD -> Spec 面
+  // M03 (F-UI-01 合并确认口径): 一次确认后方案门按同一授权自动通过,
+  // 不再出现第二次确认面, 构建直接推进至完成。
   await clickTextRetry("确认, 开始搭建");
-  const specFace = await waitHeadline("搭建方案定好了，请你确认", 90000) && await waitApprovalCard(30000);
-  await record("M03", specFace, "确认计划后进入搭建方案确认面", await shot("B-approval-spec"));
+  const doneMerged = await waitHeadline("做好了", 240000);
+  await record("M03", doneMerged, "一次确认后方案门自动通过, 全程无第二次确认直达完成", await shot("B-approval-merged"));
+  // M05/M06 的方案面分项驳回在「离开重进」路径上验证: 合并授权只存于
+  // 做出确认的页面内存, 重新进入工作区时方案审批卡照常呈现并可分项驳回
+  // (服务端两道顺序门与判定面不变)。
+  const reenter = async (): Promise<boolean> => {
+    await clickText("全部应用");
+    await waitText("我的应用", 20000);
+    // 项目卡名超长时列表以省略号截断呈现 — 直接按卡片元素前缀匹配
+    // 点击并校验已进入工作区 (clickText 的文本匹配在截断名上两轮实测
+    // 未命中, 改走元素面并带落点校验)。
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const clicked = await cdp.ev<boolean>(`(() => {
+        const cards = [...document.querySelectorAll('.project-card')];
+        const hit = cards.find((c) => (c.innerText ?? '').startsWith(${JSON.stringify("做一个待办清单应用")}));
+        if (!hit) return false;
+        hit.scrollIntoView({ block: 'center' });
+        hit.click();
+        return true;
+      })()`);
+      if (clicked && await waitText("说出你想做的应用", 15000)) break;
+      await sleep(1000);
+    }
+    return waitApprovalCard(90000);
+  };
+  await resubmit();
+  await clickTextRetry("确认, 开始搭建");
+  const specFace = await reenter();
+  await record("M05a", specFace, "重新进入后方案确认面呈现 (合并授权不跨页面存续)", await shot("B-approval-spec"));
   // M05 驳回 Spec -> cancelled + 方案没有通过消息
   await clickTextRetry("这份不对, 重写");
   const rejSpec = await waitHeadline("已经停下来了", 60000);
@@ -340,15 +370,13 @@ async function scenarioMainChain(): Promise<void> {
   await record("M05", rejSpec && rejSpecMsg, "驳回方案后本轮收口, 消息指明没有通过的是搭建方案");
   await resubmit();
   await clickTextRetry("确认, 开始搭建");
-  await waitApprovalCard(90000);
+  await reenter();
   // M06 计划也要改 (target=prd) -> cancelled + 计划没有通过消息
   await clickTextRetry("计划也要改");
   const rejBack = await waitHeadline("已经停下来了", 60000);
   const rejBackMsg = await waitText("产品计划没有通过", 20000);
   await record("M06", rejBack && rejBackMsg, "方案面点「计划也要改」后收口, 消息指明没有通过的是产品计划");
   await resubmit();
-  await clickTextRetry("确认, 开始搭建");
-  await waitApprovalCard(90000);
   await clickTextRetry("确认, 开始搭建");
   const building = await waitHeadline("动手搭建", 60000).catch(() => false);
   const done = await waitHeadline("做好了", 240000);
@@ -515,9 +543,17 @@ async function scenarioIterateRollback(): Promise<void> {
   await clickText("版本");
   await sleep(800);
   await clickTextRetry("回到这一版");
-  const hasV3 = await waitText("第 3 版", 60000);
-  const anchor = (await bodyText()).includes("已经回到第") && (await bodyText()).includes("版了");
-  await record("R06", hasV3 && anchor, `回滚后新增 restore 版本行 (对话锚点=${anchor})`, await shot("C-rollback"));
+  let hasV3 = false; let anchor = false;
+  {
+    const t0 = Date.now();
+    while (Date.now() - t0 < 120000 && !(hasV3 && anchor)) {
+      const t = await bodyText();
+      hasV3 = t.includes("第 3 版");
+      anchor = t.includes("已经回到第") && t.includes("版了");
+      if (!(hasV3 && anchor)) await sleep(600);
+    }
+  }
+  await record("R06", hasV3 && anchor, `回滚后新增 restore 版本行 (版本行=${hasV3}, 对话锚点=${anchor})`, await shot("C-rollback"));
   // R07 回滚点再迭代
   const okV4 = await iterate("在待办应用里新增一个优先级字段 priority, 类型整数, 展示名 优先级");
   await clickText("版本");
@@ -594,12 +630,16 @@ async function scenarioPublishBlocked(): Promise<void> {
   await clickTextRetry("发布应用");
   const blocked = await waitText("先拦下了", 60000);
   const findings = await cdp.ev<number>("document.querySelectorAll('.findings li').length");
-  // EG-03 契约收敛后: 每条 finding 呈现 文件 · 规则 · 片段 三段 (shared ScanFindingDTO)
+  // F-UI-20 口径 (全链路梳理): 普通视图只呈 人话规则 · 文件名, 全路径
+  // 与片段收入「技术细节」折叠 — 可见面与折叠面分别断言。
   const threeSeg = await cdp.ev<boolean>(`(() => {
     const li = document.querySelector('.findings li');
-    return !!li && (li.innerText.match(/·/g) ?? []).length >= 2 && li.innerText.includes('leaked-config.js');
+    if (!li) return false;
+    const fold = li.querySelector('details.finding-tech');
+    return li.innerText.includes('leaked-config.js')
+      && !!fold && (fold.textContent ?? '').includes('leaked-config.js');
   })()`);
-  await record("R09", blocked && findings >= 1 && threeSeg, `发布被拦面呈现 ${findings} 条发现 (文件·规则·片段三段=${threeSeg}) 与两处置按钮`, await shot("E-blocked"));
+  await record("R09", blocked && findings >= 1 && threeSeg, `发布被拦面呈现 ${findings} 条发现 (人话规则·文件名可见, 路径与片段入技术细节折叠=${threeSeg}) 与两处置按钮`, await shot("E-blocked"));
   await rm(leak, { force: true });
   await clickTextRetry("我已处理, 重新检查");
   const live = await waitText("已经发布成功", 60000);
@@ -659,7 +699,7 @@ async function scenarioRail(): Promise<void> {
   await waitText("还没有对话", 20000);
   await record("L14", (await disabledOf("开始生成")) === true, "需求为空时开始生成禁用");
   await setField("textarea[aria-label='说出你想做的应用']", "@");
-  const popup = await waitText("这一轮由他带头", 15000);
+  const popup = await waitText("这一轮由这位带头", 15000); // 文案随 F-UI-21 指代回改
   const noQa = await cdp.ev<boolean>(`(() => {
     const p = document.querySelector('.mention-popup');
     return !!p && !p.innerText.includes('检查员');
@@ -837,6 +877,22 @@ async function scenarioMobile(): Promise<void> {
     return false;
   })();
   await record("V02", done, "移动视口完成审批至生成完成主链", await shot("K-mobile-done"));
+  // V04 (F-UI-10): 纵排按 DESIGN 登记序 — 以四组首元素的纵向位置实测
+  // 排序 (状态与主动作 → 预览 → 进程 → 对话), 回滚到顶后截图留证。
+  const orderOk = await cdp.ev<boolean>(`(() => {
+    window.scrollTo(0, 0);
+    const top = (sel) => {
+      const el = document.querySelector(sel);
+      return el ? el.getBoundingClientRect().top + window.scrollY : Number.POSITIVE_INFINITY;
+    };
+    const a = top('.rail-title');
+    const b = top('.ws-side');
+    const c = top('.ws-main');
+    const d = top('.msg-list');
+    return a < b && b < c && c < d;
+  })()`);
+  await sleep(400);
+  await record("V04", orderOk, "移动纵排顺序实测: 状态与主动作 → 预览 → 进程 → 对话", await shot("K-mobile-order"));
   await clickText("预览");
   await sleep(800);
   appS = await waitAppSession(60000);
@@ -1137,8 +1193,12 @@ const ORDER = IS_SIM
 
 async function main(): Promise<void> {
   const mainT0 = Date.now();
+  // --only 缺省时跑全量 ORDER: 旧写法在无 --only 时取 argv[0] (node
+  // 路径) 作过滤集, 场景循环零执行却照常打印 DONE 全过 — 静默假绿
+  // (2026-12-15 全链路梳理终局验收实测发现并修复)。
+  const onlyIdx = process.argv.indexOf("--only");
   const onlyArg = process.argv.find((a) => a.startsWith("--only="))?.slice(7)
-    ?? process.argv[process.argv.indexOf("--only") + 1];
+    ?? (onlyIdx >= 0 ? process.argv[onlyIdx + 1] : undefined);
   const only = onlyArg && !onlyArg.startsWith("--") ? onlyArg.split(",") : ORDER;
   // 复测合并: 载入既有 results.json, 本轮结果按编号 upsert, 不覆盖其他场景的既有结论
   try {

@@ -2,7 +2,7 @@
   {
     "id": "SMK01",
     "result": "pass",
-    "detail": "金路走通 (生成完成=true, 预览新增=true, 发布=true); 分段ms={\"stackReadyMs\":3147,\"homeMs\":621,\"generateMs\":2875,\"previewMs\":428,\"publishMs\":1257,\"totalMs\":5181}",
+    "detail": "金路走通 (生成完成=true, 预览新增=true, 发布=true); 分段ms={\"stackReadyMs\":5174,\"homeMs\":707,\"generateMs\":3058,\"previewMs\":493,\"publishMs\":1321,\"totalMs\":5579}",
     "shot": "shots/S-smoke-done.png"
   },
   {
@@ -79,7 +79,7 @@
   {
     "id": "M02",
     "result": "pass",
-    "detail": "计划确认面含计划摘要/确认主按钮/驳回次级",
+    "detail": "计划确认面双摘要同屏 (计划+方案子块)/确认主按钮/驳回次级",
     "shot": "shots/B-approval-prd.png"
   },
   {
@@ -96,8 +96,8 @@
   {
     "id": "M03",
     "result": "pass",
-    "detail": "确认计划后进入搭建方案确认面",
-    "shot": "shots/B-approval-spec.png"
+    "detail": "一次确认后方案门自动通过, 全程无第二次确认直达完成",
+    "shot": "shots/B-approval-merged.png"
   },
   {
     "id": "M05",
@@ -112,7 +112,7 @@
   {
     "id": "M07",
     "result": "pass",
-    "detail": "确认方案后构建推进至完成 (途经动手搭建=false)"
+    "detail": "确认方案后构建推进至完成 (途经动手搭建=true)"
   },
   {
     "id": "M08",
@@ -217,7 +217,7 @@
   {
     "id": "R06",
     "result": "pass",
-    "detail": "回滚后新增 restore 版本行 (对话锚点=true)",
+    "detail": "回滚后新增 restore 版本行 (版本行=true, 对话锚点=true)",
     "shot": "shots/C-rollback.png"
   },
   {
@@ -255,7 +255,7 @@
   {
     "id": "R09",
     "result": "pass",
-    "detail": "发布被拦面呈现 2 条发现 (文件·规则·片段三段=true) 与两处置按钮",
+    "detail": "发布被拦面呈现 2 条发现 (人话规则·文件名可见, 路径与片段入技术细节折叠=true) 与两处置按钮",
     "shot": "shots/E-blocked.png"
   },
   {
@@ -325,7 +325,7 @@
   {
     "id": "L12",
     "result": "pass",
-    "detail": "上传 .exe 被拒并呈现错误提示: 文件类型不允许: .exe (仅 png/jpg/md/txt/csv)"
+    "detail": "上传 .exe 被拒并呈现错误提示: 文件类型不允许: .exe (仅 png/jpg/jpeg/md/txt/csv)"
   },
   {
     "id": "H12",
@@ -348,7 +348,7 @@
   {
     "id": "X03",
     "result": "pass",
-    "detail": "生成中 (排队等待开始) 刷新后恢复并完成, 时间线 30 条, 当前 headline=做好了",
+    "detail": "生成中 (Bob 正在定搭建方案) 刷新后恢复并完成, 时间线 29 条, 当前 headline=做好了",
     "shot": "shots/J-reload.png"
   },
   {
@@ -360,7 +360,7 @@
   {
     "id": "N02",
     "result": "pass",
-    "detail": "进度条目: 时间线活捕=true (样例「B Bob 正在安排数据怎么存放 · 已生成约 938 字 刚刚」), 同时可见峰值=3 (折叠上限内), 详细记录含 step.progress=true, 全程完成=true",
+    "detail": "进度条目: 时间线活捕=true (样例「A Alex 正在动手搭建 · 已生成约 7,074 字 刚刚」), 同时可见峰值=1 (折叠上限内), 详细记录含 step.progress=true, 全程完成=true",
     "shot": "shots/N-streaming.png"
   },
   {
@@ -378,7 +378,7 @@
   {
     "id": "N01",
     "result": "pass",
-    "detail": "页眉原文「访客 · 今天的使用量约 ¥0.00 · 有 3 个正在生成」: 进行中呈现=true, 金额格式 (今天的使用量约 ¥X.XX)=true",
+    "detail": "页眉原文「访客 · 今天的使用量约 ¥0.00 · 有 10 个正在生成」: 进行中呈现=true, 金额格式 (今天的使用量约 ¥X.XX)=true",
     "shot": "shots/N-usage.png"
   },
   {
@@ -420,5 +420,17 @@
     "result": "pass",
     "detail": "终局呈现: 没做成=true, 问题清单消息=true, 途经修复态=true, 详细记录含两轮检查步留痕=true",
     "shot": "shots/SIM2-failed.png"
+  },
+  {
+    "id": "M05a",
+    "result": "pass",
+    "detail": "重新进入后方案确认面呈现 (合并授权不跨页面存续)",
+    "shot": "shots/B-approval-spec.png"
+  },
+  {
+    "id": "V04",
+    "result": "pass",
+    "detail": "移动纵排顺序实测: 状态与主动作 → 预览 → 进程 → 对话",
+    "shot": "shots/K-mobile-order.png"
   }
 ]

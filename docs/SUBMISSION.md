@@ -24,7 +24,7 @@
 - apps/server/tests/e2e.ts：每例含「沙箱重启后数据仍在」与「PG 直查
   行在」检查；
 - apps/server/tests/e2e-p2.ts：迭代加字段后旧数据行原样保留、回滚后
-  数据行不动（34 项全绿）；
+  数据行不动（45 项全绿）；
 - docs/STATUS.md：持久化口径与形态差异登记。
 
 ### 3. 至少一个 AI Agent 驱动的核心功能（本项目为多 Agent 全链）
@@ -37,7 +37,7 @@ Emma 生成 PRD、Bob 生成 Spec、Alex 编码生成、QA 独立三态判定，
 - packages/shared/src/agents.ts：PRD/Spec/QA 报告契约定义；
 - apps/server/tests/e2e.fastcode.ts：真实模式 2 例全程走完（模型
   claude-sonnet-5，PRD/Spec 经 schema 校验，QA 三项全 pass，用量落账）；
-- apps/server/tests/provider.contract.ts：供应商契约与角色路由（17 项）。
+- apps/server/tests/provider.contract.ts：供应商契约与角色路由（28 项）。
 
 ## 加分项对照
 
@@ -66,27 +66,43 @@ Emma 生成 PRD、Bob 生成 Spec、Alex 编码生成、QA 独立三态判定，
 - docker compose 形态未在本机实跑：本开发机无 Docker；开发模式
   全链路已经真实浏览器验证，compose 文件已按终检结论补齐
   PUBLIC_ORIGIN 默认值。
-- 修复回路未实现：QA 判 fail 时 run 直接终局，repairing 状态在
-  状态机中留位登记；待真实失败样本出现后再立项。
+- 修复回路已实现（2026-12-15 梳理 G-03 落地）：QA 判 fail 时 run 进
+  repairing 状态回修复环节，修复后重新构建与复检，轮次有上限，耗尽
+  才终局；合成失败注入实证见 docs/STATUS.md 的 SIM1/SIM2 记录。
 - 范围外不做（定案与用户令）：自定义域名、分享链接、数据库浏览、
   多供应商实现、Race Mode、增长类智能体（Iris/Sarah/Adrian/David）、
   支付接入、GitHub OAuth、登录/注册界面（打开即用，静默访客会话）。
 - 自我介绍视频：须由提交人本人录制，不在本仓库交付范围内。
 
-## 全量回归（2026-12-14 本批实测）
+## 全量回归（2026-12-15 全链路梳理轮实测）
 
-| 套件 | 命令（apps/server 下） | 检查数 | exit |
-|---|---|---|---|
-| P0 集成 | npx tsx tests/integration.ts | 17 | 0 |
-| codegen 快照 | npx tsx tests/codegen.snapshot.ts | 8 | 0 |
-| Provider 契约 | npx tsx tests/provider.contract.ts | 17 | 0 |
-| QA 合成 | npx tsx tests/qa.synth.ts | 6 | 0 |
-| 扫描单元 | npx tsx tests/scan.unit.ts | 4 | 0 |
-| P1 E2E | npx tsx tests/e2e.ts | 96 | 0 |
-| P2 E2E | npx tsx tests/e2e-p2.ts | 34 | 0 |
-| P3 E2E | npx tsx tests/e2e-p3.ts | 14 | 0 |
-| FastCode 真实 E2E | npx tsx tests/e2e.fastcode.ts | 2 例全过 | 0 |
-| 界面终检 | chrome-headless-shell + CDP 浏览器走查 | 20 | 0 |
+统一入口 `pnpm test:all`（scripts/test-all.mjs）：21 个门/套件、
+476 项检查全绿（exit 0）。逐套件检查数：
+
+| 套件 | 检查数 |
+|---|---|
+| 架构适应度 arch.fitness | 11 |
+| 设置单元 settings.unit | 18 |
+| QA 合成 qa.synth | 6 |
+| 扫描单元 scan.unit | 4 |
+| 生成应用渲染 page.render | 10 |
+| codegen 快照 | 8 |
+| Provider 契约 provider.contract | 28 |
+| 池单元 pool.unit | 2 |
+| 沙箱池 sandbox.pool | 15 |
+| P0 集成 integration（含 SSE 长补发与上传白名单契约） | 19 |
+| Runner 缺口 runner.gaps | 38 |
+| P1 E2E e2e | 96 |
+| P2 E2E e2e-p2 | 45 |
+| P3 E2E e2e-p3 | 14 |
+| UI 全链路（第一轮）ui-fullchain | 69 |
+| fable 审查回归 review.fable | 93 |
+| 门：shared/server/web 类型检查 + check-tokens | 全过 |
+
+另：FastCode 真实 E2E（独立入口 `pnpm test:fastcode`）2 例全过；
+UI 全链路第二轮（ui-fullchain2）80 点全过（78 点原口径 + F-UI-01
+新增 M05a + F-UI-10 新增 V04），逐点结果在
+docs/ui-fullchain2/results.json。
 
 机制落地与目标达标分层口径见 docs/STATUS.md；已知缺口均在该文件
 登记，不静默。

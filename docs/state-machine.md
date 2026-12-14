@@ -85,3 +85,33 @@ P2 若引入同 run 内 revise 循环须先修订本表。
 - POST /projects/:id/runs/:runId/stop: 驻留态 (queued/awaiting_*/answering) 立即 → cancelled (error class USER_STOPPED); 执行中状态记 stopRequested, 在阶段边界 (routing 后 / PRD 后 / Spec 门后 / build 前) 检查并以 StopSignal 协作取消 → cancelled, 不进 failed。
 - 终态 (succeeded/succeeded_with_issues/failed/cancelled) 调 stop 返回 409 CONFLICT_VERSION。
 - cancelled 后项目单活跃名额释放, 可立即再建 run (E2E 已验)。
+
+## 确认门纪律 (2026-12-15 全链路梳理 B18)
+
+- 门前工作可重跑：PRD 与 Spec 两个确认门之前的阶段（routing、
+  planning_prd、planning_spec）在服务重启恢复时按 run 当前状态续跑
+  同一条 run，不新建 run、不重复计费记账；版本只在 delivering 落地
+  时产生，重跑不产生重复版本。
+- 恢复值做类型校验：门后消费的 PRD/Spec 产物在每次使用前经 Zod
+  schema 重新校验（runner 内 safeParse/parse），存量产物形状不符即
+  按失败处置，不以未校验的存量 JSON 直接驱动状态转移；run.state
+  的轻量字段（pendingClarify 等）读取时带缺省兜底。
+- 门的判定面不因呈现合并而减：计划确认在界面上合并为一次确认
+  （F-UI-01），服务端仍是 prd、spec 两道顺序门，各自独立落审批记录。
+
+## SSE 事件流协议口径 (2026-12-15 全链路梳理 B22)
+
+按现行实现成文（事实源：runs.routes.ts 的 SSE 处理与工作区客户端）：
+
+- 订阅端点 GET /projects/:id/events?after=<seq>：先订阅进缓冲，再
+  补发 after 之后的全部存量事件（按 500 条分页循环拉取直至尾页，
+  无条数上限，A-01），随后按 seq 去重冲刷缓冲并转实时推送；每帧
+  带 id: <seq>，客户端以最后收到的 seq 续传。
+- 连接保活：服务端每 15 秒发送 heartbeat 帧；服务端不因 run 到达
+  终态主动关流，连接随页面生命周期存续，终态以 run.status /
+  run.completed 事件帧表达。
+- 客户端重连：连接被彻底关闭（readyState=CLOSED）时以固定 3 秒
+  间隔重连并按最后 seq 续传；页面卸载即停止重连。进行中的 run 另
+  有定时刷新兜底，事件流中断不阻塞状态收敛。
+- 停止语义：停止动作经 stop 端点提交并返回确认，不依赖断开事件
+  连接表达；cancelled 终态帧照常经事件流推送。
