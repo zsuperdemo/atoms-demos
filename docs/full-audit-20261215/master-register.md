@@ -133,3 +133,69 @@
 ## 七、甲类修复执行记录 (逐批回写)
 
 (随批次更新)
+
+### 服务器批 (commit d0f8312)
+- A-01 已修: SSE 补发改分页循环 (runs.routes.ts), integration 新增契约
+  测试 4 项 (620 条事件直插 → after=0 重连收满 620、无重复、达尾 seq),
+  实测全过。F-UI-09 服务端同批: ALLOWED_EXTS 补 jpeg; 落库面发现第三
+  落点 — files.ext 的 DB CHECK 约束未含 jpeg 致 500, 新增迁移
+  0007_files_ext_jpeg.sql 同步, integration 补上传两面测试 (jpeg 201 /
+  exe 422)。
+- A-02 已修: runner.service 四处内联终态数组与 web TERMINAL 均改引
+  shared RUN_TERMINAL_STATUSES 单点 (SQL 谓词字面为查询面, 不属集合
+  消费, 保留)。
+- A-03 已处置: DB_UNAVAILABLE 接真实路径 — app.ts onError 以
+  isDbUnavailableError (SQLSTATE 08xxx/53300/57P01 + 连接 errno +
+  连接终止文案) 翻译为 503; RATE_LIMITED/QUOTA_EXCEEDED 两码无产生
+  面, 自 shared 错误码目录摘除并留目录纪律注释。review.fable 补 4 项
+  识别检查。
+- A-05 已修: withProjectLock 在链尾自清表条目; sandbox.pool 补锁表
+  回收检查 1 项。
+- A-06 已修: collectAppFiles 对符号链接显式记 incomplete (发布转
+  scan-incomplete 拦截); review.fable 补符号链接检查 1 项。
+- 环境注记: 本轮开工时测试 PG 环境缺失 (atomspg 用户与 /opt/atoms-pg
+  不存在, 疑 VM 重建未恢复), 按 LESSONS-GUARD D4 自 embedded-postgres
+  包重建 /opt/atoms-pg/native (bin/lib/share 全树 + .so 符号链接) 与
+  atomspg 系统用户后套件恢复。
+
+### Web 批 (commit 8475568)
+- F-UI-01 已修: 计划卡双摘要同屏 (方案未就绪明示还在写 + 一次确认
+  语义), 确认计划后置链式授权, 方案审批出现时按同一授权自动提交
+  一次; 授权只存页面内存, 离开重进后方案面照常呈现可分项驳回;
+  服务端两道顺序门与判定面未动。ui-fullchain2 点位口径已更新
+  (M02/M03/M05a/M05/M06/M07), FEATURE-MATRIX 同步。
+- F-UI-03 已修: 版本卡补分支行 (branch 非空时呈等宽小字)。
+- F-UI-09 前端已修: accept 补 .jpeg (与服务端、DB 约束三面同集)。
+- F-UI-10 已修: 900px 以下左栏 display:contents 展平, 子项按 DESIGN
+  登记序以 order 归组 (状态与主动作 → 预览 → 进程 → 对话)。
+- F-UI-11 已修: 页签方向键漫游 + Home/End + aria-controls/labelledby
+  配对 + tabIndex 漫游; @ 浮层 Escape 关闭、上下键活动项、Enter 选中。
+  FEATURE-MATRIX 增补 K01/K02 两点 (浏览器实测归后续轮次, 本轮以
+  代码与类型检查为据)。
+- F-UI-12 已修: .seg min-height 36px → 40px。
+- F-UI-13 已修: detail 未加载时工作区呈加载占位 (与真空态可分);
+  main.tsx 错误视图补「重新加载」按钮。
+- F-UI-15 已修: 左栏状态句改呈最近动静时间, 状态句只留中栏一处。
+- F-UI-16 已修: app.css 裸色值 22 处清零 — #fff 按语境归 on-primary /
+  surface-raised, on-inverse alpha 四档与光晕/玻璃亮边/接缝阴影登记
+  为派生 token 组, #f0a49c 登记 --error-on-inverse。
+- F-UI-17 已修: DESIGN colors 补登记五键 (inverse-raised /
+  on-inverse-muted / on-surface-2 / error-container / error-on-inverse)
+  + elevation 补 ring 档; check-tokens 新增检查 5 (登记双向差集) 与
+  检查 6 (消费面裸色值扫描), 两项均以反例注入实证会红, 恢复后全绿;
+  validate_design 0 error, 五键用途已补进 Colors 节。
+- F-UI-18 已回写: DESIGN 阶段刻度完成态登记改「成功绿点 + 连接线浅
+  深青填充」两处, 回写留痕已入 DESIGN 留痕表。
+- F-UI-19 已修: .rail-title 与 .project-card-name 补 overflow-wrap:
+  anywhere。
+- F-UI-20 已修: 发布拦截清单普通视图只呈人话规则 + 文件名, 全路径
+  与代码片段收入「技术细节」折叠。
+- F-UI-21 已修: 「（这一轮由他带头）」→「（这一轮由这位带头）」。
+- F-UI-22 已收口: 弹簧许可由两处收为一处 (发布成功徽记), DESIGN 与
+  tokens.css 注释两处文本同步, 回写留痕已入表。
+- F-UI-23 已修: main.tsx 文件头注释回改为无账号体系口径。
+- F-UI-24 已回写: DESIGN spinner 降级登记改「静态环」, 留痕已入表。
+- B11 已修: 版本卡回滚说明补明数据结构变更的呈现口径 (多出的信息
+  项在旧版本不可见)。
+- B23 已成文: DESIGN 降级面补三面清单 (CSS 动画过渡 / JS 补间交错
+  / backdrop blur 回落纯色)。
