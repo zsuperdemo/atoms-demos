@@ -709,7 +709,7 @@ async function scenarioExceptions(): Promise<void> {
   await goHome();
   const longReq = "做一个待办清单应用, 可以添加、完成和删除待办事项, 还要能按日期查看每天的安排, 并且可以给重要的事情加上标记, 方便我一眼就找到最重要的事情, 同时希望界面简单清楚, 家里人打开也能马上会用, 不用学就会操作的那种应用";
   await setField("textarea[aria-label='描述你想做的应用']", longReq);
-  await clickText("开始做");
+  await clickTextRetry("开始做");
   const inWs = await waitText("请你确认", 120000);
   const tailShown = (await bodyText()).includes("不用学就会操作的那种应用");
   const noOverflow = await cdp.ev<boolean>("document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1");
@@ -717,9 +717,9 @@ async function scenarioExceptions(): Promise<void> {
   await clickText("全部应用");
   // X01 特殊字符
   await setField("textarea[aria-label='描述你想做的应用']", "做一个留言板 <script>alert(1)</script> 带\"引号\"和😀的应用");
-  await clickText("开始做");
+  await clickTextRetry("开始做");
   const xIn = await waitText("带\"引号\"和😀的应用", 60000);
-  await record("X01", xIn && cdp.dialogs.length === 0, "特殊字符需求原样呈现, 脚本未执行 (无弹窗)");
+  await record("X01", xIn && cdp.dialogs.length === 0, "特殊字符需求原样呈现, 脚本未执行 (无弹窗)", await shot("J-special"));
   await clickText("全部应用");
   // X02 快速连点
   await setField("textarea[aria-label='描述你想做的应用']", "做一个库存管理应用, 可以记录商品出入库");
