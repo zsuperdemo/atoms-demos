@@ -97,7 +97,7 @@ input::placeholder, textarea::placeholder { color: var(--ink-3); }
   background: radial-gradient(closest-side, rgba(255, 209, 138, 0.5), rgba(255, 241, 214, 0) 72%);
   background-position: 50% 0; background-repeat: no-repeat;
 }
-.hero h1 { position: relative; font-size: var(--text-h1); font-weight: 650; line-height: 1.3; letter-spacing: 0.01em; margin: 0 0 var(--space-3); }
+.hero h1 { position: relative; font-size: var(--text-h1); font-weight: 650; line-height: 1.3; letter-spacing: 0.01em; margin: 0 0 var(--space-3); text-wrap: balance; }
 .hero-sub { position: relative; color: var(--ink-2); margin: 0 0 var(--space-6); }
 .hero-input {
   position: relative; max-width: 720px; margin: 0 auto; text-align: left;
