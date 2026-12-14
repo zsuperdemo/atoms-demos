@@ -322,7 +322,7 @@ export class RunnerService {
     for (let attempt = 0; attempt < 2; attempt++) {
       try {
         const content = await this.step(run, `emma.prd.${attempt}`, "emma", "llm", async () => {
-          const draft = basePrd && this.deps.provider.draftIterationPrd
+          const draft = basePrd
             ? await this.deps.provider.draftIterationPrd(basePrd, run.requirement ?? "")
             : await this.deps.provider.draftPrd(run.requirement ?? "");
           this.noteUsage(run.id, draft.usage);

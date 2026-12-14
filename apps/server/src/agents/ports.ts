@@ -26,8 +26,9 @@ export interface LLMProviderPort {
   readonly id: string;
   /** Emma 的输入面: 一句话需求 → PRD 原始产物 */
   draftPrd(requirement: string): Promise<ProviderDraft<unknown>>;
-  /** Emma 的迭代输入面 (P2): 现有 PRD + 变更需求 → 更新后的完整 PRD (实体名不变, 字段增量) */
-  draftIterationPrd?(base: Prd, requirement: string): Promise<ProviderDraft<unknown>>;
+  /** Emma 的迭代输入面 (P2): 现有 PRD + 变更需求 → 更新后的完整 PRD (实体名不变, 字段增量)。
+   * 必填成员 (CS-S8): 两个实现均已实现, 不留须调用方功能探测的可选面。 */
+  draftIterationPrd(base: Prd, requirement: string): Promise<ProviderDraft<unknown>>;
   /** Bob 的输入面: PRD → Spec 原始产物 */
   draftSpec(prd: Prd): Promise<ProviderDraft<unknown>>;
   /** Alex 的输入面: Spec → 应用页面文件 (简单核单文件页) */
