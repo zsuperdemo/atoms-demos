@@ -303,7 +303,7 @@ async function load() {
 function startEdit(row) {
   editingId = row.id;
   for (const name of FIELDS) {
-    const el = form.elements[name];
+    const el = form.elements.namedItem(name);
     if (!el) continue;
     if (el.type === "checkbox") el.checked = !!row[name];
     else el.value = row[name] === null || row[name] === undefined ? "" : String(row[name]);
@@ -323,7 +323,7 @@ form.addEventListener("submit", async (ev) => {
   ev.preventDefault();
   const data = {};
   for (const name of FIELDS) {
-    const el = form.elements[name];
+    const el = form.elements.namedItem(name);
     if (el.type === "checkbox") data[name] = el.checked;
     else if (el.type === "number") data[name] = el.value === "" ? null : Number(el.value);
     else data[name] = el.value === "" ? null : el.value;
