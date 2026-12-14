@@ -32,27 +32,19 @@ export class EventsRepo {
     agent: EventEnvelope["agent"];
     data: unknown;
   }): Promise<EventEnvelope> {
-    const client = await this.db.connect();
-    try {
-      await client.query("begin");
-      const upd = await client.query<{ event_seq: string }>(
-        "update projects set event_seq = event_seq + 1 where id = $1 returning event_seq",
-        [input.projectId],
-      );
-      const seq = Number(upd.rows[0]!.event_seq);
-      const ins = await client.query<EventRow>(
-        `insert into events (project_id, seq, run_id, type, agent, data)
-         values ($1, $2, $3, $4, $5, $6) returning *`,
-        [input.projectId, seq, input.runId, input.type, input.agent, JSON.stringify(input.data ?? {})],
-      );
-      await client.query("commit");
-      return toEnvelope(input.projectId)(ins.rows[0]!);
-    } catch (e) {
-      await client.query("rollback").catch(() => undefined);
-      throw e;
-    } finally {
-      client.release();
-    }
+    // B2: seq 递增与事件插入合并为单语句 CTE — 单语句自带原子性,
+    // 一次往返完成 (原实现 connect+begin+update+insert+commit 五次往返,
+    // 是段间未分段开销的主要来源)。seq 单点真源仍是 projects.event_seq。
+    const { rows } = await this.db.query<EventRow>(
+      `with upd as (
+         update projects set event_seq = event_seq + 1 where id = $1 returning event_seq
+       )
+       insert into events (project_id, seq, run_id, type, agent, data)
+       select $1, upd.event_seq, $2, $3, $4, $5 from upd
+       returning *`,
+      [input.projectId, input.runId, input.type, input.agent, JSON.stringify(input.data ?? {})],
+    );
+    return toEnvelope(input.projectId)(rows[0]!);
   }
 
   async listAfter(projectId: string, afterSeq: number, limit = 500): Promise<EventEnvelope[]> {

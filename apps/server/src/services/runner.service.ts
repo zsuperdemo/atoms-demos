@@ -268,12 +268,18 @@ export class RunnerService {
     if (n > this.settings.pipeline.maxStepsPerRun) {
       throw new AppError("STEP_LIMIT_EXCEEDED", `单 run 步数超过上限 ${this.settings.pipeline.maxStepsPerRun}`);
     }
-    await this.deps.runs.recordStep({ runId: run.id, stepKey, agent, kind, status: "started" });
-    await this.emit(run.projectId, run.id, "step.started", agent, { stepKey });
+    // B2: 记步与发事件是两条独立写路径, 并发执行省一次串行往返;
+    // 事件 seq 由落库单点分配, 并发不改变事件间相对顺序语义。
+    await Promise.all([
+      this.deps.runs.recordStep({ runId: run.id, stepKey, agent, kind, status: "started" }),
+      this.emit(run.projectId, run.id, "step.started", agent, { stepKey }),
+    ]);
     try {
       const out = await fn();
-      await this.deps.runs.recordStep({ runId: run.id, stepKey, agent, kind, status: "completed", output: out });
-      await this.emit(run.projectId, run.id, "step.completed", agent, { stepKey });
+      await Promise.all([
+        this.deps.runs.recordStep({ runId: run.id, stepKey, agent, kind, status: "completed", output: out }),
+        this.emit(run.projectId, run.id, "step.completed", agent, { stepKey }),
+      ]);
       return out;
     } catch (e) {
       // B1: 失败步必须落可读错误摘要 — 只记 stepKey 时失败根因无从追溯
@@ -779,9 +785,13 @@ export class RunnerService {
   // ---------- QA 验证段 (P2 三态): 探针取证 → 判定端口合成 → 工件落账 ----------
   private async verifyStage(run: RunDTO, spec: Spec, previewUrl: string): Promise<QaReport> {
     const smoke = await this.step(run, "qa.smoke", "qa", "gate", () => probeSmoke(spec, previewUrl));
-    const contract = await this.step(run, "qa.contract", "qa", "gate", () =>
-      probeContract(spec, previewUrl, smoke.rowId));
-    const ui = await this.step(run, "qa.ui", "qa", "gate", () => probeUi(spec, previewUrl));
+    // B2: contract 依赖 smoke 的样本行 id, ui 与二者无依赖 — contract 与
+    // ui 并行取证; 合成仍在三者齐备后由 judge 单点完成, 三态与弃权传播
+    // 语义不变 (contract 在 rowId 缺失时仍 abstain)。
+    const [contract, ui] = await Promise.all([
+      this.step(run, "qa.contract", "qa", "gate", () => probeContract(spec, previewUrl, smoke.rowId)),
+      this.step(run, "qa.ui", "qa", "gate", () => probeUi(spec, previewUrl)),
+    ]);
     const checks = [smoke.check, contract, ui];
     const report = await this.step(run, "qa.judge", "qa", "gate", async () => this.deps.qa.judge(checks));
     await this.deps.runs.createArtifact({
