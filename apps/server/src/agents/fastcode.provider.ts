@@ -1,4 +1,5 @@
 import { AppError, type Prd, type Spec } from "@atoms/shared";
+import { resolveRoleModel, type AgentRole } from "../config/settings.js";
 import type { GeneratedFile, LLMProviderPort, ProviderDraft, UsageInfo } from "./ports.js";
 
 export interface FastCodeConfig {
@@ -7,7 +8,7 @@ export interface FastCodeConfig {
   /** 默认模型 (LLM_MODEL) */
   model: string;
   /** 按角色分模型 (P2): 键为 Agent 角色, 缺省回落 model */
-  roleModels?: Partial<Record<"mike" | "emma" | "bob" | "alex" | "qa", string>>;
+  roleModels?: Partial<Record<AgentRole, string>>;
   timeoutMs: number;
 }
 
@@ -56,9 +57,10 @@ export class FastCodeProvider implements LLMProviderPort {
 
   constructor(private readonly cfg: FastCodeConfig) {}
 
-  /** 角色模型解析 (B5 可观测): 与 Settings.modelForRole 同口径 — 角色配置优先, 缺省回落默认。 */
-  modelForRole(role: "mike" | "emma" | "bob" | "alex" | "qa"): string {
-    return this.cfg.roleModels?.[role] ?? this.cfg.model;
+  /** 角色模型解析 (B5 可观测): 委托 Settings 侧 resolveRoleModel 单点
+   * 实现 (CS-S3), 本类不另写一份同口径逻辑。 */
+  modelForRole(role: AgentRole): string {
+    return resolveRoleModel(this.cfg.roleModels ?? {}, this.cfg.model, role);
   }
 
   private async chat(system: string, user: string, role: "emma" | "bob" | "alex"): Promise<{ content: string; usage: UsageInfo }> {

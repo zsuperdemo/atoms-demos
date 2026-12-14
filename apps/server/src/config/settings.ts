@@ -5,9 +5,18 @@ export type AgentRole = "mike" | "emma" | "bob" | "alex" | "qa";
 
 export const AGENT_ROLES: readonly AgentRole[] = ["mike", "emma", "bob", "alex", "qa"];
 
-/** 角色模型解析单点真源 (B2): 角色专属配置优先, 缺省回落默认模型。 */
+/** 角色模型解析的唯一实现 (B2 单点真源, CS-S3): 角色专属配置优先,
+ * 缺省回落默认模型。Settings 面与 FastCodeProvider 面都委托本函数, 不许
+ * 再写第二份同口径实现。 */
+export function resolveRoleModel(
+  roleModels: Partial<Record<AgentRole, string>>, fallback: string, role: AgentRole,
+): string {
+  return roleModels[role] ?? fallback;
+}
+
+/** 角色模型解析 (Settings 面): 委托 resolveRoleModel。 */
 export function modelForRole(settings: Settings, role: AgentRole): string {
-  return settings.llm.roleModels[role] ?? settings.llm.model;
+  return resolveRoleModel(settings.llm.roleModels, settings.llm.model, role);
 }
 
 /** 默认单价表 (记账口径, 元/百万 token): 仅覆盖本项目在用的两个模型,
