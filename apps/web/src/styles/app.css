@@ -195,13 +195,20 @@ input::placeholder, textarea::placeholder { color: var(--ink-3); }
   content: ""; position: absolute; left: 8px; top: 26px; bottom: -6px; width: 2px;
   background: rgba(234, 243, 240, 0.18);
 }
-.stage-scale li:last-child::before { display: none; }
-.stage-scale li.stage-done::before { background: var(--primary-container); }
+/* 连接线完成填充: 高度自上而下生长 (manim Create 生长序), 不瞬间换色 */
+.stage-scale li::after {
+  content: ""; position: absolute; left: 8px; top: 26px; width: 2px; height: 0;
+  background: var(--primary-container);
+  transition: height var(--dur-slow) var(--ease);
+}
+.stage-scale li:last-child::before, .stage-scale li:last-child::after { display: none; }
+.stage-scale li.stage-done::after { height: calc(100% - 20px); }
 .stage-dot {
   width: 18px; height: 18px; border-radius: 50%; flex: none; z-index: 1;
   border: 2px solid rgba(234, 243, 240, 0.35);
   display: inline-flex; align-items: center; justify-content: center; font-size: 11px;
   background: var(--inverse-surface); color: transparent;
+  transition: background-color var(--dur-slow) var(--ease), border-color var(--dur-slow) var(--ease), color var(--dur-slow) var(--ease);
 }
 li.stage-done { color: var(--on-inverse); }
 li.stage-done .stage-dot { background: var(--status-success); border-color: var(--status-success); color: #fff; }
