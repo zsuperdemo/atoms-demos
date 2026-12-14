@@ -75,9 +75,11 @@ class Cdp {
     });
   }
   async ev<T>(expr: string, sessionId?: string): Promise<T> {
+    const inApp = sessionId === "__app__";
     const r = await this.send("Runtime.evaluate", {
       expression: expr, awaitPromise: true, returnByValue: true,
-    }, sessionId ?? pageSession) as { result?: { value?: T; subtype?: string }; exceptionDetails?: { text?: string; exception?: { description?: string } } };
+      ...(inApp ? { contextId: appContextId ?? undefined } : {}),
+    }, inApp ? pageSession : sessionId ?? pageSession) as { result?: { value?: T; subtype?: string }; exceptionDetails?: { text?: string; exception?: { description?: string } } };
     if (r.exceptionDetails) {
       throw new Error(`evaluate failed: ${r.exceptionDetails.exception?.description ?? r.exceptionDetails.text ?? "?"}`);
     }
@@ -88,6 +90,7 @@ class Cdp {
 // ---------------- 页面操作助手 (主页面 session 可省) ----------------
 let cdp: Cdp;
 let pageSession: string | undefined;
+let appContextId: number | null = null;
 
 const bodyText = (s?: string) => cdp.ev<string>("document.body ? document.body.innerText : ''", s);
 async function waitText(substr: string, timeoutMs = 60000, s?: string): Promise<boolean> {
@@ -178,13 +181,26 @@ async function navigate(url: string): Promise<void> {
   await cdp.send("Page.navigate", { url }, pageSession);
   await sleep(600);
 }
-/** 找到预览 iframe 的 OOPIF session (生成应用页) */
+/** 预览 iframe 与主页面同进程 (headless-shell 实测无 OOPIF target):
+ *  经 Page.getFrameTree 定位子帧 + createIsolatedWorld 取得执行上下文,
+ *  后续以 "__app__" 哨兵作为 session 参数走该上下文求值。 */
 async function appSession(): Promise<string | null> {
-  const t = await cdp.send("Target.getTargets") as { targetInfos?: { targetId: string; type: string; url: string }[] };
-  const frame = (t.targetInfos ?? []).find((x) => x.type === "iframe" && /127\.0\.0\.1:19\d{3}/.test(x.url));
-  if (!frame) return null;
-  const a = await cdp.send("Target.attachToTarget", { targetId: frame.targetId, flatten: true }) as { sessionId?: string };
-  return a.sessionId ?? null;
+  const tree = await cdp.send("Page.getFrameTree", {}, pageSession) as {
+    frameTree?: { frame: { id: string; url: string }; childFrames?: unknown[] };
+  };
+  let frameId: string | null = null;
+  const walk = (n: { frame: { id: string; url: string }; childFrames?: unknown[] }): void => {
+    if (/127\.0\.0\.1:19\d{3}/.test(n.frame.url)) frameId = n.frame.id;
+    for (const c of (n.childFrames ?? []) as typeof n[]) walk(c);
+  };
+  if (tree.frameTree) walk(tree.frameTree);
+  if (!frameId) return null;
+  const w = await cdp.send("Page.createIsolatedWorld", {
+    frameId, worldName: "atoms-ui-test", grantUniveralAccess: true,
+  }, pageSession) as { executionContextId?: number };
+  if (!w.executionContextId) return null;
+  appContextId = w.executionContextId;
+  return "__app__";
 }
 async function waitAppSession(timeoutMs = 30000): Promise<string | null> {
   const t0 = Date.now();
