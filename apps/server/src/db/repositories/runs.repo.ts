@@ -131,14 +131,27 @@ export class RunsRepo {
 
   async setStatus(id: string, status: RunStatus, error?: unknown): Promise<void> {
     const terminal = (RUN_TERMINAL_STATUSES as readonly string[]).includes(status);
+    // 终态吸收 (审查 F1-1/F2-6): 已落终态的 run 不再被任何写者改写状态 —
+    // 迟到的管线段、遗留审批与并发收口在 DB 层统一失效, 不靠调用方自觉。
     await this.db.query(
       `update runs set status = $2,
          started_at = coalesce(started_at, case when $2 <> 'queued' then now() else null end),
          ended_at = case when $3 then now() else ended_at end,
          error = coalesce($4::jsonb, error)
-       where id = $1`,
+       where id = $1
+         and status not in ('succeeded','succeeded_with_issues','failed','cancelled')`,
       [id, status, terminal, error === undefined ? null : JSON.stringify(error)],
     );
+  }
+
+  /** 全部非终态 run (启动回收面, 审查 F1-13): 归属筛选由调用方按状态集做。 */
+  async listNonTerminal(): Promise<RunDTO[]> {
+    const { rows } = await this.db.query<RunRow>(
+      `select * from runs
+       where status not in ('succeeded','succeeded_with_issues','failed','cancelled')
+       order by created_at asc`,
+    );
+    return rows.map(toRunDTO);
   }
 
   /** 收回名额: 若已有其他活跃 run 占名额, 唯一索引抛 23505, 调用方按 SLOT_LOST 处置。 */
@@ -214,6 +227,17 @@ export class RunsRepo {
       [runId],
     );
     return rows.map(toArtifactDTO);
+  }
+
+  /** 按 id 取工件 (审批续跑的绑定消费面, 审查 F1-5: 续跑只许消费审批单
+   * 绑定的那一份工件, 不按项目取最新, 防迟到批准串用其他 run 的产出)。 */
+  async getArtifact(id: string): Promise<ArtifactDTO | null> {
+    const { rows } = await this.db.query<ArtifactRow>(
+      "select * from artifacts where id = $1",
+      [id],
+    );
+    const r = rows[0];
+    return r ? toArtifactDTO(r) : null;
   }
 
   async latestArtifact(projectId: string, kind: ArtifactDTO["kind"]): Promise<ArtifactDTO | null> {

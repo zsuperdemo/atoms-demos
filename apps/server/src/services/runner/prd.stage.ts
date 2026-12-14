@@ -1,5 +1,6 @@
 /** Emma PRD 阶段 (B7 自 RunnerService 拆出, 行为不变)。 */
 import { AppError, prdSchema, type Prd, type RunDTO } from "@atoms/shared";
+import { ZodError } from "zod";
 import type { StageContext } from "./stage-context.js";
 
 /** Emma: PRD 产出 + 契约校验 (失败重试 1 次, 再败 CONTRACT_INVALID 终局; 降级阶梯 P2)。
@@ -35,7 +36,15 @@ export async function producePrd(
       await ctx.emit(run.projectId, run.id, "message.created", "emma", { role: "agent" });
       return { content, artifactId: artifact.id };
     } catch (e) {
-      lastErr = e;
+      // 审查 F1-10: 重试只覆盖契约类失败 (结构校验/实体名硬约束);
+      // 上游错误、步骤上限、落库异常不重试 — 以原错误类别直接终局,
+      // 不被改标为 VALIDATION_FAILED。
+      if (e instanceof ZodError || (e instanceof AppError && e.code === "VALIDATION_FAILED")) {
+        lastErr = e;
+        continue;
+      }
+      await ctx.failRun(run.id, e);
+      return null;
     }
   }
   await ctx.failRun(run.id, new AppError("VALIDATION_FAILED", `PRD 契约校验失败: ${String(lastErr)}`));

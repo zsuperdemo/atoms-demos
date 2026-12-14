@@ -15,6 +15,7 @@ export const ERROR_CODES = {
   LLM_UPSTREAM: { http: 502, retryable: true },
   STEP_LIMIT_EXCEEDED: { http: 500, retryable: false },
   QA_FAILED: { http: 500, retryable: false },
+  PROCESS_RESTARTED: { http: 500, retryable: false },
   DB_UNAVAILABLE: { http: 503, retryable: true },
 } as const;
 

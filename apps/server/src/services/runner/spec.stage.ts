@@ -1,5 +1,6 @@
 /** Bob Spec 阶段 (B7 自 RunnerService 拆出, 行为不变)。 */
 import { AppError, specSchema, type Prd, type RunDTO, type Spec } from "@atoms/shared";
+import { ZodError } from "zod";
 import { approvalGate } from "./gates.js";
 import { buildStage } from "./build.stage.js";
 import type { StageContext } from "./stage-context.js";
@@ -9,6 +10,8 @@ export async function specStage(
   ctx: StageContext, run: RunDTO, prd: Prd, autoApprove: boolean,
   base: { prd: Prd; spec: Spec; versionNo: number } | null,
 ): Promise<void> {
+  // 审查 F1-2: 续跑段进入本阶段先查 stop (审批等待期间的停止在续跑首步生效)。
+  ctx.checkStop(run.id);
   await ctx.setStatus(run, "planning_spec");
   let spec: Spec | null = null;
   let artifactId: string | null = null;
@@ -38,7 +41,14 @@ export async function specStage(
       });
       await ctx.emit(run.projectId, run.id, "message.created", "bob", { role: "agent" });
     } catch (e) {
-      lastErr = e;
+      // 审查 F1-10: 重试只覆盖契约校验失败; 其余异常不重试, 以原错误
+      // 类别直接终局, 不被改标为 VALIDATION_FAILED。
+      if (e instanceof ZodError || (e instanceof AppError && e.code === "VALIDATION_FAILED")) {
+        lastErr = e;
+        continue;
+      }
+      await ctx.failRun(run.id, e);
+      return;
     }
   }
   if (!spec || !artifactId) {

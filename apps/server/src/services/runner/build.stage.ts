@@ -6,7 +6,8 @@ import {
 import { appTokenFor } from "../../lib/app-token.js";
 import { probeContract, probeSmoke, probeUi } from "../qa-probes.js";
 import { destructiveGate } from "./gates.js";
-import { commitWithRetry, gitBranch, gitCommitAll } from "./git.js";
+import { commitWithRetry, gitBranch, gitCheckoutPaths, gitCommitAll } from "./git.js";
+import { logError } from "../../lib/log.js";
 import type { StageContext } from "./stage-context.js";
 
 export async function buildStage(
@@ -24,6 +25,44 @@ export async function buildStage(
       }
     }
   }
+  // 审查 F1-12: 迭代构建在写代码面之后失败时, 把代码面/设置/预览恢复到
+  // 基线版本再上抛 — 不留「指针旧版、代码新版、预览新版」的撕裂态。
+  try {
+    await buildStageBody(ctx, run, spec, base);
+  } catch (e) {
+    if (base) {
+      await restoreCodeFace(ctx, run, base).catch((e2) =>
+        logError("runner", `build failure restore ${run.id} failed`, e2));
+    }
+    throw e;
+  }
+}
+
+/** 代码面恢复 (审查 F1-12): checkout 基线提交 + 设置回基线 + 重启预览。 */
+async function restoreCodeFace(
+  ctx: StageContext, run: RunDTO,
+  base: { prd: Prd; spec: Spec; versionNo: number },
+): Promise<void> {
+  const projectId = run.projectId;
+  const latest = await ctx.deps.appData.latestVersion(projectId);
+  if (!latest) return;
+  const workdir = ctx.deps.sandbox.workdirFor(projectId);
+  await gitCheckoutPaths(workdir, latest.commitSha, ["app"]);
+  const settings = (await ctx.deps.appData.getProjectSettings(projectId)) ?? {};
+  await ctx.deps.appData.updateProjectSettings(projectId, {
+    ...settings,
+    app: { appName: base.spec.core.appName, entity: base.spec.core.entity },
+  });
+  await ctx.deps.sandbox.restart(projectId, {
+    appToken: appTokenFor(ctx.settings.storage.masterKey, projectId),
+    platformInternalUrl: ctx.platformInternalUrl(),
+  });
+}
+
+async function buildStageBody(
+  ctx: StageContext, run: RunDTO, spec: Spec,
+  base: { prd: Prd; spec: Spec; versionNo: number } | null,
+): Promise<void> {
   await ctx.setStatus(run, "building");
   const projectId = run.projectId;
   const generated = await ctx.step(run, "alex.build", "alex", "tool", async () => {
@@ -52,6 +91,8 @@ export async function buildStage(
     return { appDir, files: files.map((f) => f.path), port: started.port, previewUrl: started.previewUrl };
   });
 
+  // 审查 F1-2: 构建段协作取消检查点 (生成期可达数十秒, 此前整段无检查)。
+  ctx.checkStop(run.id);
   await ctx.setStatus(run, "verifying");
   let qaReport = await verifyStage(ctx, run, spec, generated.previewUrl);
   await ctx.emit(run.projectId, run.id, "preview.ready", "qa", { url: generated.previewUrl });
@@ -68,6 +109,8 @@ export async function buildStage(
     throw new AppError("QA_FAILED", `QA 判定 fail — ${failed}`);
   }
 
+  // 审查 F1-2: 交付前最后协作取消检查点 — stop 后不产出新版本。
+  ctx.checkStop(run.id);
   await ctx.setStatus(run, "delivering");
   const versionNo = await ctx.step(run, "alex.deliver", "alex", "tool", async () => {
     const workdir = ctx.deps.sandbox.workdirFor(projectId);

@@ -50,6 +50,13 @@ const runner = new RunnerService({
   qa: new DeterministicQaJudge(),
 });
 runner.startSweeper();
+// 启动回收 (审查 F1-13): 上一进程遗留的执行态 run 在此收口/重拉,
+// 不依赖人工清理; 停泊态 run 不动。
+void runner.recoverInterrupted().then((n) => {
+  if (n > 0) logInfo("server", `recovered ${n} interrupted run(s) as failed`);
+}).catch((e) => {
+  console.error("recoverInterrupted failed", e);
+});
 
 const publish = new PublishService({
   appData: appDataRepo, events: eventsRepo, bus, sandbox: sandboxDriver,

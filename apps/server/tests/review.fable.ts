@@ -1,0 +1,496 @@
+/**
+ * fable-5.2 审查坐实项回归套件 (docs/code-review-fable/FINDINGS.md)。
+ * 每节钉一组坐实缺陷的修复: 修复回退任一条, 对应检查变红。
+ * 构成: 内存假件驱动 RunnerService (不 mock 被测逻辑, 只替外部依赖面:
+ * 仓储/供应商/沙箱端口), 本地 stub HTTP 面 (探针/供应商), 临时 git 仓,
+ * 真实 PG 一节 (仓储守卫与数据面, 沿 integration 的手工集群路线)。
+ */
+import { createServer, type Server } from "node:http";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+import { mkdtemp, readFile, writeFile, mkdir } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { AppError, prdSchema, specSchema, type Prd, type RunDTO, type Spec } from "@atoms/shared";
+import { RunnerService } from "../src/services/runner.service.js";
+import { producePrd } from "../src/services/runner/prd.stage.js";
+import { buildStage } from "../src/services/runner/build.stage.js";
+import { InProcEventBus } from "../src/events/bus.js";
+import { DeterministicQaJudge } from "../src/agents/qa.js";
+import { loadSettings } from "../src/config/settings.js";
+
+const execFileP = promisify(execFile);
+let failures = 0;
+function check(name: string, cond: boolean, detail?: string): void {
+  if (cond) console.log(`  PASS ${name}`);
+  else { failures += 1; console.log(`  FAIL ${name}${detail ? ` — ${detail}` : ""}`); }
+}
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+// ---------- 通用夹具: PRD/Spec 形状 ----------
+const PRD: Prd = prdSchema.parse({
+  version: 1, title: "待办清单", summary: "记录待办",
+  entity: { name: "todo", label: "待办", fields: [{ name: "title", label: "标题", type: "text", required: true }] },
+  features: ["增删"], acceptance: ["可保存"],
+});
+const SPEC: Spec = specSchema.parse({
+  version: 1,
+  core: {
+    appName: "待办清单", entity: { name: "todo", label: "待办", table: "todos", fields: PRD.entity.fields },
+    endpoints: [{ method: "GET", path: "/api/items", purpose: "列表" }],
+    pages: [{ path: "/", purpose: "主页" }],
+    design: { primaryColor: "#3b6ea5", density: "comfortable" },
+  },
+  filePlan: [{ path: "web/index.html", generator: "alex", dependency: "narrow", purpose: "页面" }],
+  deps: { packages: [] },
+});
+
+// ---------- 生成应用 stub: 满足 QA 三探针的最小数据面 ----------
+async function startAppStub(appName: string, opts?: { broken?: boolean }): Promise<{ base: string; close: () => Promise<void> }> {
+  const rows: Record<string, unknown>[] = [];
+  let nextId = 1;
+  const server: Server = createServer((req, res) => {
+    const url = new URL(req.url ?? "/", "http://x");
+    const send = (code: number, body: unknown) => {
+      res.writeHead(code, { "content-type": "application/json" });
+      res.end(typeof body === "string" ? body : JSON.stringify(body));
+    };
+    if (url.pathname === "/" && req.method === "GET") {
+      res.writeHead(200, { "content-type": "text/html" });
+      res.end(opts?.broken
+        ? "<html><body>nothing here</body></html>"
+        : `<html><head><style>:root{--c:#3b6ea5}</style></head><body><h1>${appName}</h1><input name="title"><span style="color:#3b6ea5">x</span></body></html>`);
+      return;
+    }
+    if (url.pathname === "/api/items" && req.method === "GET") return send(200, { data: { items: rows } });
+    if (url.pathname === "/api/items" && req.method === "POST") {
+      let raw = "";
+      req.on("data", (d) => { raw += d; });
+      req.on("end", () => {
+        const item = { id: nextId++, ...(JSON.parse(raw || "{}") as object) };
+        rows.push(item);
+        send(201, { data: { item } });
+      });
+      return;
+    }
+    const m = /^\/api\/items\/(\d+)$/.exec(url.pathname);
+    if (m && req.method === "DELETE") {
+      const i = rows.findIndex((r) => r["id"] === Number(m[1]));
+      if (i >= 0) rows.splice(i, 1);
+      return send(204, "");
+    }
+    return send(404, { error: "nf" });
+  });
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  const port = (server.address() as { port: number }).port;
+  return { base: `http://127.0.0.1:${port}/`, close: () => new Promise((r) => server.close(() => r())) };
+}
+
+
+// ---------- 沙箱假件: 真实临时 workdir (交付段真跑 git), 预览指向 stub ----------
+async function makeSandbox(previewUrl: string) {
+  const dir = await mkdtemp(path.join(tmpdir(), "atoms-review-wd-"));
+  return {
+    dir,
+    workdirFor: () => dir,
+    writeAppFiles: async (_pid: string, files: { path: string; content: string }[]) => {
+      for (const f of files) {
+        const dest = path.join(dir, "app", f.path);
+        await mkdir(path.dirname(dest), { recursive: true });
+        await writeFile(dest, f.content, "utf8");
+      }
+      return path.join(dir, "app");
+    },
+    start: async () => ({ port: 9, previewUrl, workdir: dir }),
+    stop: async () => undefined,
+    restart: async () => ({ port: 9, previewUrl, workdir: dir }),
+  };
+}
+
+// ---------- RunnerService 内存假件 ----------
+interface FakeRunRow {
+  id: string; projectId: string; kind: "create" | "iterate"; status: string;
+  requirement: string; slotReleased: boolean; state: Record<string, unknown>;
+  leadAgent: "mike"; error?: unknown;
+}
+class FakeRuns {
+  rows = new Map<string, FakeRunRow>();
+  artifacts: { id: string; projectId: string; runId: string; kind: string; content: unknown }[] = [];
+  approvals: { id: string; runId: string; kind: string; artifactId: string | null; decision: string | null }[] = [];
+  statusLog: { id: string; status: string }[] = [];
+  usageWrites: Record<string, unknown>[] = [];
+  private seq = 0;
+  seed(partial: Partial<FakeRunRow> & { id: string }): FakeRunRow {
+    const row: FakeRunRow = {
+      projectId: "p1", kind: "create", status: "queued", requirement: "做一个待办清单应用",
+      slotReleased: false, state: {}, leadAgent: "mike", ...partial,
+    } as FakeRunRow;
+    this.rows.set(row.id, row);
+    return row;
+  }
+  dto(r: FakeRunRow): RunDTO {
+    return {
+      id: r.id, projectId: r.projectId, kind: r.kind, status: r.status as RunDTO["status"],
+      requirement: r.requirement, leadAgent: r.leadAgent, slotReleased: r.slotReleased,
+    } as RunDTO;
+  }
+  async get(id: string) { const r = this.rows.get(id); return r ? this.dto(r) : null; }
+  async findByClientId() { return null; }
+  async create(input: { projectId: string; kind: "create" | "iterate"; requirement: string }) {
+    const r = this.seed({ id: `run-${++this.seq}`, projectId: input.projectId, kind: input.kind, requirement: input.requirement });
+    return this.dto(r);
+  }
+  async updateState(id: string, state: Record<string, unknown>) {
+    const r = this.rows.get(id)!;
+    r.state = state;
+    if ("usage" in state) this.usageWrites.push(state["usage"] as Record<string, unknown>);
+  }
+  async getState(id: string) { return this.rows.get(id)?.state ?? {}; }
+  async appendMessage() { return { id: `msg-${++this.seq}` }; }
+  async setStatus(id: string, status: string, error?: unknown) {
+    const r = this.rows.get(id);
+    if (!r) return;
+    r.status = status;
+    if (error !== undefined) r.error = error;
+    this.statusLog.push({ id, status });
+  }
+  async recordStep() { return undefined; }
+  async addCostCny() { return undefined; }
+  async createArtifact(input: { projectId: string; runId: string; kind: string; content: unknown }) {
+    const a = { id: `art-${++this.seq}`, ...input };
+    this.artifacts.push(a);
+    return a;
+  }
+  async listArtifacts(runId: string) { return this.artifacts.filter((a) => a.runId === runId); }
+  async latestArtifact(projectId: string, kind: string) {
+    const list = this.artifacts.filter((a) => a.projectId === projectId && a.kind === kind);
+    return list[list.length - 1] ?? null;
+  }
+  async getArtifact(id: string) { return this.artifacts.find((a) => a.id === id) ?? null; }
+  async getApproval(id: string) { return this.approvals.find((a) => a.id === id) ?? null; }
+  async createApproval(input: { runId: string; kind: string; artifactId: string | null }) {
+    const a = { id: `appr-${++this.seq}`, runId: input.runId, kind: input.kind, artifactId: input.artifactId, decision: null as string | null };
+    this.approvals.push(a);
+    return a;
+  }
+  async listApprovals(runId: string) { return this.approvals.filter((a) => a.runId === runId); }
+  async decideApproval(id: string, decision: string) {
+    const a = this.approvals.find((x) => x.id === id);
+    if (!a || a.decision !== null) return null;
+    a.decision = decision;
+    return a;
+  }
+  async getActive(projectId: string) {
+    const act = [...this.rows.values()].filter((r) => r.projectId === projectId && !r.slotReleased
+      && !["succeeded", "succeeded_with_issues", "failed", "cancelled"].includes(r.status));
+    return act.length ? this.dto(act[act.length - 1]!) : null;
+  }
+  async markSlotReleased(id: string) { const r = this.rows.get(id); if (r) r.slotReleased = true; }
+  async markSlotAcquired(id: string) { const r = this.rows.get(id); if (r) r.slotReleased = false; }
+  async findTimedOutApprovals() { return []; }
+  async listNonTerminal() {
+    return [...this.rows.values()]
+      .filter((r) => !["succeeded", "succeeded_with_issues", "failed", "cancelled"].includes(r.status))
+      .map((r) => this.dto(r));
+  }
+}
+
+function makeRunner(opts: {
+  runs: FakeRuns;
+  provider?: Record<string, unknown>;
+  sandbox?: Record<string, unknown>;
+  appData?: Record<string, unknown>;
+  events?: { append: (e: unknown) => Promise<unknown> };
+  settings?: ReturnType<typeof loadSettings>;
+}) {
+  const emitted: { type: string; runId: string | null }[] = [];
+  const events = opts.events ?? {
+    append: async (e: { type: string; runId: string | null }) => {
+      emitted.push({ type: e.type, runId: e.runId });
+      return { version: 1, projectId: "p1", seq: emitted.length, runId: e.runId, type: e.type, agent: null, data: {}, ts: new Date().toISOString() };
+    },
+  };
+  const provider = opts.provider ?? {
+    draftPrd: async () => ({ value: PRD, usage: { model: "m", promptTokens: 10, completionTokens: 5, cachedTokens: 0 } }),
+    draftIterationPrd: async () => ({ value: PRD, usage: { model: "m", promptTokens: 10, completionTokens: 5, cachedTokens: 0 } }),
+    draftSpec: async () => ({ value: SPEC, usage: { model: "m", promptTokens: 10, completionTokens: 5, cachedTokens: 0 } }),
+    draftAppPage: async () => ({ value: { path: "web/index.html", content: "<html>待办清单</html>" }, usage: { model: "m", promptTokens: 10, completionTokens: 5, cachedTokens: 0 } }),
+  };
+  const appData = opts.appData ?? {
+    latestVersion: async () => null,
+    getVersion: async () => null,
+    listVersions: async () => [],
+    createVersion: async () => 1,
+    setCurrentVersion: async () => undefined,
+    setProjectStatus: async () => undefined,
+    getProjectSettings: async () => ({}),
+    updateProjectSettings: async () => undefined,
+    applySchemaSql: async () => undefined,
+    setVersionAnchor: async () => undefined,
+  };
+  const sandbox = opts.sandbox ?? {
+    workdirFor: (pid: string) => `/tmp/fake-${pid}`,
+    writeAppFiles: async () => "/tmp/fake/app",
+    start: async () => ({ port: 1, previewUrl: "http://127.0.0.1:1/", workdir: "/tmp/fake" }),
+    stop: async () => undefined,
+    restart: async () => ({ port: 1, previewUrl: "http://127.0.0.1:1/", workdir: "/tmp/fake" }),
+  };
+  const settings = opts.settings ?? loadSettings({ DATABASE_URL: "postgres://x", MASTER_KEY: Buffer.alloc(32, 7).toString("base64") } as NodeJS.ProcessEnv);
+  const runner = new RunnerService({
+    settings,
+    runs: opts.runs as never,
+    events: events as never,
+    bus: new InProcEventBus(),
+    appData: appData as never,
+    provider: provider as never,
+    sandbox: sandbox as never,
+    qa: new DeterministicQaJudge(),
+  });
+  return { runner, emitted };
+}
+
+
+// ================= H1 RunnerService 状态机 (面 1a) =================
+async function waitStatus(runs: FakeRuns, id: string, want: string, ms = 5000): Promise<void> {
+  const t0 = Date.now();
+  while (Date.now() - t0 < ms) {
+    if (runs.rows.get(id)?.status === want) return;
+    await sleep(20);
+  }
+  throw new Error(`waitStatus ${id} -> ${want} timeout (now ${runs.rows.get(id)?.status})`);
+}
+
+async function sectionRunner(): Promise<void> {
+  console.log("== H1 runner 状态机 ==");
+  // F1-10: PRD 重试只重试契约类错误, 上游错误原样保留类别且不重试
+  {
+    let calls = 0;
+    const failClasses: string[] = [];
+    const ctx = {
+      deps: {
+        provider: { draftPrd: async () => { calls++; throw new AppError("LLM_UPSTREAM", "网关超时"); } },
+        runs: { createArtifact: async () => ({ id: "a1" }), appendMessage: async () => ({ id: "m1" }) },
+      },
+      settings: loadSettings({ DATABASE_URL: "postgres://x", MASTER_KEY: Buffer.alloc(32, 7).toString("base64") } as NodeJS.ProcessEnv),
+      setStatus: async () => undefined,
+      step: async (_r: unknown, _k: string, _a: unknown, _kind: string, fn: () => Promise<unknown>) => fn(),
+      emit: async () => undefined,
+      noteUsage: () => undefined,
+      progressSink: () => () => undefined,
+      failRun: async (_id: string, e: unknown) => { failClasses.push(e instanceof AppError ? e.code : "OTHER"); },
+    };
+    const run = { id: "r-x", projectId: "p1", status: "queued" } as RunDTO;
+    const out = await producePrd(ctx as never, run, null);
+    check("F1-10 上游错误不被 PRD 重试吞掉 (只调用一次)", calls === 1, `calls=${calls}`);
+    check("F1-10 终局保留原错误类别 LLM_UPSTREAM", out === null && failClasses[0] === "LLM_UPSTREAM", JSON.stringify(failClasses));
+  }
+  // F1-2: 自动模式 building 段 stop 必须生效 (协作取消), 不产版本
+  {
+    const runs = new FakeRuns();
+    const stub = await startAppStub("待办清单");
+    let versionCreated = 0;
+    const provider = {
+      draftPrd: async () => ({ value: PRD, usage: null }),
+      draftIterationPrd: async () => ({ value: PRD, usage: null }),
+      draftSpec: async () => ({ value: SPEC, usage: null }),
+      draftAppPage: async () => { await sleep(600); return { value: { path: "web/index.html", content: "<html>待办清单</html>" }, usage: null }; },
+    };
+    const appData = {
+      latestVersion: async () => null, getVersion: async () => null,
+      createVersion: async () => { versionCreated++; return 1; },
+      setCurrentVersion: async () => undefined, setProjectStatus: async () => undefined,
+      getProjectSettings: async () => ({}), updateProjectSettings: async () => undefined,
+      applySchemaSql: async () => undefined, setVersionAnchor: async () => undefined,
+    };
+    const sandbox = await makeSandbox(stub.base);
+    const { runner } = makeRunner({ runs, provider, appData, sandbox });
+    const run = await runner.createRun("p1", { clientId: "c-f12", requirement: "做一个待办清单应用", autoApprove: true } as never);
+    await waitStatus(runs, run.id, "building");
+    await runner.stop(run.id);
+    await waitStatus(runs, run.id, "cancelled", 8000).catch(() => undefined);
+    check("F1-2 building 段 stop 后 run 落 cancelled", runs.rows.get(run.id)?.status === "cancelled", `status=${runs.rows.get(run.id)?.status}`);
+    check("F1-2 stop 后不产出版本", versionCreated === 0, `versions=${versionCreated}`);
+    await stub.close();
+  }
+  // F1-1: 审批续跑段 stop 不得被管线改写终态; run.completed 只发一次
+  {
+    const runs = new FakeRuns();
+    const stub = await startAppStub("待办清单");
+    let versionCreated = 0;
+    const provider = {
+      draftPrd: async () => ({ value: PRD, usage: null }),
+      draftIterationPrd: async () => ({ value: PRD, usage: null }),
+      draftSpec: async () => { await sleep(500); return { value: SPEC, usage: null }; },
+      draftAppPage: async () => ({ value: { path: "web/index.html", content: "<html>待办清单</html>" }, usage: null }),
+    };
+    const appData = {
+      latestVersion: async () => null, getVersion: async () => null,
+      createVersion: async () => { versionCreated++; return 1; },
+      setCurrentVersion: async () => undefined, setProjectStatus: async () => undefined,
+      getProjectSettings: async () => ({}), updateProjectSettings: async () => undefined,
+      applySchemaSql: async () => undefined, setVersionAnchor: async () => undefined,
+    };
+    const sandbox = await makeSandbox(stub.base);
+    const { runner, emitted } = makeRunner({ runs, provider, appData, sandbox });
+    const run = await runner.createRun("p1", { clientId: "c-f11", requirement: "做一个待办清单应用", autoApprove: false } as never);
+    await waitStatus(runs, run.id, "awaiting_prd");
+    const appr1 = runs.approvals.find((a) => a.runId === run.id && a.kind === "prd")!;
+    await runner.decide(appr1.id, "approve", null);
+    await sleep(100); // 续跑段进入 planning_spec (draftSpec 500ms)
+    await runner.stop(run.id);
+    await waitStatus(runs, run.id, "awaiting_spec", 8000).catch(() => undefined);
+    const appr2 = runs.approvals.find((a) => a.runId === run.id && a.kind === "spec");
+    if (appr2) await runner.decide(appr2.id, "approve", null);
+    await sleep(1200);
+    const completed = emitted.filter((e) => e.type === "run.completed" && e.runId === run.id).length;
+    check("F1-1 续跑段 stop 后终态为 cancelled 不被改写", runs.rows.get(run.id)?.status === "cancelled", `status=${runs.rows.get(run.id)?.status}`);
+    check("F1-1 run.completed 只发一次", completed === 1, `completed=${completed}`);
+    check("F1-1 stop 后不产出版本", versionCreated === 0, `versions=${versionCreated}`);
+    await stub.close();
+  }
+  // F1-3: 已终结 run 的遗留审批单不得再驱动状态转移
+  {
+    const runs = new FakeRuns();
+    let specCalls = 0;
+    const provider = {
+      draftPrd: async () => ({ value: PRD, usage: null }),
+      draftIterationPrd: async () => ({ value: PRD, usage: null }),
+      draftSpec: async () => { specCalls++; return { value: SPEC, usage: null }; },
+      draftAppPage: async () => ({ value: { path: "web/index.html", content: "<html>x</html>" }, usage: null }),
+    };
+    const { runner } = makeRunner({ runs, provider });
+    const run = await runner.createRun("p1", { clientId: "c-f13", requirement: "做一个待办清单应用", autoApprove: false } as never);
+    await waitStatus(runs, run.id, "awaiting_prd");
+    await runner.stop(run.id);
+    const appr = runs.approvals.find((a) => a.runId === run.id && a.kind === "prd")!;
+    let threw = "";
+    try { await runner.decide(appr.id, "approve", null); } catch (e) { threw = e instanceof AppError ? e.code : "OTHER"; }
+    await sleep(300);
+    check("F1-3 对已终结 run 的审批决策被拒 (CONFLICT_VERSION)", threw === "CONFLICT_VERSION", `threw=${threw}`);
+    check("F1-3 run 保持 cancelled 且未启动续跑", runs.rows.get(run.id)?.status === "cancelled" && specCalls === 0,
+      `status=${runs.rows.get(run.id)?.status} specCalls=${specCalls}`);
+  }
+  // F1-5: 审批续跑必须用审批单绑定的工件, 不用项目最新工件
+  {
+    const runs = new FakeRuns();
+    const seenTitles: string[] = [];
+    const provider = {
+      draftPrd: async () => ({ value: PRD, usage: null }),
+      draftIterationPrd: async () => ({ value: PRD, usage: null }),
+      draftSpec: async (prd: Prd) => { seenTitles.push(prd.title); return { value: SPEC, usage: null }; },
+      draftAppPage: async () => ({ value: { path: "web/index.html", content: "<html>x</html>" }, usage: null }),
+    };
+    const { runner } = makeRunner({ runs, provider });
+    const run = await runner.createRun("p1", { clientId: "c-f15", requirement: "做一个待办清单应用", autoApprove: false } as never);
+    await waitStatus(runs, run.id, "awaiting_prd");
+    // 模拟名额释放后另一 run 在同项目产出新 PRD (成为 latest)
+    const otherPrd = { ...PRD, title: "记账本" };
+    await runs.createArtifact({ projectId: "p1", runId: "run-other", kind: "prd", content: otherPrd });
+    runs.rows.get(run.id)!.slotReleased = true;
+    const appr = runs.approvals.find((a) => a.runId === run.id && a.kind === "prd")!;
+    await runner.decide(appr.id, "approve", null);
+    await sleep(400);
+    check("F1-5 续跑消费审批单绑定的 PRD 而非项目最新 PRD", seenTitles[0] === "待办清单", JSON.stringify(seenTitles));
+  }
+  // F1-6: 并发 answer 只许一条管线
+  {
+    const runs = new FakeRuns();
+    let prdCalls = 0;
+    const provider = {
+      draftPrd: async () => { prdCalls++; await sleep(200); return { value: PRD, usage: null }; },
+      draftIterationPrd: async () => ({ value: PRD, usage: null }),
+      draftSpec: async () => ({ value: SPEC, usage: null }),
+      draftAppPage: async () => ({ value: { path: "web/index.html", content: "<html>x</html>" }, usage: null }),
+    };
+    const { runner } = makeRunner({ runs, provider });
+    const run = await runner.createRun("p1", { clientId: "c-f16", requirement: "记一下啦", autoApprove: false } as never);
+    await waitStatus(runs, run.id, "answering");
+    const results = await Promise.allSettled([runner.answer(run.id, "标题和日期"), runner.answer(run.id, "标题和日期")]);
+    await sleep(600);
+    const rejected = results.filter((r) => r.status === "rejected").length;
+    check("F1-6 并发 answer 只有一个被接受", rejected === 1, `results=${JSON.stringify(results.map((r) => r.status))}`);
+    check("F1-6 PRD 只生成一次 (无双管线)", prdCalls === 1, `prdCalls=${prdCalls}`);
+  }
+  // F1-7: 迭代 run 续跑时基线缺失必须与 execute 同口径终局, 不静默全新生成
+  {
+    const runs = new FakeRuns();
+    let prdCalls = 0;
+    const provider = {
+      draftPrd: async () => { prdCalls++; return { value: PRD, usage: null }; },
+      draftIterationPrd: async () => { prdCalls++; return { value: PRD, usage: null }; },
+      draftSpec: async () => ({ value: SPEC, usage: null }),
+      draftAppPage: async () => ({ value: { path: "web/index.html", content: "<html>x</html>" }, usage: null }),
+    };
+    const appData = {
+      latestVersion: async () => ({ no: 3, runId: "run-gone", commitSha: "abc" }),
+      getVersion: async () => null,
+      createVersion: async () => 4, setCurrentVersion: async () => undefined,
+      setProjectStatus: async () => undefined, getProjectSettings: async () => ({}),
+      updateProjectSettings: async () => undefined, applySchemaSql: async () => undefined,
+      setVersionAnchor: async () => undefined,
+    };
+    const { runner } = makeRunner({ runs, provider, appData });
+    const run = runs.seed({ id: "run-it", kind: "iterate", status: "awaiting_prd" });
+    run.state = { autoApprove: false };
+    const art = await runs.createArtifact({ projectId: "p1", runId: "run-it", kind: "prd", content: PRD });
+    const appr = await runs.createApproval({ runId: "run-it", kind: "prd", artifactId: art.id });
+    await runner.decide(appr.id, "approve", null);
+    await sleep(300);
+    const row = runs.rows.get("run-it")!;
+    check("F1-7 基线缺失的迭代 run 续跑落 failed 而非静默全新生成",
+      row.status === "failed" && prdCalls === 0, `status=${row.status} prdCalls=${prdCalls}`);
+  }
+  // F1-8: reject 路径必须 flushUsage (用量落账 + 内存表清理的消费面 = state.usage 写入)
+  {
+    const runs = new FakeRuns();
+    const { runner } = makeRunner({ runs });
+    const run = await runner.createRun("p1", { clientId: "c-f18", requirement: "做一个待办清单应用", autoApprove: false } as never);
+    await waitStatus(runs, run.id, "awaiting_prd");
+    const appr = runs.approvals.find((a) => a.runId === run.id && a.kind === "prd")!;
+    await runner.decide(appr.id, "reject", "不要这个");
+    check("F1-8 reject 后用量已落账 (state.usage 写入)", runs.usageWrites.length >= 1, `writes=${runs.usageWrites.length}`);
+    check("F1-8 reject 后 run 为 cancelled", runs.rows.get(run.id)?.status === "cancelled");
+  }
+  // F1-4: 交付成功后的收尾异常不得把 succeeded 改写为 failed (服务层守卫)
+  {
+    const runs = new FakeRuns();
+    const stub = await startAppStub("待办清单");
+    const origAppend = runs.appendMessage.bind(runs);
+    runs.appendMessage = async (input?: { content?: string }) => {
+      if (input?.content?.startsWith("生成完成")) throw new Error("db 瞬态故障");
+      return origAppend();
+    };
+    const sandbox = await makeSandbox(stub.base);
+    const { runner } = makeRunner({ runs, sandbox });
+    const run = await runner.createRun("p1", { clientId: "c-f14", requirement: "做一个待办清单应用", autoApprove: true } as never);
+    await waitStatus(runs, run.id, "succeeded", 8000).catch(() => undefined);
+    await sleep(300);
+    check("F1-4 交付后收尾异常不改写终态 (保持 succeeded)", runs.rows.get(run.id)?.status === "succeeded",
+      `status=${runs.rows.get(run.id)?.status}`);
+    await stub.close();
+  }
+  // F1-13a: 启动回收 — 执行态 run 置 failed, queued 重新拉起, 停泊态与 answering 不动
+  {
+    const runs = new FakeRuns();
+    runs.seed({ id: "r-build", status: "building" });
+    runs.seed({ id: "r-route", status: "routing" });
+    runs.seed({ id: "r-queue", status: "queued" });
+    runs.seed({ id: "r-wait", status: "awaiting_prd" });
+    runs.seed({ id: "r-ans", status: "answering" });
+    const { runner } = makeRunner({ runs });
+    const n = await runner.recoverInterrupted();
+    check("F1-13a 置 failed 的执行态 run 数量为 2 (queued 走重拉不计)", n === 2, `n=${n}`);
+    check("F1-13a 执行态 run 落 failed", runs.rows.get("r-build")?.status === "failed" && runs.rows.get("r-route")?.status === "failed");
+    await waitStatus(runs, "r-queue", "awaiting_prd");
+    check("F1-13a queued run 被重新拉起并推进到 awaiting_prd", runs.rows.get("r-queue")?.status === "awaiting_prd");
+    check("F1-13a 停泊态与 answering 不被回收",
+      runs.rows.get("r-wait")?.status === "awaiting_prd" && runs.rows.get("r-ans")?.status === "answering");
+  }
+}
+
+async function main(): Promise<void> {
+  await sectionRunner();
+  console.log(failures === 0 ? "\nREVIEW FABLE ALL GREEN" : `\nREVIEW FABLE FAILURES: ${failures}`);
+  process.exit(failures === 0 ? 0 : 1);
+}
+void main();

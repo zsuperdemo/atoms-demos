@@ -40,6 +40,7 @@ const SUITES = [
   "e2e-p2",
   "e2e-p3",
   "ui-fullchain",
+  "review.fable",
 ];
 
 function run(cmd, args, cwd, timeoutMs = SUITE_TIMEOUT_MS) {
