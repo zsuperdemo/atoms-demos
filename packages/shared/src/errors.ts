@@ -7,8 +7,6 @@ export const ERROR_CODES = {
   FORBIDDEN: { http: 403, retryable: false },
   NOT_FOUND: { http: 404, retryable: false },
   VALIDATION_FAILED: { http: 422, retryable: false },
-  EMAIL_TAKEN: { http: 409, retryable: false },
-  INVALID_CREDENTIALS: { http: 401, retryable: false },
   CONFLICT_VERSION: { http: 409, retryable: false },
   RUN_ACTIVE: { http: 409, retryable: false },
   RATE_LIMITED: { http: 429, retryable: true },

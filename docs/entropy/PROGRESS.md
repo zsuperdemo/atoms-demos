@@ -57,3 +57,34 @@
   批次的行为等价由等价脚本与静态门承担, 与批次风险面相称。
 - 下一轮候选: EG-03 (发布结果契约迁 shared, 下批首选);
   EG-04/EG-05 待 B 线收尾后解锁。
+
+## 轮次记录 (续)
+
+### 第二轮 (2026-12-15): 无登录终局 (批次一) + 发布契约收敛 (批次二)
+
+- 基线: worktree HEAD 2921772 (第一轮收尾); 改动前基线复跑 —
+  arch.fitness + 轻量套件组 7 套全绿, server/web/shared 三面
+  typecheck 全绿 (本轮会话内实测)。
+- 批次一 EG-06 (用户 03:47 裁决优先): 见下节。
+
+## 逐批记录 (第二轮)
+
+### EG-06 账号体系终局摘除 (批次一)
+- 基线: 全仓 grep 落点清单 — 路由/service/hasher/shared 契约/web
+  api/装配 (index.ts 与 runner.gaps.ts 两处构造点)/integration
+  测试段/迁移 0001 的 password_hash 列, 逐项分类为账号本体与同名
+  无关 (沙箱 DB 口令、扫描词表)。
+- 迁移与删旧: 见 TASK-POOL EG-06 处置节与 ADR-EG-3; 测试改写 =
+  integration 删注册/登录 4 项检查、后续 CSRF/项目/幂等/列表/登出
+  段改由游客会话承担 (anonCookie), 匿名金路成为唯一会话来源;
+  runner.gaps 同步构造签名。
+- 复审与验证: 残留 grep 代码面清零 (同名无关逐项登记); shared
+  源码独立 outDir 构建产物中 registerInput 零命中 (防主仓旧 dist
+  掩盖); 改动后轻量套件组 7 套 + arch.fitness 全绿、三面
+  typecheck 绿; integration/runner.gaps 语法级检查通过 (需 PG,
+  按共享验证面单写者纪律未在 worktree 实跑, 不宣称该两套实跑)。
+- 防回归: 无账号体系属删除型收敛, 防回归面 = 本节残留 grep 清单
+  与 shared 契约面; 后续轮次扫描沿用同一 grep 口径复查。
+- 附带处置: pnpm-lock.yaml 的 argon2 三段条目已手工精准删除并过
+  YAML 解析校验; 其传递依赖 (@phc/format 等) 的孤儿条目待主仓
+  合并时以 pnpm install 终局对账 (worktree 环境无 pnpm 二进制)。

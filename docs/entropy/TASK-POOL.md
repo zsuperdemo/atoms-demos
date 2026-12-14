@@ -79,6 +79,23 @@ providers/settings) 内的项只登记不实施, 待 B 线收尾后复核。
   收尾一并定版, 避免脚本刚落地即过期。
 - 状态: 待实施 (待 B 线收尾)。
 
+### EG-06 账号体系终局摘除 (无登录注册口径, 第二轮批次一)
+- 出处: 用户 2026-12-15 03:47 令 (D-EG-2 裁决关闭); 决策见 ADR-EG-3。
+- 处置: register/login 路由、AuthService 两方法、lib/password.ts 与
+  argon2 依赖、shared 输入契约、web api 两方法、专属错误码、
+  users.repo 的 findByEmail 与 password_hash 读写面全删; DB 新增
+  迁移 0006 删 users.password_hash 列 (users 表/email/role 保留理由
+  见 ADR-EG-3); integration 注册/登录段删除、后续段改游客会话承担。
+- 残留清零证据: 全仓 grep (register/login/password/argon2/两错误码)
+  代码面仅剩同名无关项 — 0001 历史迁移原文 (账本不可变, 0006 已
+  收尾)、0006 自身处置记录、沙箱每项目 DB 口令 db_password_enc/
+  dbPassword、security/scan 密钥扫描词表与 scan.unit 夹具、logInfo
+  子串误命中, 逐项已在 ADR-EG-3 边界节登记。
+- 状态: 已关闭 (第二轮批次一 commit)。验证: 改动前后同集对照 —
+  轻量套件组 7 套 + arch.fitness 全绿, server/web/shared 三面
+  typecheck 绿, shared 源码独立构建产物中已删符号零命中; 需 PG 的
+  integration/runner.gaps 仅做语法级检查 (共享验证面纪律, 未实跑)。
+
 ## 衔接行 (他线已立项, 本池不重复立项, 只登记衔接关系)
 
 | 编号 | 事项 | 归属线 | 出处 |
@@ -110,8 +127,7 @@ providers/settings) 内的项只登记不实施, 待 B 线收尾后复核。
 
 - D-EG-1 部署与 Docker 形态裁决 (沿 G-20 部署点选): 决定 Docker
   形态是否成为正式形态, 影响沙箱资源限额等已摘除项是否回归。
-- D-EG-2 P0 保留接口去留: register/login 接口与 shared 的
-  RegisterInput/LoginInput 类型 — 22:24 裁决为保留代码不接界面;
-  是否进一步摘除属产品决策, 摘除前须确认无外部调用方。
+- D-EG-2 P0 保留接口去留: **已裁决关闭** — 用户 2026-12-15 03:47
+  令「不需要登录注册」, 按无账号口径终局摘除, 见 EG-06 与 ADR-EG-3。
 - D-EG-3 formatter/linter 进构建 (CS-H1): 已有 ADR D-2 登记退出
   条件 (第二位长期维护者接入或首例格式事故), 维持待确认。

@@ -19,9 +19,6 @@ importers:
       '@hono/zod-validator':
         specifier: ^0.4.2
         version: 0.4.3(hono@4.13.27)(zod@3.25.76)
-      argon2:
-        specifier: ^0.41.1
-        version: 0.41.1
       hono:
         specifier: ^4.6.14
         version: 4.13.27
@@ -733,10 +730,6 @@ packages:
     engines: {node: ^14.18.0 || >=16.0.0}
     peerDependencies:
       vite: ^4.2.0 || ^5.0.0 || ^6.0.0 || ^7.0.0
-
-  argon2@0.41.1:
-    resolution: {integrity: sha512-dqCW8kJXke8Ik+McUcMDltrbuAWETPyU6iq+4AhxqKphWi7pChB/Zgd/Tp/o8xRLbg8ksMj46F/vph9wnxpTzQ==}
-    engines: {node: '>=16.17.0'}
 
   async-exit-hook@2.0.1:
     resolution: {integrity: sha512-NW2cX8m1Q7KPA7a5M2ULQeZ2wR5qI5PAbw5L0UOMxdioVk9PMZ0h1TmyZEkPYrCvYjDlFICusOu1dlEKAAeXBw==}
@@ -1479,12 +1472,6 @@ snapshots:
       vite: 6.4.6(@types/node@22.20.8)(tsx@4.23.16)
     transitivePeerDependencies:
       - supports-color
-
-  argon2@0.41.1:
-    dependencies:
-      '@phc/format': 1.0.0
-      node-addon-api: 8.9.2
-      node-gyp-build: 4.8.4
 
   async-exit-hook@2.0.1: {}
 

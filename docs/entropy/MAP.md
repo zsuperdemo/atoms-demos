@@ -37,7 +37,7 @@
 | run 执行协调 | RunnerService 内存面 (executing/stopRequested/usageByRun/stepCounts) | 进程内, 重启丢失 | 靠 runs.repo 超时清扫恢复; B7 拆分面 |
 | 事件 | DB events 表 (持久) + InProcEventBus (SSE 扇出) | 双面: 落库为据, 总线为 ephemeral 通道 | humanize 在 web 呈现层消费 |
 | 沙箱与端口 | DB sandboxes 表 (端口账本) + SandboxService 进程池 | 账本持久, 池进程内 | B3 常驻池在本轮基线已落地 |
-| 会话与 CSRF | DB sessions 表; CSRF 由 auth.service 经 lib/crypto HMAC 派生 | 持久 + 派生 | register/login 保留不接界面 (22:24 裁决) |
+| 会话与 CSRF | DB sessions 表; CSRF 由 auth.service 经 lib/crypto HMAC 派生 | 持久 + 派生 | 仅匿名会话; register/login 已按 2026-12-15 令终局摘除 (ADR-EG-3) |
 | 项目与应用数据 | DB projects 表 + 每项目独立 PG schema (appdata.repo) | 持久 | 项目库密码经 lib/crypto.encryptSecret 落库 |
 | 文件 | DB files 表 + PROJECTS_DIR 文件系统 | 双面 | sha256 在 files 表 |
 | 前端状态 | 无全局 store: 页内 React state + SSE 订阅; csrf token 在 api.ts 模块级变量 | 进程内 | 刷新回列表页为已登记产品形态 |

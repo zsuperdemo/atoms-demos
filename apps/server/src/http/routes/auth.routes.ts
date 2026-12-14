@@ -1,6 +1,4 @@
 import { Hono } from "hono";
-import { zValidator } from "@hono/zod-validator";
-import { loginInput, registerInput, AppError } from "@atoms/shared";
 import type { AppContext, AppDeps, AppEnv } from "../app.js";
 import { clearSessionCookie, requireSession, setSessionCookie } from "../app.js";
 
@@ -11,27 +9,9 @@ function meta(c: AppContext) {
   };
 }
 
-const validationHook = (result: { success: boolean; error?: { issues: unknown } }) => {
-  if (!result.success) {
-    throw new AppError("VALIDATION_FAILED", "请求体不符合 schema", result.error?.issues);
-  }
-};
-
 export function authRoutes(deps: AppDeps) {
   const r = new Hono<AppEnv>();
   const { auth, settings } = deps;
-
-  r.post("/register", zValidator("json", registerInput, validationHook), async (c) => {
-    const issued = await auth.register(c.req.valid("json"), meta(c));
-    setSessionCookie(c, settings, issued.cookieToken);
-    return c.json({ data: { user: issued.user, csrfToken: issued.csrfToken } }, 201);
-  });
-
-  r.post("/login", zValidator("json", loginInput, validationHook), async (c) => {
-    const issued = await auth.login(c.req.valid("json"), meta(c));
-    setSessionCookie(c, settings, issued.cookieToken);
-    return c.json({ data: { user: issued.user, csrfToken: issued.csrfToken } });
-  });
 
   r.post("/guest", async (c) => {
     const existing = c.get("session");

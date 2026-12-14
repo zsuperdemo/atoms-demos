@@ -16,7 +16,6 @@
   },
   "pnpm": {
     "onlyBuiltDependencies": [
-      "argon2",
       "embedded-postgres",
       "esbuild"
     ]

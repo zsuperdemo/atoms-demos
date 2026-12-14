@@ -1,11 +1,10 @@
-import { AppError, type MeDTO, type UserDTO } from "@atoms/shared";
+import type { MeDTO, UserDTO } from "@atoms/shared";
 import type { Settings } from "../config/settings.js";
 import type { UsersRepo } from "../db/repositories/users.repo.js";
 import { toUserDTO, type UserRow } from "../db/repositories/users.repo.js";
 import type { SessionsRepo } from "../db/repositories/sessions.repo.js";
 import type { ProjectsRepo } from "../db/repositories/projects.repo.js";
 import { hashEquals, hmacSha256, randomToken, sha256 } from "../lib/crypto.js";
-import type { PasswordHasher } from "../lib/password.js";
 
 export interface SessionContext {
   sessionIdHash: Buffer;
@@ -24,7 +23,6 @@ export class AuthService {
     private readonly users: UsersRepo,
     private readonly sessions: SessionsRepo,
     private readonly projects: ProjectsRepo,
-    private readonly hasher: PasswordHasher,
     private readonly settings: Settings,
   ) {}
 
@@ -46,40 +44,10 @@ export class AuthService {
     return { cookieToken, csrfToken, user: toUserDTO(user) };
   }
 
-  async register(
-    input: { email: string; password: string; name: string },
-    meta: { ip: string | null; userAgent: string | null },
-  ): Promise<IssuedSession> {
-    const existing = await this.users.findByEmail(input.email);
-    if (existing) throw new AppError("EMAIL_TAKEN", "该邮箱已注册");
-    const passwordHash = await this.hasher.hash(input.password);
-    const user = await this.users.create({
-      email: input.email,
-      passwordHash,
-      name: input.name,
-      role: "user",
-    });
-    return this.issueSession(user, meta);
-  }
-
-  async login(
-    input: { email: string; password: string },
-    meta: { ip: string | null; userAgent: string | null },
-  ): Promise<IssuedSession> {
-    const user = await this.users.findByEmail(input.email);
-    if (!user || !user.password_hash) {
-      throw new AppError("INVALID_CREDENTIALS", "邮箱或密码不正确");
-    }
-    const valid = await this.hasher.verify(user.password_hash, input.password);
-    if (!valid) throw new AppError("INVALID_CREDENTIALS", "邮箱或密码不正确");
-    return this.issueSession(user, meta);
-  }
-
   async guest(meta: { ip: string | null; userAgent: string | null }): Promise<IssuedSession> {
     const expires = new Date(Date.now() + this.settings.auth.guestTtlDays * 86400_000);
     const user = await this.users.create({
       email: null,
-      passwordHash: null,
       name: "访客",
       role: "guest",
       guestExpiresAt: expires,

@@ -4,7 +4,6 @@ import type { UserDTO, UserRole } from "@atoms/shared";
 export interface UserRow {
   id: string;
   email: string | null;
-  password_hash: string | null;
   name: string;
   role: UserRole;
   daily_budget_cny: string;
@@ -25,14 +24,6 @@ export function toUserDTO(r: UserRow): UserDTO {
 export class UsersRepo {
   constructor(private readonly db: Db) {}
 
-  async findByEmail(email: string): Promise<UserRow | null> {
-    const { rows } = await this.db.query<UserRow>(
-      "select * from users where email = $1",
-      [email],
-    );
-    return rows[0] ?? null;
-  }
-
   async findById(id: string): Promise<UserRow | null> {
     const { rows } = await this.db.query<UserRow>("select * from users where id = $1", [id]);
     return rows[0] ?? null;
@@ -40,15 +31,14 @@ export class UsersRepo {
 
   async create(input: {
     email: string | null;
-    passwordHash: string | null;
     name: string;
     role: UserRole;
     guestExpiresAt?: Date;
   }): Promise<UserRow> {
     const { rows } = await this.db.query<UserRow>(
-      `insert into users (email, password_hash, name, role, guest_expires_at)
-       values ($1, $2, $3, $4, $5) returning *`,
-      [input.email, input.passwordHash, input.name, input.role, input.guestExpiresAt ?? null],
+      `insert into users (email, name, role, guest_expires_at)
+       values ($1, $2, $3, $4) returning *`,
+      [input.email, input.name, input.role, input.guestExpiresAt ?? null],
     );
     return rows[0]!;
   }

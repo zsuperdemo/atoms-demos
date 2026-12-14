@@ -127,54 +127,23 @@ async function main() {
     const guestCookie = cookieOf(guest);
     const guestBody = (await guest.json()) as { data: { user: { role: string }; csrfToken: string } };
     check("guest role=guest", guestBody.data.user.role === "guest");
+    const anonCookie = guestCookie;
+    const csrf = guestBody.data.csrfToken;
     const meGuest = await fetch(`${BASE}/api/me`, { headers: { cookie: guestCookie } });
     check("GET /api/me (guest) 200", meGuest.status === 200);
-
-    // 注册
-    const email = `dev-${Date.now()}@example.com`;
-    const reg = await fetch(`${BASE}/api/auth/register`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ email, password: "password-123", name: "Dev" }),
-    });
-    check("POST /api/auth/register 201", reg.status === 201, `got ${reg.status}`);
-    const regCookie = cookieOf(reg);
-    const regBody = (await reg.json()) as { data: { csrfToken: string } };
-    const csrf = regBody.data.csrfToken;
-
-    const dup = await fetch(`${BASE}/api/auth/register`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ email, password: "password-123", name: "Dev2" }),
-    });
-    check("duplicate register 409 EMAIL_TAKEN", dup.status === 409, `got ${dup.status}`);
-
-    // 登录: 错密码 / 正确
-    const badLogin = await fetch(`${BASE}/api/auth/login`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ email, password: "wrong-password" }),
-    });
-    check("login wrong password 401", badLogin.status === 401, `got ${badLogin.status}`);
-    const login = await fetch(`${BASE}/api/auth/login`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ email, password: "password-123" }),
-    });
-    check("login ok 200", login.status === 200, `got ${login.status}`);
 
     // CSRF: 无令牌写项目 -> 403; 带令牌 -> 201; 同 clientId 重复 -> 同一项目
     const clientId = randomUUID();
     const noCsrf = await fetch(`${BASE}/api/projects`, {
       method: "POST",
-      headers: { "content-type": "application/json", cookie: regCookie },
+      headers: { "content-type": "application/json", cookie: anonCookie },
       body: JSON.stringify({ clientId, name: "待办应用" }),
     });
     check("POST /api/projects without CSRF 403", noCsrf.status === 403, `got ${noCsrf.status}`);
 
     const create1 = await fetch(`${BASE}/api/projects`, {
       method: "POST",
-      headers: { "content-type": "application/json", cookie: regCookie, "x-atoms-csrf": csrf },
+      headers: { "content-type": "application/json", cookie: anonCookie, "x-atoms-csrf": csrf },
       body: JSON.stringify({ clientId, name: "待办应用" }),
     });
     check("POST /api/projects with CSRF 201", create1.status === 201, `got ${create1.status}`);
@@ -182,23 +151,23 @@ async function main() {
 
     const create2 = await fetch(`${BASE}/api/projects`, {
       method: "POST",
-      headers: { "content-type": "application/json", cookie: regCookie, "x-atoms-csrf": csrf },
+      headers: { "content-type": "application/json", cookie: anonCookie, "x-atoms-csrf": csrf },
       body: JSON.stringify({ clientId, name: "待办应用" }),
     });
     const p2 = (await create2.json()) as { data: { project: { id: string } } };
     check("clientId idempotent (same project id)", p1.data.project.id === p2.data.project.id);
 
-    const list = await fetch(`${BASE}/api/projects`, { headers: { cookie: regCookie } });
+    const list = await fetch(`${BASE}/api/projects`, { headers: { cookie: anonCookie } });
     const listBody = (await list.json()) as { data: { items: unknown[] } };
     check("GET /api/projects lists 1 project", listBody.data.items.length === 1);
 
     // 登出后 /api/me -> 401 (登出本身是写操作, 需 csrf)
     const logout = await fetch(`${BASE}/api/auth/logout`, {
       method: "POST",
-      headers: { cookie: regCookie, "x-atoms-csrf": csrf },
+      headers: { cookie: anonCookie, "x-atoms-csrf": csrf },
     });
     check("POST /api/auth/logout 204", logout.status === 204, `got ${logout.status}`);
-    const meAfter = await fetch(`${BASE}/api/me`, { headers: { cookie: regCookie } });
+    const meAfter = await fetch(`${BASE}/api/me`, { headers: { cookie: anonCookie } });
     check("GET /api/me after logout 401", meAfter.status === 401, `got ${meAfter.status}`);
   } finally {
     proc.kill("SIGTERM");

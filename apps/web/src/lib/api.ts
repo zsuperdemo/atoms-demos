@@ -53,10 +53,6 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
 export const api = {
   me: () => call<MeDTO>("GET", "/api/me"),
   guest: () => call<{ user: UserDTO; csrfToken: string }>("POST", "/api/auth/guest"),
-  login: (email: string, password: string) =>
-    call<{ user: UserDTO; csrfToken: string }>("POST", "/api/auth/login", { email, password }),
-  register: (email: string, password: string, name: string) =>
-    call<{ user: UserDTO; csrfToken: string }>("POST", "/api/auth/register", { email, password, name }),
   logout: () => call<void>("POST", "/api/auth/logout"),
   listProjects: () => call<{ items: ProjectSummaryDTO[]; nextCursor: string | null }>("GET", "/api/projects"),
   createProject: (name: string) =>
