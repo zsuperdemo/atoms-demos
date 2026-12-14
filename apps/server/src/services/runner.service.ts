@@ -7,6 +7,7 @@ import {
   specSchema,
   type ApprovalDTO,
   type CreateRunInput,
+  type EventEnvelope,
   type EventType,
   type LeadAgent,
   type LifecyclePhase,
@@ -256,7 +257,7 @@ export class RunnerService {
   private async step<T>(
     run: RunDTO,
     stepKey: string,
-    agent: string,
+    agent: NonNullable<EventEnvelope["agent"]>,
     kind: "llm" | "tool" | "gate",
     fn: () => Promise<T>,
   ): Promise<T> {
@@ -267,18 +268,18 @@ export class RunnerService {
       throw new AppError("STEP_LIMIT_EXCEEDED", `单 run 步数超过上限 ${this.settings.pipeline.maxStepsPerRun}`);
     }
     await this.deps.runs.recordStep({ runId: run.id, stepKey, agent, kind, status: "started" });
-    await this.emit(run.projectId, run.id, "step.started", agent as never, { stepKey });
+    await this.emit(run.projectId, run.id, "step.started", agent, { stepKey });
     try {
       const out = await fn();
       await this.deps.runs.recordStep({ runId: run.id, stepKey, agent, kind, status: "completed", output: out });
-      await this.emit(run.projectId, run.id, "step.completed", agent as never, { stepKey });
+      await this.emit(run.projectId, run.id, "step.completed", agent, { stepKey });
       return out;
     } catch (e) {
       await this.deps.runs.recordStep({
         runId: run.id, stepKey, agent, kind, status: "failed",
         errorClass: e instanceof AppError ? e.code : "INTERNAL",
       });
-      await this.emit(run.projectId, run.id, "step.failed", agent as never, { stepKey });
+      await this.emit(run.projectId, run.id, "step.failed", agent, { stepKey });
       throw e;
     }
   }
