@@ -259,7 +259,28 @@ const SCAN_RULE_WORDS: Record<string, string> = {
   "bearer-literal": "疑似登录凭证",
   "connection-string-password": "连接串里带了密码",
   "secret-assignment": "疑似把密钥写进了代码",
+  "own-secret-value": "平台凭据被写进了文件",
+  "encoded-secret": "疑似把密钥藏进了编码内容",
+  "high-entropy-string": "疑似随机生成的密钥串",
+  "token-prefix-literal": "疑似服务令牌",
+  "cross-schema-access": "引用了别的应用的数据",
+  "platform-table-access": "直接碰了平台内部数据",
+  "direct-db-driver": "绕过平台直接连数据库",
+  "db-connection-string": "写了数据库连接地址",
+  "scan-incomplete": "有内容没能完成检查",
 };
+
+/** 扫描发现分级 → 人话 (E-07): 只呈现等级词, 不出 severity 机器名。 */
+const SCAN_SEVERITY_WORDS: Record<string, string> = {
+  critical: "严重问题",
+  high: "需要注意",
+  medium: "提醒",
+  low: "小提醒",
+};
+
+export function scanSeverityWord(severity: string): string {
+  return SCAN_SEVERITY_WORDS[severity] ?? "需要注意";
+}
 
 export function scanRuleWord(rule: string): string {
   return SCAN_RULE_WORDS[rule] ?? "需要注意的内容";

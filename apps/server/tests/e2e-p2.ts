@@ -184,6 +184,26 @@ async function scenarioB(s: Session, pg: Client): Promise<void> {
     JSON.stringify(pub4.json).slice(0, 200));
   d = await detail(s, pid);
   check("发布面仍为版本 1", d.publish?.versionNo === 1, JSON.stringify(d.publish));
+
+  // E-07 分级门: 仅 high 发现 (密钥赋值字面量) 时不阻断, 直接发布且
+  // decision = warnings 留痕, 发现带 severity 随结果返回。
+  const warnPath = path.join(PROJECTS_DIR, pid, "app", "web", "notes-config.js");
+  await writeFile(warnPath, `const cfg = { api_key: "<REDACTED_SECRET>" };\n`);
+  const pub5 = await api<{ data: { publish: { status: string; decision: string; findings: { rule: string; severity: string }[] } } }>(
+    s, "POST", `/api/projects/${pid}/publish`, {},
+  );
+  check("仅 high 发现直接发布 live/warnings", pub5.status === 200
+    && pub5.json.data.publish.status === "live" && pub5.json.data.publish.decision === "warnings",
+    JSON.stringify(pub5.json).slice(0, 240));
+  check("warnings 发现含 high 级 secret-assignment",
+    pub5.json.data.publish.findings.some((f) => f.rule === "secret-assignment" && f.severity === "high"),
+    JSON.stringify(pub5.json.data.publish.findings));
+  const scans2 = await pg.query(
+    "select decision from security_scans where project_id = $1 order by created_at asc", [pid],
+  );
+  check("security_scans 账含 warnings",
+    scans2.rows.map((r) => (r as { decision: string }).decision).includes("warnings"));
+  await unlink(warnPath);
 }
 
 interface RunDetailShape {

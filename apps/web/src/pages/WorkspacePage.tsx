@@ -13,7 +13,7 @@ import { api, ApiClientError } from "../lib/api.js";
 import { useTweenedNumber } from "../lib/useTweenedNumber.js";
 import {
   AGENTS, agentInfo, fieldTypeWord, humanizeEvent, humanizeMessage, previewStatusWord,
-  relativeTime, scanRuleWord, staggerDelayMs, stageIndex, statusSentence, versionCheckWord, STAGES,
+  relativeTime, scanRuleWord, scanSeverityWord, staggerDelayMs, stageIndex, statusSentence, versionCheckWord, STAGES,
 } from "../lib/humanize.js";
 
 /** 发布成功徽记 (DESIGN 发布成功反馈序): 弹出走弹簧采样曲线 (全站唯一
@@ -112,6 +112,9 @@ export function WorkspacePage({
   const [device, setDevice] = useState<"desktop" | "tablet" | "mobile">("desktop");
   const [logs, setLogs] = useState<string[]>([]);
   const [publishBlocked, setPublishBlocked] = useState<{ versionNo: number; findings: ScanFindingDTO[] } | null>(null);
+  // E-07 分级发布: 无 critical 直接发布时, 发现以「需要留意」清单随
+  // 成功面呈现 (decision = warnings); 干净发布则为空。
+  const [publishWarnings, setPublishWarnings] = useState<ScanFindingDTO[] | null>(null);
   const [previewNonce, setPreviewNonce] = useState(0);
   // 发布庆祝门: 首次加载即已存在的发布不庆祝; 本会话内发布从无到有
   // 只庆祝一次, 动画结束摘除 celebrate (反馈序一次性口径)。
@@ -408,8 +411,10 @@ export function WorkspacePage({
       const result = await api.publish(project.id, { confirmAnyway, versionNo });
       if (result.status === "blocked") {
         setPublishBlocked({ versionNo: result.versionNo, findings: result.findings });
+        setPublishWarnings(null);
       } else {
         setPublishBlocked(null);
+        setPublishWarnings(result.findings.length > 0 ? result.findings : null);
       }
       await refresh();
     } catch (err) {
@@ -867,7 +872,7 @@ export function WorkspacePage({
                 <ul className="small findings">
                   {publishBlocked.findings.map((f, i) => (
                     <li key={i}>
-                      {scanRuleWord(f.rule)} · {f.file.split("/").pop() ?? f.file}
+                      {scanSeverityWord(f.severity)} · {scanRuleWord(f.rule)} · {f.file.split("/").pop() ?? f.file}
                       <details className="finding-tech">
                         <summary className="small muted">技术细节</summary>
                         <span className="mono small muted">{f.file} · {f.snippet}</span>
@@ -883,6 +888,24 @@ export function WorkspacePage({
                     了解风险, 仍然发布第 {publishBlocked.versionNo} 版
                   </button>
                 </div>
+              </div>
+            )}
+
+            {publishWarnings && (
+              <div className="publish-warnings" role="status">
+                <p>发布成功，另外有 {publishWarnings.length} 处需要留意：</p>
+                <ul className="small findings">
+                  {publishWarnings.map((f, i) => (
+                    <li key={i}>
+                      {scanSeverityWord(f.severity)} · {scanRuleWord(f.rule)} · {f.file.split("/").pop() ?? f.file}
+                      <details className="finding-tech">
+                        <summary className="small muted">技术细节</summary>
+                        <span className="mono small muted">{f.file} · {f.snippet}</span>
+                      </details>
+                    </li>
+                  ))}
+                </ul>
+                <p className="small muted">这些问题没有拦住这次发布，建议之后处理掉。</p>
               </div>
             )}
 

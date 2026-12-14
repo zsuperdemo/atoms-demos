@@ -673,6 +673,22 @@ async function clarifyProject(name: string): Promise<boolean> {
   await clickText("开始生成");
   return waitText("Mike 想先问你一下", 60000);
 }
+async function scenarioPublishWarnings(): Promise<void> {
+  console.log("\n[场景 H] 分级发布 (high 提示直发, E-07)");
+  const pid = await buildAutoProject("分级发布测试项目", "做一个课程表应用, 可以记录课程名称和上课时间");
+  if (!pid) { await record("R14", false, "前置构建未完成"); return; }
+  const warnPath = `${PROJECTS_DIR}/${pid}/app/web/notes-config.js`;
+  await writeFile(warnPath, `const cfg = { api_key: "<REDACTED_SECRET>" };\n`);
+  await clickText("版本");
+  await sleep(800);
+  await clickTextRetry("发布应用");
+  const live = await waitText("已经发布成功", 60000);
+  const t = await bodyText();
+  const notice = t.includes("需要留意") && t.includes("需要注意");
+  await record("R14", live && notice, "仅 high 发现时直接发布成功并呈现分级提醒清单", await shot("H-warnings"));
+  await rm(warnPath, { force: true });
+}
+
 async function scenarioClarify(): Promise<void> {
   console.log("\n[场景 G] 澄清回合");
   const shown = await clarifyProject("澄清测试项目甲");
@@ -1176,6 +1192,7 @@ const SCENARIOS: Record<string, () => Promise<void>> = {
   publish: scenarioPublishClean,
   blocked: scenarioPublishBlocked,
   anyway: scenarioPublishAnyway,
+  warnings: scenarioPublishWarnings,
   clarify: scenarioClarify,
   rail: scenarioRail,
   exceptions: scenarioExceptions,
@@ -1189,7 +1206,7 @@ const SCENARIOS: Record<string, () => Promise<void>> = {
 };
 const ORDER = IS_SIM
   ? ["simrepair"]
-  : ["smoke", "home", "examples", "main", "iterate", "publish", "blocked", "anyway", "clarify", "rail", "exceptions", "streaming", "destructive", "usage", "isolation", "noauth", "mobile"];
+  : ["smoke", "home", "examples", "main", "iterate", "publish", "blocked", "anyway", "warnings", "clarify", "rail", "exceptions", "streaming", "destructive", "usage", "isolation", "noauth", "mobile"];
 
 async function main(): Promise<void> {
   const mainT0 = Date.now();

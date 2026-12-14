@@ -133,22 +133,34 @@ export class PublishService {
       });
     }
 
-    if (findings.length > 0 && (!opts.confirmAnyway || incomplete.length > 0)) {
+    const critical = findings.filter((f) => f.severity === "critical");
+    // 发布后复扫提示 (E-08): 当前 live 版本正是被扫版本且命中 critical 时,
+    // 结果带 liveAlert — 只提示待处理, 不自动下线。
+    const live = await this.deps.appData.latestLiveDeployment(projectId);
+    const liveAlert = live && live.versionNo === version.no && critical.length > 0
+      ? { versionNo: version.no, criticalCount: critical.length }
+      : null;
+
+    if (critical.length > 0 && (!opts.confirmAnyway || incomplete.length > 0)) {
       const scanId = await this.deps.appData.recordSecurityScan({
         projectId, versionNo: version.no, findings, decision: "blocked",
       });
       await this.emit(projectId, "publish.scanned", {
         versionNo: version.no, decision: "blocked", findings: findings.length,
+        critical: critical.length,
       });
       return {
         status: "blocked", versionNo: version.no, url: null, scanId, findings,
-        decision: "blocked", openFindings: [], liveAlert: null, anywayReason: null,
+        decision: "blocked", openFindings: [], liveAlert, anywayReason: null,
       };
     }
 
-    let decision: "clean" | "publish_anyway" | "resolved";
-    if (findings.length > 0) {
+    let decision: "clean" | "publish_anyway" | "resolved" | "warnings";
+    if (critical.length > 0) {
       decision = "publish_anyway";
+    } else if (findings.length > 0) {
+      // E-07: 无 critical 时不阻断 — high 及以下随发布留痕 (warnings)
+      decision = "warnings";
     } else {
       const history = await this.deps.appData.listSecurityScans(projectId);
       decision = history.some((s) => s.versionNo === version.no && s.decision === "blocked")
@@ -160,13 +172,14 @@ export class PublishService {
     });
     await this.emit(projectId, "publish.scanned", {
       versionNo: version.no, decision, findings: findings.length,
+      critical: critical.length,
     });
     const url = version.previewUrl;
     await this.deps.appData.publishVersion(projectId, version.no, url);
     await this.emit(projectId, "publish.live", { versionNo: version.no, url, decision });
     return {
       status: "live", versionNo: version.no, url, scanId, findings, decision,
-      openFindings: [], liveAlert: null, anywayReason: null,
+      openFindings: [], liveAlert, anywayReason: null,
     };
   }
 }
