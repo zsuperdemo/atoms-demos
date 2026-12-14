@@ -101,6 +101,11 @@ npx tsx tests/scan.unit.ts        # 安全扫描规则与豁免 (4 项)
 npx tsx tests/e2e.ts              # P1 简单核五样例端到端 (96 项)
 npx tsx tests/e2e-p2.ts           # P2 迭代/回滚/发布门 (34 项)
 npx tsx tests/e2e-p3.ts           # P3 @ 指定主导智能体 (14 项)
+npx tsx tests/page.render.ts      # 生成页渲染 (字段类型/日期呈现, 10 项)
+npx tsx tests/pool.unit.ts        # 连接池故障注入与自愈
+npx tsx tests/runner.gaps.ts      # 缺口修复回归 (记账/修复回路/失败出口等)
+npx tsx tests/settings.unit.ts    # 配置校验 (含端口段交叉校验, 12 项)
+npx tsx tests/arch.fitness.ts     # 架构适应度: 依赖方向 + env/日志单点 (8 项)
 npx tsx tests/e2e.fastcode.ts     # FastCode 真实模式小样 (2 例, 产生真实用量)
 pnpm build && pnpm typecheck      # 仓库根: 全量构建与类型检查
 ```

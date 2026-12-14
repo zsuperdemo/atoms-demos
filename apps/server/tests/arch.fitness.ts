@@ -1,0 +1,116 @@
+// 架构适应度 (CS-H2 / Dao 6): 依赖方向与横切单点由可执行检查守门,
+// 不靠文档自觉。本套件是静态面: 扫 import 说明符与两个单点模式,
+// 任一违规即红。它替代此前的 grep 人工取证 (checklist 口径: grep 证据
+// 只许作首交付替代, 适应度测试须随后落地 — 本文件即该落地)。
+import { readdirSync, readFileSync, statSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const serverDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const repoRoot = path.resolve(serverDir, "../..");
+
+let failures = 0;
+function check(name: string, cond: boolean, extra = "") {
+  if (cond) console.log(`PASS ${name}`);
+  else {
+    failures++;
+    console.log(`FAIL ${name} ${extra}`);
+  }
+}
+
+function walk(dir: string): string[] {
+  const out: string[] = [];
+  for (const e of readdirSync(dir)) {
+    const full = path.join(dir, e);
+    if (statSync(full).isDirectory()) out.push(...walk(full));
+    else if (/\.tsx?$/.test(e)) out.push(full);
+  }
+  return out;
+}
+
+function importsOf(file: string): string[] {
+  const src = readFileSync(file, "utf8");
+  const specs: string[] = [];
+  for (const m of src.matchAll(/from\s+"([^"]+)"|import\s+"([^"]+)"/g)) {
+    specs.push((m[1] ?? m[2])!);
+  }
+  return specs;
+}
+
+function violations(files: string[], bad: (spec: string) => boolean): string[] {
+  const out: string[] = [];
+  for (const f of files) {
+    for (const s of importsOf(f)) {
+      if (bad(s)) out.push(`${path.relative(repoRoot, f)} -> ${s}`);
+    }
+  }
+  return out;
+}
+
+const sharedFiles = walk(path.join(repoRoot, "packages/shared/src"));
+const webFiles = walk(path.join(repoRoot, "apps/web/src"));
+const serverFiles = walk(path.join(serverDir, "src"));
+const inDir = (files: string[], sub: string) => files.filter((f) => f.includes(`/src/${sub}/`));
+
+// R1 核心层不依赖边缘: shared 只许 zod 与自身相对引
+{
+  const v = violations(sharedFiles, (s) => !(s === "zod" || s.startsWith("./")));
+  check("R1 shared 零外向依赖 (只 zod + 相对引)", v.length === 0, v.join("; "));
+}
+
+// R2 前端只依赖契约包: web 不许引 server
+{
+  const v = violations(webFiles, (s) => s.includes("apps/server") || s === "@atoms/server");
+  check("R2 web 不依赖 server 实现", v.length === 0, v.join("; "));
+}
+
+// R3 agents (核心侧) 不许反向依赖 db/http/services
+{
+  const v = violations(inDir(serverFiles, "agents"), (s) =>
+    s.includes("/db/") || s.includes("/http/") || s.includes("/services/"));
+  check("R3 agents 不依赖 db/http/services", v.length === 0, v.join("; "));
+}
+
+// R4 db 层不许反向依赖 services/http/agents
+// (已知放行边: appdata.repo -> codegen.appSchemaName 纯函数, CS-A5 登记)
+{
+  const v = violations(inDir(serverFiles, "db"), (s) =>
+    s.includes("/services/") || s.includes("/http/") || s.includes("/agents/"));
+  check("R4 db 不依赖 services/http/agents", v.length === 0, v.join("; "));
+}
+
+// R5 codegen 纯函数层: 只许 shared 与 node 内置
+{
+  const v = violations(inDir(serverFiles, "codegen"), (s) =>
+    !(s === "@atoms/shared" || s.startsWith("node:") || s.startsWith("./")));
+  check("R5 codegen 只依赖 shared/node", v.length === 0, v.join("; "));
+}
+
+// R6 config 是最底层: 不许引任何兄弟层
+{
+  const v = violations(inDir(serverFiles, "config"), (s) => s.startsWith("../"));
+  check("R6 config 无兄弟层依赖", v.length === 0, v.join("; "));
+}
+
+// R7 env 单点 (B5/CS-S6): process.env 读取只许出现在 config/settings.ts
+{
+  const hits: string[] = [];
+  for (const f of serverFiles) {
+    if (f.endsWith("config/settings.ts")) continue;
+    if (/process\.env\s*[.[]/.test(readFileSync(f, "utf8"))) hits.push(path.relative(repoRoot, f));
+  }
+  check("R7 process.env 只在 settings.ts 读取", hits.length === 0, hits.join("; "));
+}
+
+// R8 日志单点 (Dao 8/CS-S4): console.* 只许 lib/log.ts 与 CLI 入口 migrate.ts
+{
+  const hits: string[] = [];
+  for (const f of serverFiles) {
+    if (f.endsWith("lib/log.ts") || f.endsWith("db/migrate.ts")) continue;
+    if (/console\.(log|error|warn)\s*\(/.test(readFileSync(f, "utf8"))) hits.push(path.relative(repoRoot, f));
+  }
+  check("R8 console 只在 log.ts/migrate.ts 出现", hits.length === 0, hits.join("; "));
+}
+
+console.log(failures === 0 ? "\nARCH FITNESS ALL GREEN" : `\n${failures} FAILURES`);
+process.exit(failures === 0 ? 0 : 1);
