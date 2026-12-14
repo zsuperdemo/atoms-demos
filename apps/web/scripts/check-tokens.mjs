@@ -108,6 +108,45 @@ function walk(dir) {
   }
 }
 
+// --- 检查 4: 动效与 float 阴影逐值对齐 (DESIGN.md front matter motion/elevation) ---
+// tokens.css 的动效面同为多落点: front matter 是声明真源, 此处逐值钉住,
+// 任一面改值而另一面未跟即红 (与检查 1 同纪律, 覆盖非颜色 token)。
+{
+  const parseSection = (name) => {
+    const out = {};
+    let inSec = false;
+    for (const line of fm.split("\n")) {
+      if (new RegExp(`^${name}:`).test(line)) { inSec = true; continue; }
+      if (inSec && /^\S/.test(line)) break;
+      const m = line.match(/^  ([a-z0-9-]+):\s*(.+?)\s*$/);
+      if (inSec && m) out[m[1]] = m[2].replace(/^"|"$/g, "");
+    }
+    return out;
+  };
+  const norm = (v) => (v ?? "").replace(/\s+/g, " ").trim().toLowerCase();
+  const cssAll = {};
+  for (const m of tokensCss.matchAll(/(--[a-z0-9-]+):\s*([^;]+);/g)) cssAll[m[1]] = m[2];
+  const designMotion = parseSection("motion");
+  const designElevation = parseSection("elevation");
+  const MOTION_MAPPING = {
+    "--dur-fast": ["motion", "duration-fast"],
+    "--dur-exit": ["motion", "duration-exit"],
+    "--dur-base": ["motion", "duration-base"],
+    "--dur-slow": ["motion", "duration-slow"],
+    "--dur-celebrate": ["motion", "duration-celebrate"],
+    "--ease": ["motion", "easing-standard"],
+    "--ease-spring-celebrate": ["motion", "easing-spring-celebrate"],
+    "--stagger-step": ["motion", "stagger-step"],
+    "--shadow-float": ["elevation", "float"],
+  };
+  for (const [cssVar, [sec, key]] of Object.entries(MOTION_MAPPING)) {
+    const designVal = sec === "motion" ? designMotion[key] : designElevation[key];
+    if (norm(cssAll[cssVar]) !== norm(designVal)) {
+      fail(`动效值漂移: ${cssVar}=${cssAll[cssVar] ?? "<缺失>"} 与 DESIGN.md ${sec}.${key}=${designVal ?? "<缺失>"} 不一致`);
+    }
+  }
+}
+
 if (failures.length > 0) {
   console.error(`check-tokens FAIL (${failures.length}):`);
   for (const f of failures) console.error(` - ${f}`);
