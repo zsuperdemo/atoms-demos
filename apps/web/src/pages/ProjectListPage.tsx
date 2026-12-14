@@ -5,11 +5,9 @@ import { api, ApiClientError } from "../lib/api.js";
 export function ProjectListPage({
   me,
   onOpen,
-  onLogout,
 }: {
   me: MeDTO;
   onOpen: (p: ProjectSummaryDTO) => void;
-  onLogout: () => void;
 }) {
   const [items, setItems] = useState<ProjectSummaryDTO[] | null>(null);
   const [name, setName] = useState("");
@@ -44,11 +42,7 @@ export function ProjectListPage({
     <div className="page">
       <div className="page-head">
         <h1>项目</h1>
-        <div className="small muted">
-          {me.user.name}
-          {me.user.role === "guest" ? "（访客）" : ""} ·{" "}
-          <button type="button" onClick={onLogout}>退出</button>
-        </div>
+        <div className="small muted">{me.user.name}</div>
       </div>
       <form className="create-row" onSubmit={create}>
         <input
