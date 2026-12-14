@@ -1,4 +1,4 @@
-/* 平台 token 真源 = apps/web/DESIGN.md front matter (calm-workbench 精修版)。
+/* 平台 token 真源 = apps/web/DESIGN.md front matter (现行定调版)。
    组件只消费本文件变量, 不写裸值。改值先改 DESIGN.md 并跑 validate_design.py。 */
 :root {
   /* 色彩 (DESIGN.md colors) */
