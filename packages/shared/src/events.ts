@@ -14,7 +14,11 @@ export type EventType =
   | "approval.timeout"
   | "sandbox.status"
   | "preview.ready"
+  | "qa.judged"
   | "version.created"
+  | "version.rolled_back"
+  | "publish.scanned"
+  | "publish.live"
   | "file.uploaded"
   | "run.completed";
 

@@ -15,6 +15,7 @@ import { InProcEventBus } from "./events/bus.js";
 import { createProvider } from "./agents/providers.js";
 import { SubprocessSandboxDriver } from "./sandbox/sandbox.service.js";
 import { RunnerService } from "./services/runner.service.js";
+import { DeterministicQaJudge } from "./agents/qa.js";
 import { Argon2Hasher } from "./lib/password.js";
 import { AuthService } from "./services/auth.service.js";
 import { ProjectsService } from "./services/projects.service.js";
@@ -45,6 +46,7 @@ const runner = new RunnerService({
   appData: appDataRepo,
   provider: createProvider(settings),
   sandbox: sandboxDriver,
+  qa: new DeterministicQaJudge(),
 });
 runner.startSweeper();
 

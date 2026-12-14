@@ -101,7 +101,16 @@ export interface VersionDTO {
   previewUrl: string | null;
   commitSha: string;
   runId: string | null;
+  /** 对话锚点 (N12): 该版本生成时的 run 与对话消息位置, 回滚后从此锚点继续迭代 */
+  anchorMessageId: string | null;
   createdAt: string;
+}
+
+/** 发布面 (P2): 当前 live 部署; 无 live 时为 null。 */
+export interface PublishDTO {
+  versionNo: number;
+  url: string | null;
+  publishedAt: string;
 }
 
 export interface FileDTO {
@@ -120,4 +129,8 @@ export interface ProjectDetailDTO {
   activeRun: RunDTO | null;
   latestVersionNo: number | null;
   latestVersion: VersionDTO | null;
+  /** 全部版本 (按 no 升序, 版本卡列表与回滚入口消费) */
+  versions: VersionDTO[];
+  /** 当前发布面; 未发布为 null */
+  publish: PublishDTO | null;
 }

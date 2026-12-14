@@ -5,6 +5,19 @@ import { appSchemaName } from "../../codegen/codegen.js";
 type Entity = Spec["core"]["entity"];
 type Field = Entity["fields"][number];
 
+interface VersionRow {
+  no: number; summary: string; branch: string | null; test_result: unknown;
+  preview_url: string | null; commit_sha: string; run_id: string | null;
+  anchor_message_id: string | null; created_at: Date;
+}
+
+const toVersionDTO = (r: VersionRow): VersionDTO => ({
+  no: r.no, summary: r.summary, branch: r.branch, testResult: r.test_result ?? null,
+  previewUrl: r.preview_url, commitSha: r.commit_sha, runId: r.run_id,
+  anchorMessageId: r.anchor_message_id ?? null,
+  createdAt: r.created_at.toISOString(),
+});
+
 const IDENT = /^[a-z][a-z0-9_]*$/;
 
 function assertIdent(name: string, what: string): string {
@@ -75,38 +88,105 @@ export class AppDataRepo {
     projectId: string;
     commitSha: string;
     migrationNo: number;
-    runId: string;
+    runId: string | null;
     summary: string;
     branch: string | null;
     testResult: unknown;
     previewUrl: string | null;
+    source?: "agent" | "restore";
+    anchorMessageId?: string | null;
   }): Promise<number> {
     const { rows } = await this.db.query<{ no: number }>(
-      `insert into versions (project_id, no, commit_sha, migration_no, run_id, source, summary, branch, test_result, preview_url)
-       select $1, coalesce(max(no), 0) + 1, $2, $3, $4, 'agent', $5, $6, $7::jsonb, $8
+      `insert into versions (project_id, no, commit_sha, migration_no, run_id, source, summary, branch, test_result, preview_url, anchor_message_id)
+       select $1, coalesce(max(no), 0) + 1, $2, $3, $4, $9, $5, $6, $7::jsonb, $8, $10
          from versions where project_id = $1
        returning no`,
       [input.projectId, input.commitSha, input.migrationNo, input.runId, input.summary,
-       input.branch, JSON.stringify(input.testResult), input.previewUrl],
+       input.branch, JSON.stringify(input.testResult), input.previewUrl,
+       input.source ?? "agent", input.anchorMessageId ?? null],
     );
     return rows[0]!.no;
   }
 
+  async setVersionAnchor(projectId: string, no: number, messageId: string): Promise<void> {
+    await this.db.query(
+      "update versions set anchor_message_id = $3 where project_id = $1 and no = $2",
+      [projectId, no, messageId],
+    );
+  }
+
+  async getVersion(projectId: string, no: number): Promise<VersionDTO | null> {
+    const { rows } = await this.db.query<VersionRow>(
+      "select * from versions where project_id = $1 and no = $2",
+      [projectId, no],
+    );
+    return rows[0] ? toVersionDTO(rows[0]) : null;
+  }
+
+  async listVersions(projectId: string): Promise<VersionDTO[]> {
+    const { rows } = await this.db.query<VersionRow>(
+      "select * from versions where project_id = $1 order by no asc",
+      [projectId],
+    );
+    return rows.map(toVersionDTO);
+  }
+
   async latestVersion(projectId: string): Promise<VersionDTO | null> {
-    const { rows } = await this.db.query<{
-      no: number; summary: string; branch: string | null; test_result: unknown;
-      preview_url: string | null; commit_sha: string; run_id: string | null; created_at: Date;
-    }>(
+    const { rows } = await this.db.query<VersionRow>(
       "select * from versions where project_id = $1 order by no desc limit 1",
       [projectId],
     );
-    const r = rows[0];
-    if (!r) return null;
-    return {
-      no: r.no, summary: r.summary, branch: r.branch, testResult: r.test_result ?? null,
-      previewUrl: r.preview_url, commitSha: r.commit_sha, runId: r.run_id,
+    return rows[0] ? toVersionDTO(rows[0]) : null;
+  }
+
+  // ---- 发布面 (deployments: one_live 唯一索引为硬约束) ----
+  async latestLiveDeployment(projectId: string): Promise<{ versionNo: number; url: string | null; liveAt: Date | null; createdAt: Date } | null> {
+    const { rows } = await this.db.query<{
+      version_no: number; url: string | null; live_at: Date | null; created_at: Date;
+    }>(
+      "select version_no, url, live_at, created_at from deployments where project_id = $1 and status = 'live' order by created_at desc limit 1",
+      [projectId],
+    );
+    return rows[0] ? { versionNo: rows[0].version_no, url: rows[0].url, liveAt: rows[0].live_at, createdAt: rows[0].created_at } : null;
+  }
+
+  async publishVersion(projectId: string, versionNo: number, url: string | null): Promise<void> {
+    await this.db.query(
+      "update deployments set status = 'superseded' where project_id = $1 and status = 'live'",
+      [projectId],
+    );
+    await this.db.query(
+      `insert into deployments (project_id, version_no, status, url, live_at)
+       values ($1, $2, 'live', $3, now())`,
+      [projectId, versionNo, url],
+    );
+  }
+
+  async recordSecurityScan(input: {
+    projectId: string;
+    versionNo: number;
+    findings: unknown;
+    decision: "clean" | "blocked" | "publish_anyway" | "resolved";
+  }): Promise<string> {
+    const { rows } = await this.db.query<{ id: string }>(
+      `insert into security_scans (project_id, version_no, findings, decision)
+       values ($1, $2, $3::jsonb, $4) returning id`,
+      [input.projectId, input.versionNo, JSON.stringify(input.findings), input.decision],
+    );
+    return rows[0]!.id;
+  }
+
+  async listSecurityScans(projectId: string): Promise<{ id: string; versionNo: number; findings: unknown; decision: string; createdAt: string }[]> {
+    const { rows } = await this.db.query<{
+      id: string; version_no: number; findings: unknown; decision: string; created_at: Date;
+    }>(
+      "select * from security_scans where project_id = $1 order by created_at asc",
+      [projectId],
+    );
+    return rows.map((r) => ({
+      id: r.id, versionNo: r.version_no, findings: r.findings, decision: r.decision,
       createdAt: r.created_at.toISOString(),
-    };
+    }));
   }
 
   async setCurrentVersion(projectId: string, no: number): Promise<void> {

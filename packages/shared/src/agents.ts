@@ -87,3 +87,35 @@ export type Spec = z.infer<typeof specSchema>;
 export type RouteDecision =
   | { outcome: "route"; kind: "create" | "iterate"; reason: string }
   | { outcome: "abstain"; kind: null; reason: string };
+
+/**
+ * QA 判定报告 (P2 三态合成, 定案 3.3 / LESSONS-GUARD A2/A3/G2):
+ * 每项检查独立三态; abstain 表示证据不足 (没看清), 与 fail (有证伪证据) 严格区分,
+ * 逐级原样传播, 禁止在合成/记账层压成 fail。合成规则 (G2):
+ * 任一 fail → 整体 fail (一票否决, 不被平均冲过); 无 fail 而有 abstain → 整体 abstain
+ * (unknown 单列计数, 不计入 pass 分母); 全 pass → pass。
+ */
+export const QA_VERDICTS = ["pass", "fail", "abstain"] as const;
+export type QaVerdict = (typeof QA_VERDICTS)[number];
+
+export const QA_CHECK_NAMES = ["smoke", "contract", "ui"] as const;
+export type QaCheckName = (typeof QA_CHECK_NAMES)[number];
+
+export const qaCheckResultSchema = z.object({
+  name: z.enum(QA_CHECK_NAMES),
+  verdict: z.enum(QA_VERDICTS),
+  /** 判定证据原文摘要 (取证面与结论, C6) */
+  evidence: z.string().min(1).max(500),
+});
+export type QaCheckResult = z.infer<typeof qaCheckResultSchema>;
+
+export const qaReportSchema = z.object({
+  version: z.literal(1),
+  status: z.enum(QA_VERDICTS),
+  checks: z.array(qaCheckResultSchema).min(1).max(8),
+  /** abstain 项数: 单列计数, 不进 pass/fail 分母 (G2) */
+  unknownCount: z.number().int().min(0),
+  passCount: z.number().int().min(0),
+  failCount: z.number().int().min(0),
+});
+export type QaReport = z.infer<typeof qaReportSchema>;

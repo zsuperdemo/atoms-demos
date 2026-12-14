@@ -49,4 +49,5 @@ G1 审批点: PRD/Spec 审批 reject 有转移、超时自动释放项目活跃�
 G2 QA 报告: score 分母排除 abstain 并单列计数; P0 级 fail 一票否决不被平均冲过; contract/ui 结果用三态不用 boolean。
 G3 生成应用视觉: 模板 DESIGN.md 列受保护文件; token 漂移机检先 warning; Alex 禁止自由发挥默认脸 (CONVENTIONS 设计节 + 封闭词表)。
 G4 事件通道: 进程内总线为已实测选型 (实验面 VERIFIED); 上生产后必须在生产面复测吞吐与零丢失, 实验结论不直接迁移。
+G5 线面规范形 (P2 实测): node-pg 对 bigint/numeric 列以十进制字符串回读, 平台数据 API 原样透传; 契约/类型校验的期望形必须按该传输规范形派生 (整数 = number 或整数字符串, 小数 = number 或十进制字符串), 按 JS number 臆测会把合法读回误判为契约失败 (P2 QA 探针首跑误杀记账/库存两例, 校准后 96 项全绿)。
 - F5 FastCode 网关客户端指纹（2026-12-14 实测）：本机以 Python urllib 默认指纹请求 fastcode.world 全部返回 Cloudflare 403（error 1010），同 key 同分钟 curl 即 200。供应商冒烟/接线遇 403 先换客户端指纹或核对 UA 再定性，禁止误判为 key 或分组权限问题。

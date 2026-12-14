@@ -31,6 +31,8 @@ export function runRoutes(deps: AppDeps) {
     const previewRow = await sandboxesRepo.get(project.id);
     const activeRun = await runs.getActive(project.id);
     const latestVersion = await appData.latestVersion(project.id);
+    const versions = await appData.listVersions(project.id);
+    const live = await appData.latestLiveDeployment(project.id);
     const detail: ProjectDetailDTO = {
       project,
       preview: previewRow
@@ -39,6 +41,10 @@ export function runRoutes(deps: AppDeps) {
       activeRun,
       latestVersionNo: project.currentVersionNo,
       latestVersion,
+      versions,
+      publish: live
+        ? { versionNo: live.versionNo, url: live.url, publishedAt: (live.liveAt ?? live.createdAt).toISOString() }
+        : null,
     };
     return c.json({ data: detail });
   });
