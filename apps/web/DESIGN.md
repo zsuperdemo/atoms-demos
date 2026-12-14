@@ -8,10 +8,10 @@ colors:
   primary-container: "#DCEBE8"
   on-primary-container: "#0E3B37"
   secondary: "#47635D"
-  tertiary: "#E8930C"
+  tertiary: "#E6891D"
   on-tertiary: "#2A1703"
-  accent-text-light: "#9A5200"
-  accent-text-dark: "#F5B04C"
+  accent-text-light: "#9B5A0E"
+  accent-text-dark: "#FFB340"
   neutral: "#F6F2EA"
   surface: "#FBF9F4"
   surface-raised: "#FFFFFF"
@@ -193,10 +193,10 @@ components:
 - primary-container: 深青浅容器 — 选中态底、用户消息气泡、刻度底槽。出处: 由 primary 同色相同源派生 (微染路线)。
 - on-primary-container: primary-container 上的文字。出处: 同上派生。
 - secondary: 次级深青灰 — 次要标题与图标, 不单独成面。出处: primary 色相带内的降饱和步。
-- tertiary: 暖琥珀填充 — 全站唯一主动作按钮、完成点亮边、成功徽记底。填充值。出处: 位于 Notion 警告橙 #D9730D (H 55.7° / L 0.659) 与 Raycast 黄 #FFBC33 (H 80.1° / L 0.836) 之间的暖琥珀带中段 (本值 H 68.6° / L 0.733), 取「需要注意、请行动」的语义带, 不取两家品牌值本身。
+- tertiary: 暖琥珀填充 — 全站唯一主动作按钮、完成点亮边、成功徽记底。填充值。出处 (库内定版): better-colors 技能库 palak-pastels.md 的 Amber Glow 阶梯 700 步 #E6891D (H 62.3° / L 0.714), 按该库步角色口径 (500–600 实心填充、700–900 深步文字) 落位填充角色; 外部校准为辅: 与 Notion 警告橙 #D9730D (H 55.7°) 同语义带。
 - on-tertiary: tertiary 填充上的深棕文字 (亮琥珀配深字, 实测对比 7.04:1)。出处: 对照 Raycast 强调填充的配字口径反面 — 其 #FF6363 配白字仅约 3:1, 本项目改深字保对比。
-- accent-text-light: 浅底上的琥珀文字值 — 「最新」徽记文字、主按钮 hover 底。出处: H 58.2° 与 Notion 警告橙同带 (差 2.5°), L 0.515 落入状态带 (见语义色组)。
-- accent-text-dark: 深底上的琥珀文字值 — 深青栏面上的强调字与呼吸光点。出处: H 73.3° 近 Raycast 黄带, L 0.805 保证深底对比 (对 inverse-surface 实测约 7:1)。
+- accent-text-light: 浅底上的琥珀文字值 — 「最新」徽记文字、主按钮 hover 底。出处 (库内定版): Amber Glow 阶梯 900 步 #9B5A0E (H 62.1° / L 0.531), 按该库步角色口径落位深步文字角色, 对 surface 实测 5.17:1。
+- accent-text-dark: 深底上的琥珀文字值 — 深青栏面上的强调字与呼吸光点。出处 (库内定版): Amber Glow 阶梯 500 步 #FFB340 (H 73.2° / L 0.820), 对 inverse-surface 实测 7.49:1。
 - neutral: 暖纸面页底。出处: 与 Notion 暖中性同族 — 其页底 #F7F6F3 / 块底 #F1F1EF (L 0.958) 同为暖灰 (H 约 90°), 本值 H 84.6° / L 0.962, 暖度略增以配深青。
 - surface: 卡片下层与分区底。出处: 同 Notion 暖中性族, 位于其白面与页底之间的一步。
 - surface-raised: 抬升面 — 卡片、输入框、设备框内页。出处: 各参照面共同的最高台阶 (纯白)。
@@ -214,13 +214,28 @@ components:
 | --- | --- | --- | --- | --- |
 | 成功 | #2E7D46 | 150.5° | 0.527 | 对勾图标 + 「已完成 / 检查通过」文字 |
 | 进行中 | #13524E (= primary) | 188.7° | 0.399 | 转环图标 + 进行时句 |
-| 警告 / 待确认 | #9A5200 (= accent-text-light) | 58.2° | 0.515 | 感叹图标 + 「请你确认」文字 |
+| 警告 / 待确认 | #9B5A0E (= accent-text-light) | 62.1° | 0.531 | 感叹图标 + 「请你确认」文字 |
 | 失败 | #A62B1F (= error) | 29.7° | 0.482 | 叉号图标 + 「出了问题」文字 |
 | 中性 | #5C665F (= on-surface-muted) | 155.2° (C 0.016, 近无彩) | 0.499 | 圆点 + 状态词 |
-色相间距核验: 成功↔进行中 38.2°, 进行中↔警告 130.5°, 警告↔失败 28.5°, 均 ≥15° (better-colors 同色判定阈); 实心状态标记明度带 L 0.40–0.53。琥珀与警告同带是有意登记: 琥珀在本系统只有一个含义 — 「需要你行动」, 主动作按钮与待确认状态同义, 不构成一色二义。
+色相间距核验: 成功↔进行中 38.2°, 进行中↔警告 126.6°, 警告↔失败 32.4°, 均 ≥15° (better-colors 同色判定阈); 实心状态标记明度带 L 0.40–0.53。琥珀与警告同带是有意登记: 琥珀在本系统只有一个含义 — 「需要你行动」, 主动作按钮与待确认状态同义, 不构成一色二义。
 智能体身份色 (分类色, 非语义色): Mike #2E6DA4 (H 248.0°)、Emma #7A4E9E (H 307.8°)、Bob #13524E (H 188.7°)、Alex #3E7A3A (H 142.5°)、检查员 #A85B12 (H 56.6°); 五色明度齐落 L 0.51–0.55 同带, 色相两两间距 ≥44°, 只用于头像徽记区分身份, 不承担状态语义。
 强调色三值制分工: 填充值 tertiary (按钮与徽记底); 浅底文字值 accent-text-light; 深底文字值 accent-text-dark。
 中性派生路线: 微染 — 纸面与沉降面带暖黄微染; 染色档登记为微染。
+选色来源与候选筛选 (技能库优先, 2026-12-14 盘点): 候选全部来自 ui-aesthetic 与 better-colors 技能库自带素材, 外部产品色板只作校准参照, 不作取值来源。
+| 候选 | 出处文件 | 主色构成 | 筛选结论 |
+| --- | --- | --- | --- |
+| Amber Glow 琥珀阶梯 | better-colors/palak-pastels.md (10/10) | 琥珀十步 (H 62–79°), 300 代表步 L 0.875 / C 0.066 | 选为强调 ramp: 暖、步角色齐全 (浅步作光晕、中步填充、深步文字) |
+| 暖纸智识工作台 / Notion 暖白协作 / Claude 暖陶纸感 | ui-aesthetic/references/styles-registry.md (工作台型 / 产品站型) | 暖白纸底 + 低饱和点缀 | 选为底色气质来源: 暖中性打底与本项目纸面 ramp 同族 (H 84–89°, 与库内代表步同彩度带 C 约 0.06) |
+| Sage Green / Sage Meadow 绿阶梯 | better-colors/palak-pastels.md (01/10, 07/10) | 绿十步 (H 约 149°) | 备选色板 (见下), 本轮未选 |
+| Baby Blue 蓝阶梯 | better-colors/palak-pastels.md (02/10) | 蓝十步 (H 236°) | 排除: 过冷, 科技蓝灰气质与亲和定位冲突 |
+| Lavender Mist / Haze / Indigo Dusk 紫阶梯 | better-colors/palak-pastels.md (03/08/09) | 紫十步 (H 294–310°) | 排除: 紫色带模板化联想, 且三族彼此在 15° 同色阈内, 区分度差 |
+| Mint Breeze 薄荷阶梯 | better-colors/palak-pastels.md (05/10) | 高彩度亮绿 (500 步 #4DE880) | 排除: 过艳, 长时间盯看不适 |
+| Rose Blush 粉阶梯 | better-colors/palak-pastels.md (06/10) | 粉十步 (H 348°) | 排除: 偏甜, 与工作台的信任感不合 |
+| Linear 极光暗夜 / Raycast 绯红效率 / 极简暗色研发工作台 | ui-aesthetic/references/styles-registry.md | 深暗底 + 单点强强调 | 排除: 过暗, 长时间使用疲劳, 与暖纸定调冲突 |
+| Palak 渐变库 11 套 | better-colors/palak-gradients.md | 四步渐变 (含 Coral Velvet / Terracotta Dusk 暖系) | 不采用: 暖系两套含珊瑚与梅子色, 超出本项目色板; 入口光晕改用 Amber Glow 浅步 (100/200) 单色相淡出, 不构成多色渐变 |
+筛选判据逐项: 低饱和中明度舒适带 (强调 ramp 代表步 C 0.066 / L 0.875, 落位后填充步 C 0.156 例外登记为短时注视的主动作面); 暖中性打底 (纸面 H 84–89°); 主色沉稳 (见下); 强调温暖 (琥珀带 58–79°)。
+深青 #13524E 的库内位置依据: 库内无 teal 阶梯; 本值 H 188.7° 位于 Sage Green (149°) 与 Baby Blue (236°) 之间未被占用的 teal 位, 彩度 C 0.062 与库内各 ramp 代表步 C 0.066 同带 (低饱和沉稳), 明度 L 0.399 低于代表步 — 按 palak 步角色口径, 这是该色相的「深步」位 (700–900 步角色: 承载文字与大面积沉稳面), 与本值的用途 (栏面、标题、白字填充) 一致。据此保留 #13524E 为主色锚, 不替换。
+备选色板 (登记未选): Sage Green 主色方案 — 主色取 Sage Green 700 #3F7A3D (H 143.2° / L 0.524, 白字实测 5.17:1), 强调仍用 Amber Glow, 纸面不变。未选原因: 其色相与语义色组的成功绿 (H 150.5°) 仅差 7.3°, 落入 15° 同色阈, 主色与「成功」状态同色, 违反一色一义; 且绿色带行业联想偏窄。启用条件: 语义成功色改带 (如改用 teal 表成功) 后可重议。
 主色出处一句话: primary 与 tertiary 均为品牌自选登记, 但已按上表与参照色板做同色相带 / 同明度带校准, 非孤立自选。
 
 ## Typography
@@ -321,3 +336,4 @@ Design Highlights (最易漏的决定):
 | 日期 | 偏离项 | 定调原值 → 成品值 | 理由 | 裁决者 |
 | --- | --- | --- | --- | --- |
 | 2026-12-14 | 初版定调 | 无 → 本文件初版 | 平台此前无 DESIGN.md, 本轮按三参数与三条追加口径新建 | 定调人 (本轮施工) |
+| 2026-12-14 | 琥珀三值换库内定版 | tertiary #E8930C → #E6891D; accent-text-light #9A5200 → #9B5A0E; accent-text-dark #F5B04C → #FFB340 | 按选色来源口径改取技能库 palak-pastels.md Amber Glow 阶梯 700/900/500 步, 对比实测 6.51 / 5.17 / 7.49 均不低于原值口径 | 定调人 (本轮施工) |

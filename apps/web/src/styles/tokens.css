@@ -7,10 +7,10 @@
   --primary-container: #dcebe8;
   --on-primary-container: #0e3b37;
   --secondary: #47635d;
-  --accent: #e8930c;
+  --accent: #e6891d;
   --on-accent: #2a1703;
-  --accent-deep: #9a5200;
-  --accent-bright: #f5b04c;
+  --accent-deep: #9b5a0e;
+  --accent-bright: #ffb340;
   --neutral: #f6f2ea;
   --surface: #fbf9f4;
   --surface-raised: #ffffff;
@@ -30,13 +30,13 @@
   /* 语义状态色 (DESIGN.md 语义色组; 与图标+文字并用, 不单独承载含义) */
   --status-success: #2e7d46;
   --status-progress: #13524e;
-  --status-warning: #9a5200;
+  --status-warning: #9b5a0e;
   --status-error: #a62b1f;
   --status-neutral: #5c665f;
   --on-error: #ffffff;
   --error-container: #f9e8e4;
   --success: #2e7d46;
-  --warning: #9a5200;
+  --warning: #9b5a0e;
 
   /* 智能体专属色 (DESIGN.md Components 登记) */
   --agent-mike: #2e6da4;
