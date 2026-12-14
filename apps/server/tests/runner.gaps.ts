@@ -25,7 +25,7 @@ import { InProcEventBus } from "../src/events/bus.js";
 import { DeterministicFakeProvider } from "../src/agents/fake.provider.js";
 import type { LLMProviderPort, ProviderDraft } from "../src/agents/ports.js";
 import { SubprocessSandboxDriver } from "../src/sandbox/sandbox.service.js";
-import { RunnerService } from "../src/services/runner.service.js";
+import { RunnerService, commitWithRetry } from "../src/services/runner.service.js";
 import { PublishService } from "../src/services/publish.service.js";
 import { DeterministicQaJudge } from "../src/agents/qa.js";
 import { Argon2Hasher } from "../src/lib/password.js";
@@ -72,17 +72,24 @@ interface Harness {
   close: () => Promise<void>;
 }
 
-async function bootHarness(provider: LLMProviderPort): Promise<Harness> {
+interface NetOpts { dbUrl: string; httpPort: number; projectsDir: string; sbStart: string; sbEnd: string }
+const NET1: NetOpts = { dbUrl: DB_URL, httpPort: HTTP_PORT, projectsDir: PROJECTS_DIR, sbStart: "19300", sbEnd: "19399" };
+const NET2: NetOpts = {
+  dbUrl: `postgres://postgres@127.0.0.1:55439/atoms_gaps2`, httpPort: 18088,
+  projectsDir: "/opt/atoms-gaps/projects2", sbStart: "19400", sbEnd: "19499",
+};
+
+async function bootHarness(provider: LLMProviderPort, net: NetOpts = NET1): Promise<Harness> {
   const settings = loadSettings({
     ...process.env,
-    DATABASE_URL: DB_URL,
+    DATABASE_URL: net.dbUrl,
     MASTER_KEY: Buffer.alloc(32, 7).toString("base64"),
-    PORT: String(HTTP_PORT),
-    PROJECTS_DIR,
-    SANDBOX_PORT_START: "19300",
-    SANDBOX_PORT_END: "19399",
+    PORT: String(net.httpPort),
+    PROJECTS_DIR: net.projectsDir,
+    SANDBOX_PORT_START: net.sbStart,
+    SANDBOX_PORT_END: net.sbEnd,
   });
-  const pool = createPool(DB_URL);
+  const pool = createPool(net.dbUrl);
   await runMigrations(pool);
   const usersRepo = new UsersRepo(pool);
   const sessionsRepo = new SessionsRepo(pool);
@@ -106,7 +113,7 @@ async function bootHarness(provider: LLMProviderPort): Promise<Harness> {
     runs: runsRepo, events: eventsRepo, bus, appData: appDataRepo, files: filesRepo,
     sandboxesRepo, sandboxes: sandbox, runner, publish,
   });
-  const server = serve({ fetch: app.fetch, hostname: "127.0.0.1", port: HTTP_PORT });
+  const server = serve({ fetch: app.fetch, hostname: "127.0.0.1", port: net.httpPort });
   const owner = await usersRepo.create({ email: null, passwordHash: null, name: "访客", role: "guest" });
   return {
     pool, runs: runsRepo, projectsRepo, projectsService, runner, ownerId: owner.id,
@@ -227,26 +234,133 @@ async function scenarioRepairFail(): Promise<void> {
   }
 }
 
+/** draftPrd 必抛错的替身: 供应商失败出口验证 (G-17)。 */
+class FailingPrdProvider extends DeterministicFakeProvider {
+  override async draftPrd(_req: string): Promise<ProviderDraft<unknown>> {
+    throw new Error("上游供应商不可用 (测试注入)");
+  }
+}
+
+async function scenarioRetryUnit(): Promise<void> {
+  console.log("== G-17 delivering git 重试 (commitWithRetry) ==");
+  let calls = 0;
+  const sha = await commitWithRetry(async () => {
+    calls += 1;
+    if (calls < 3) throw new Error("index.lock 存在 (注入)");
+    return "abc123";
+  }, 3, 0);
+  check("失败 2 次后第 3 次成功", sha === "abc123" && calls === 3, `calls=${calls}`);
+  calls = 0;
+  let threw = false;
+  try {
+    await commitWithRetry(async () => { calls += 1; throw new Error("持续失败 (注入)"); }, 3, 0);
+  } catch { threw = true; }
+  check("持续失败恰尝试 3 次后抛错 (不无限循环)", threw && calls === 3, `calls=${calls}`);
+  calls = 0;
+  await commitWithRetry(async () => { calls += 1; return "ok"; }, 3, 0);
+  check("一次成功不重试", calls === 1, `calls=${calls}`);
+}
+
+async function scenarioAnsweringFail(): Promise<void> {
+  console.log("== G-17 answering 后供应商失败出口 ==");
+  const h = await bootHarness(new FailingPrdProvider(), NET2);
+  try {
+    const project = await h.projectsService.create(h.ownerId, { clientId: randomUUID(), name: "澄清失败验证" });
+    const run = await h.runner.createRun(project.id, {
+      // 5 字短需求 → clarifyQuestions 给出澄清问题; 手动模式停 answering
+      // 驻留 (自动模式会跳过澄清直达 PRD, 故此处必须手动模式)
+      clientId: randomUUID(), requirement: "做个小工具", autoApprove: false,
+    });
+    // 短需求先进入 answering 澄清驻留 (draftPrd 尚未被调用)
+    const t0 = Date.now();
+    let status = "";
+    while (Date.now() - t0 < 30000) {
+      const r = await h.runs.get(run.id);
+      status = r?.status ?? "";
+      if (status === "answering") break;
+      await sleep(300);
+    }
+    check("短需求进入 answering 澄清驻留", status === "answering", status);
+    await h.runner.answer(run.id, "给自己记日常开销");
+    const done = await waitTerminal(h.runs, run.id);
+    check("回答后供应商失败 → run failed (不假装成功)", done.status === "failed", done.status);
+    check("失败留痕 error 非空", done.error !== null && done.error !== undefined, JSON.stringify(done.error));
+  } finally {
+    await h.close();
+  }
+}
+
+async function scenarioDataApiPut(): Promise<void> {
+  console.log("== G-17 生成应用数据 API 的 PUT 路径 ==");
+  const h = await bootHarness(new DeterministicFakeProvider());
+  try {
+    const project = await h.projectsService.create(h.ownerId, { clientId: randomUUID(), name: "数据面验证" });
+    const run = await h.runner.createRun(project.id, {
+      clientId: randomUUID(),
+      requirement: "做一个待办清单应用, 可以添加、完成和删除待办事项",
+      autoApprove: true,
+    });
+    const done = await waitTerminal(h.runs, run.id);
+    check("run succeeded", done.status === "succeeded", done.status);
+    const { rows } = await h.pool.query<{ preview_url: string }>(
+      "select preview_url from versions where project_id = $1 order by no desc limit 1", [project.id],
+    );
+    const base = rows[0]!.preview_url.replace(/\/?$/, "/");
+    const post = await fetch(`${base}api/items`, {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ title: "原始标题", done: false }),
+    });
+    check("POST 建行 201", post.status === 201, String(post.status));
+    const created = (await post.json()) as { data: { item: { id: number } } };
+    const id = created.data.item.id;
+    const put = await fetch(`${base}api/items/${id}`, {
+      method: "PUT", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ title: "改后标题", done: true }),
+    });
+    check("PUT 更新 200", put.status === 200, String(put.status));
+    const list = (await (await fetch(`${base}api/items`)).json()) as { data: { items: Record<string, unknown>[] } };
+    const row = list.data.items.find((r) => r["id"] === id);
+    check("PUT 结果读回: 标题已改", row?.["title"] === "改后标题", JSON.stringify(row));
+    check("PUT 结果读回: done 已改", row?.["done"] === true, JSON.stringify(row));
+  } finally {
+    await h.close();
+  }
+}
+
+async function startCluster(pgPort: number, dataDir: string, dbName: string): Promise<() => Promise<void>> {
+  const asPg = (bin: string, args: string[]) => execFileP("runuser", ["-u", "atomspg", "--", bin, ...args]);
+  await rm(dataDir, { recursive: true, force: true });
+  await mkdir(dataDir, { recursive: true });
+  // mkdir 以 root 身份建目录, initdb 以 atomspg 运行, 须先转归属
+  await execFileP("chown", ["-R", "atomspg:atomspg", dataDir]);
+  await asPg(`${PG_BIN}/initdb`, ["-D", dataDir, "-U", "postgres", "--auth=trust", "--no-instructions"]);
+  await asPg(`${PG_BIN}/pg_ctl`, ["-D", dataDir, "-o", `-p ${pgPort} -k /tmp`, "-l", `${dataDir}.log`, "start"]);
+  const admin = new Client({ connectionString: `postgres://postgres@127.0.0.1:${pgPort}/postgres` });
+  await admin.connect();
+  await admin.query(`create database ${dbName}`);
+  await admin.end();
+  return async () => { await asPg(`${PG_BIN}/pg_ctl`, ["-D", dataDir, "stop", "-m", "fast"]).catch(() => undefined); };
+}
+
 async function main(): Promise<void> {
-  await rm(DATA_DIR, { recursive: true, force: true });
   await rm(PROJECTS_DIR, { recursive: true, force: true });
-  await mkdir(DATA_DIR, { recursive: true });
+  await rm(NET2.projectsDir, { recursive: true, force: true });
   // 父目录 /opt/atoms-gaps 为 770 root, atomspg 无穿越权, 须整目录归属 atomspg
   await execFileP("chown", ["-R", "atomspg:atomspg", "/opt/atoms-gaps"]);
-  const asPg = (bin: string, args: string[]) => execFileP("runuser", ["-u", "atomspg", "--", bin, ...args]);
-  await asPg(`${PG_BIN}/initdb`, ["-D", DATA_DIR, "-U", "postgres", "--auth=trust", "--no-instructions"]);
-  await asPg(`${PG_BIN}/pg_ctl`, ["-D", DATA_DIR, "-o", `-p ${PG_PORT} -k /tmp`, "-l", "/opt/atoms-gaps/pg.log", "start"]);
-  const admin = new Client({ connectionString: `postgres://postgres@127.0.0.1:${PG_PORT}/postgres` });
-  await admin.connect();
-  await admin.query("create database atoms_gaps");
-  await admin.end();
+  const stop1 = await startCluster(PG_PORT, DATA_DIR, "atoms_gaps");
+  const stop2 = await startCluster(55439, "/opt/atoms-gaps/pgdata2", "atoms_gaps2");
   try {
     await scenarioCost();
     await scenarioRepairSuccess();
     await scenarioRepairFail();
+    await scenarioRetryUnit();
+    await scenarioAnsweringFail();
+    await scenarioDataApiPut();
   } finally {
     await execFileP("pkill", ["-f", PROJECTS_DIR]).catch(() => undefined);
-    await asPg(`${PG_BIN}/pg_ctl`, ["-D", DATA_DIR, "stop", "-m", "fast"]).catch(() => undefined);
+    await execFileP("pkill", ["-f", NET2.projectsDir]).catch(() => undefined);
+    await stop1();
+    await stop2();
   }
   console.log(failures === 0 ? "\nRUNNER GAPS ALL GREEN" : `\nRUNNER GAPS FAILURES: ${failures}`);
   process.exit(failures === 0 ? 0 : 1);

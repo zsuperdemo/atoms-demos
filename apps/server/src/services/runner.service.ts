@@ -735,7 +735,7 @@ export class RunnerService {
     await this.setStatus(run, "delivering");
     const versionNo = await this.step(run, "alex.deliver", "alex", "tool", async () => {
       const workdir = this.deps.sandbox.workdirFor(projectId);
-      const sha = await gitCommitAll(workdir, `feat: generate ${spec.core.appName} (run ${run.id})`);
+      const sha = await commitWithRetry(() => gitCommitAll(workdir, `feat: generate ${spec.core.appName} (run ${run.id})`));
       const branch = await gitBranch(workdir);
       // 版本卡测试结果 (N03/G2): QA 三态原样落账, abstain 单列 unknownCount, 不压成 pass/fail
       const verdictOf = (name: string) => qaReport.checks.find((ch) => ch.name === name)?.verdict ?? "abstain";
@@ -1001,7 +1001,7 @@ export class RunnerService {
       content: `已回滚到版本 ${targetNo} (仅代码面, 数据保持不变)。可从该版本继续对话迭代。`,
     });
     await this.emit(projectId, null, "message.created", null, { role: "system" });
-    const sha = await gitCommitAll(workdir, `rollback: to version ${targetNo} (run ${target.runId ?? "n/a"})`);
+    const sha = await commitWithRetry(() => gitCommitAll(workdir, `rollback: to version ${targetNo} (run ${target.runId ?? "n/a"})`));
     const branch = await gitBranch(workdir);
     const no = await this.deps.appData.createVersion({
       projectId, commitSha: sha, migrationNo: latest?.no ?? targetNo, runId: target.runId,
@@ -1063,6 +1063,25 @@ export async function gitBranch(workdir: string): Promise<string | null> {
 /** 把指定路径检出到目标提交的工作区状态 (回滚代码面; 不动 HEAD 与其他路径)。 */
 export async function gitCheckoutPaths(workdir: string, sha: string, paths: string[]): Promise<void> {
   await execFileP("git", ["-C", workdir, "checkout", sha, "--", ...paths]);
+}
+
+/**
+ * git 提交有界重试 (定案 4.3 / G-17): index.lock 竞争等瞬时失败重试,
+ * 上限 attempts 次 (默认 3), 超限抛最后一次错误; 不无限循环。
+ */
+export async function commitWithRetry(
+  commit: () => Promise<string>, attempts = 3, delayMs = 250,
+): Promise<string> {
+  let lastErr: unknown;
+  for (let i = 0; i < attempts; i++) {
+    try {
+      return await commit();
+    } catch (e) {
+      lastErr = e;
+      if (i < attempts - 1 && delayMs > 0) await new Promise((r) => setTimeout(r, delayMs));
+    }
+  }
+  throw lastErr instanceof Error ? lastErr : new Error(String(lastErr));
 }
 
 export async function gitCommitAll(workdir: string, message: string): Promise<string> {

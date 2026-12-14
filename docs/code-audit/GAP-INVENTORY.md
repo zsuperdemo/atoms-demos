@@ -334,6 +334,15 @@ G-05/G-06 成本与 quota 链 > G-15 真实供应商新界面复验 > 其余留�
 - 分类: 未落地的半成品 (测试面缺口)
 - 处置: 按 (a)(b)(c) 顺序补夹具测试; (d) 先定位再定。
 - 成本: 中
+- 修复状态 (2026-12-15): (a)(b)(c) 已补测, 均落 tests/runner.gaps.ts ——
+  (a) delivering 此前无重试实现 (与状态机登记不符), 已实现
+  commitWithRetry (上限 3 次) 并接入交付与回滚两处提交点, 单元实证
+  失败 2 次后成功 / 持续失败恰 3 次抛错 / 一次成功不重试;
+  (b) FailingPrdProvider 注入: 短需求手动模式停 answering, 回答后
+  draftPrd 抛错 → run failed 且 error 留痕;
+  (c) 生成应用数据 API POST → PUT → GET 读回实证 (标题与 done 均改)。
+  (d) 沙箱启动失败路径仍 UNOBSERVED: 本轮未定位对应检查, 保留登记,
+  不冒充已覆盖。
 
 ### G-18 runs.trace_id 死列
 
