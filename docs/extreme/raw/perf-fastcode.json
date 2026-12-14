@@ -1,0 +1,482 @@
+{
+  "mode": "fastcode",
+  "env": {
+    "node": "v24.22.1",
+    "platform": "linux",
+    "at": "2026-12-14T18:32:37.890Z"
+  },
+  "runs": [
+    {
+      "run": 0,
+      "status": "failed",
+      "wallMs": 95523,
+      "steps": [
+        {
+          "step_key": "mike.route",
+          "kind": "llm",
+          "status": "completed",
+          "ms": "3.342000"
+        },
+        {
+          "step_key": "emma.prd.0",
+          "kind": "llm",
+          "status": "completed",
+          "ms": "14433.417000"
+        },
+        {
+          "step_key": "bob.spec.0",
+          "kind": "llm",
+          "status": "completed",
+          "ms": "26159.084000"
+        },
+        {
+          "step_key": "alex.build",
+          "kind": "tool",
+          "status": "failed",
+          "ms": "54696.071000"
+        }
+      ],
+      "events": [
+        {
+          "type": "run.created",
+          "ts_ms": "1797273159013.060000"
+        },
+        {
+          "type": "message.created",
+          "ts_ms": "1797273159016.235000"
+        },
+        {
+          "type": "run.status",
+          "ts_ms": "1797273159021.307000"
+        },
+        {
+          "type": "step.started",
+          "ts_ms": "1797273159024.695000"
+        },
+        {
+          "type": "step.completed",
+          "ts_ms": "1797273159028.351000"
+        },
+        {
+          "type": "run.status",
+          "ts_ms": "1797273159032.905000"
+        },
+        {
+          "type": "step.started",
+          "ts_ms": "1797273159036.887000"
+        },
+        {
+          "type": "step.completed",
+          "ts_ms": "1797273173470.711000"
+        },
+        {
+          "type": "artifact.created",
+          "ts_ms": "1797273173474.640000"
+        },
+        {
+          "type": "message.created",
+          "ts_ms": "1797273173477.235000"
+        },
+        {
+          "type": "approval.decided",
+          "ts_ms": "1797273173480.053000"
+        },
+        {
+          "type": "run.status",
+          "ts_ms": "1797273173481.860000"
+        },
+        {
+          "type": "step.started",
+          "ts_ms": "1797273173483.952000"
+        },
+        {
+          "type": "step.completed",
+          "ts_ms": "1797273199643.806000"
+        },
+        {
+          "type": "artifact.created",
+          "ts_ms": "1797273199648.011000"
+        },
+        {
+          "type": "message.created",
+          "ts_ms": "1797273199650.797000"
+        },
+        {
+          "type": "approval.decided",
+          "ts_ms": "1797273199653.023000"
+        },
+        {
+          "type": "run.status",
+          "ts_ms": "1797273199655.607000"
+        },
+        {
+          "type": "step.started",
+          "ts_ms": "1797273199657.021000"
+        },
+        {
+          "type": "step.failed",
+          "ts_ms": "1797273254353.827000"
+        },
+        {
+          "type": "run.status",
+          "ts_ms": "1797273254363.302000"
+        },
+        {
+          "type": "run.completed",
+          "ts_ms": "1797273254364.384000"
+        }
+      ]
+    },
+    {
+      "run": 1,
+      "status": "failed",
+      "wallMs": 124331,
+      "steps": [
+        {
+          "step_key": "mike.route",
+          "kind": "llm",
+          "status": "completed",
+          "ms": "2.523000"
+        },
+        {
+          "step_key": "emma.prd.0",
+          "kind": "llm",
+          "status": "completed",
+          "ms": "13675.928000"
+        },
+        {
+          "step_key": "bob.spec.0",
+          "kind": "llm",
+          "status": "completed",
+          "ms": "15814.936000"
+        },
+        {
+          "step_key": "alex.build",
+          "kind": "tool",
+          "status": "failed",
+          "ms": "94775.388000"
+        }
+      ],
+      "events": [
+        {
+          "type": "run.created",
+          "ts_ms": "1797273254582.944000"
+        },
+        {
+          "type": "message.created",
+          "ts_ms": "1797273254584.442000"
+        },
+        {
+          "type": "run.status",
+          "ts_ms": "1797273254588.685000"
+        },
+        {
+          "type": "step.started",
+          "ts_ms": "1797273254591.691000"
+        },
+        {
+          "type": "step.completed",
+          "ts_ms": "1797273254593.381000"
+        },
+        {
+          "type": "run.status",
+          "ts_ms": "1797273254594.418000"
+        },
+        {
+          "type": "step.started",
+          "ts_ms": "1797273254596.592000"
+        },
+        {
+          "type": "step.completed",
+          "ts_ms": "1797273268273.313000"
+        },
+        {
+          "type": "artifact.created",
+          "ts_ms": "1797273268276.056000"
+        },
+        {
+          "type": "message.created",
+          "ts_ms": "1797273268277.332000"
+        },
+        {
+          "type": "approval.decided",
+          "ts_ms": "1797273268279.103000"
+        },
+        {
+          "type": "run.status",
+          "ts_ms": "1797273268281.055000"
+        },
+        {
+          "type": "step.started",
+          "ts_ms": "1797273268282.583000"
+        },
+        {
+          "type": "step.completed",
+          "ts_ms": "1797273284098.134000"
+        },
+        {
+          "type": "artifact.created",
+          "ts_ms": "1797273284101.043000"
+        },
+        {
+          "type": "message.created",
+          "ts_ms": "1797273284102.659000"
+        },
+        {
+          "type": "approval.decided",
+          "ts_ms": "1797273284104.502000"
+        },
+        {
+          "type": "run.status",
+          "ts_ms": "1797273284105.573000"
+        },
+        {
+          "type": "step.started",
+          "ts_ms": "1797273284106.532000"
+        },
+        {
+          "type": "step.failed",
+          "ts_ms": "1797273378883.337000"
+        },
+        {
+          "type": "run.status",
+          "ts_ms": "1797273378888.509000"
+        },
+        {
+          "type": "run.completed",
+          "ts_ms": "1797273378890.104000"
+        }
+      ]
+    }
+  ],
+  "sandboxRestarts": {
+    "samples": [
+      {
+        "httpMs": 313,
+        "readyMs": -1
+      },
+      {
+        "httpMs": 524,
+        "readyMs": -1
+      },
+      {
+        "httpMs": 523,
+        "readyMs": -1
+      },
+      {
+        "httpMs": 525,
+        "readyMs": -1
+      },
+      {
+        "httpMs": 227,
+        "readyMs": -1
+      },
+      {
+        "httpMs": 734,
+        "readyMs": -1
+      },
+      {
+        "httpMs": 542,
+        "readyMs": -1
+      },
+      {
+        "httpMs": 529,
+        "readyMs": -1
+      },
+      {
+        "httpMs": 527,
+        "readyMs": -1
+      },
+      {
+        "httpMs": 236,
+        "readyMs": -1
+      },
+      {
+        "httpMs": 533,
+        "readyMs": -1
+      },
+      {
+        "httpMs": 225,
+        "readyMs": -1
+      }
+    ],
+    "httpMs": {
+      "n": 12,
+      "min": 225,
+      "p50": 525,
+      "p95": 734,
+      "max": 734,
+      "mean": 453.1666666666667
+    },
+    "readyMs": {
+      "n": 0,
+      "min": 0,
+      "p50": 0,
+      "p95": 0,
+      "max": 0,
+      "mean": 0
+    }
+  },
+  "api": {
+    "projectList": {
+      "samplesMs": [
+        3.1,
+        2.2,
+        3.4,
+        2.4,
+        6.2,
+        2.3,
+        1.9,
+        3.4,
+        2.9,
+        2.7,
+        2.7,
+        3.8,
+        2.4,
+        2.6,
+        3.2,
+        2.8,
+        2.8,
+        2.1,
+        3.3,
+        2.6,
+        2.2,
+        2,
+        2.1,
+        2.5,
+        2.2,
+        2.8,
+        2.4,
+        2.6,
+        2,
+        1.8
+      ],
+      "n": 30,
+      "min": 1.7622419999970589,
+      "p50": 2.6297429999976885,
+      "p95": 3.784335000003921,
+      "max": 6.215299000003142,
+      "mean": 2.7161224333326874
+    },
+    "projectDetail": {
+      "samplesMs": [
+        3.7,
+        2.8,
+        4.7,
+        4.5,
+        3,
+        4.9,
+        3.6,
+        5.6,
+        5.1,
+        5.4,
+        5.3,
+        3,
+        2.9,
+        4.8,
+        3.2,
+        3.3,
+        3.3,
+        3.4,
+        3,
+        3.5,
+        3.6,
+        3.6,
+        2.8,
+        3.5,
+        2.7,
+        4.4,
+        3.8,
+        4.5,
+        5.2,
+        4.5
+      ],
+      "n": 30,
+      "min": 2.747959999978775,
+      "p50": 3.629120999976294,
+      "p95": 5.376210999995237,
+      "max": 5.625054000003729,
+      "mean": 3.9223736666647406
+    },
+    "runDetail": {
+      "samplesMs": [
+        4.2,
+        4.3,
+        3.7,
+        4.8,
+        4.4,
+        3.5,
+        4,
+        3,
+        3.2,
+        4,
+        3.1,
+        3.9,
+        3.1,
+        3,
+        3.5,
+        2.9,
+        3.9,
+        3.8,
+        2.9,
+        5.8,
+        4.4,
+        3.4,
+        3.9,
+        4.3,
+        3.4,
+        4.6,
+        4,
+        4.2,
+        4.3,
+        4.4
+      ],
+      "n": 30,
+      "min": 2.896372999995947,
+      "p50": 3.9146890000265557,
+      "p95": 4.820707999984734,
+      "max": 5.792125000007218,
+      "mean": 3.868866500001362
+    },
+    "me": {
+      "samplesMs": [
+        4.3,
+        2.1,
+        1.9,
+        2.1,
+        1.8,
+        1.6,
+        2.1,
+        2.1,
+        2.2,
+        1.9,
+        2,
+        2,
+        2,
+        2.2,
+        2.2,
+        1.8,
+        1.6,
+        1.6,
+        1.9,
+        1.6,
+        1.6,
+        1.5,
+        2,
+        1.9,
+        1.6,
+        1.7,
+        1.5,
+        1.6,
+        1.8,
+        2
+      ],
+      "n": 30,
+      "min": 1.4717170000076294,
+      "p50": 1.8898130000161473,
+      "p95": 2.2437250000075437,
+      "max": 4.277874999999767,
+      "mean": 1.938739833336634
+    }
+  }
+}
