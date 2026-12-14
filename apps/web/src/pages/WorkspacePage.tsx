@@ -5,7 +5,7 @@ import type {
 } from "@atoms/shared";
 import { api, ApiClientError } from "../lib/api.js";
 import {
-  AGENTS, agentInfo, humanizeEvent, humanizeMessage, previewStatusWord,
+  AGENTS, agentInfo, fieldTypeWord, humanizeEvent, humanizeMessage, previewStatusWord,
   relativeTime, stageIndex, statusSentence, versionCheckWord, STAGES,
 } from "../lib/humanize.js";
 
@@ -442,16 +442,32 @@ export function WorkspacePage({
                 )}
               </p>
             )}
+            {pendingApproval.kind === "destructive_migration" && (
+              <div className="approval-body">
+                <p>这次改动会动到你已经填过的内容：</p>
+                <ul>
+                  {(activeRun?.destructiveChanges ?? []).map((ch) => (
+                    <li key={ch.name}>
+                      {ch.kind === "field_removed"
+                        ? `去掉「${ch.label}」这一项，之前填的内容就看不到了`
+                        : `把「${ch.label}」的填法从${fieldTypeWord(ch.fromType)}改成${fieldTypeWord(ch.toType)}，之前填的内容可能对不上`}
+                    </li>
+                  ))}
+                </ul>
+                <p>确认后才继续；也可以选择不删这些，其他改动照常做。</p>
+              </div>
+            )}
             {pendingApproval.deadlineAt && (
               <p className="small muted">请在 {new Date(pendingApproval.deadlineAt).toLocaleTimeString()} 前确认</p>
             )}
             <button type="button" className="primary btn-lg btn-block" disabled={busy} onClick={() => void decide("approve")}>
-              确认, 开始搭建
+              {pendingApproval.kind === "destructive_migration" ? "确认, 照新方案做" : "确认, 开始搭建"}
             </button>
             <div className="row-gap approval-secondary">
               <button type="button" className="btn-text" disabled={busy}
-                onClick={() => void decide("reject", pendingApproval.kind === "spec" ? "spec" : "prd")}>
-                这份不对, 重写
+                onClick={() => void decide("reject",
+                  pendingApproval.kind === "spec" ? "spec" : pendingApproval.kind === "prd" ? "prd" : undefined)}>
+                {pendingApproval.kind === "destructive_migration" ? "不删这些, 其他照做" : "这份不对, 重写"}
               </button>
               {pendingApproval.kind === "spec" && prdArtifact && (
                 <button type="button" className="btn-text" disabled={busy} onClick={() => void decide("reject", "prd")}>

@@ -43,6 +43,15 @@ export interface MeDTO {
   quota: { dailyBudgetCny: number; usedCny: number; activeRuns: number };
 }
 
+/** 破坏性变更清单项 (G-04): 迭代增量相对基线删除字段或改变字段类型。 */
+export interface DestructiveChangeDTO {
+  kind: "field_removed" | "field_type_changed";
+  name: string;
+  label: string;
+  fromType?: string;
+  toType?: string;
+}
+
 export interface RunDTO {
   id: string;
   projectId: string;
@@ -50,6 +59,8 @@ export interface RunDTO {
   status: RunStatus;
   /** 本轮主导智能体 (N11): @ 指定值, 缺省 "mike"; 真源在 runs.state, 此处为投影 */
   leadAgent: LeadAgent;
+  /** 破坏性变更待确认清单 (G-04): 真源在 runs.state.pendingDestructive, 此处为投影; 无待确认时为 null */
+  destructiveChanges: DestructiveChangeDTO[] | null;
   requirement: string | null;
   slotReleased: boolean;
   error: unknown;

@@ -26,7 +26,10 @@ import type { EventBusPort } from "../events/bus.js";
 import type { LLMProviderPort } from "../agents/ports.js";
 import type { QaJudgePort } from "../agents/qa.js";
 import { routeRequirement } from "../agents/mike.js";
-import { runCodegen, codegenAddedColumnsSql } from "../codegen/codegen.js";
+import {
+  runCodegen, codegenAddedColumnsSql, codegenDestructiveChanges, stripDestructiveChanges,
+  type DestructiveChange,
+} from "../codegen/codegen.js";
 import { appTokenFor } from "../lib/app-token.js";
 import type { SandboxDriverPort } from "../sandbox/sandbox.service.js";
 
@@ -500,6 +503,12 @@ export class RunnerService {
       approvalId, decision, auto: false,
     });
 
+    if (decided.kind === "destructive_migration") {
+      // G-04: 破坏性确认不走通用 reject 收口 — approve 照新 Spec 继续,
+      // reject 剔除破坏性增量后继续, 两路 run 都不终结。
+      return this.decideDestructive(run, decided, decision);
+    }
+
     if (decision === "reject") {
       // reject 转移 (定案 4.3 落地形态, 见 docs/state-machine.md 注):
       // run 以 cancelled 终态收口并记原因, 项目回可再次提交态。
@@ -518,27 +527,8 @@ export class RunnerService {
 
     // approve: 若名额曾因超时释放, 先复查并尝试收回 (G1 迟到批准规则)
     if (run.slotReleased) {
-      const active = await this.deps.runs.getActive(run.projectId);
-      if (active && active.id !== run.id) {
-        await this.deps.runs.setStatus(run.id, "cancelled", {
-          class: "SLOT_LOST", stage: decided.kind,
-          reason: "审批超时后项目名额已被新 run 占用, 本 run 关闭",
-        });
-        await this.emit(run.projectId, run.id, "run.status", null, { status: "cancelled", phase: "stopped" });
-        await this.emit(run.projectId, run.id, "run.completed", null, { status: "cancelled", phase: "stopped" });
-        return decided;
-      }
-      try {
-        await this.deps.runs.markSlotAcquired(run.id);
-      } catch {
-        await this.deps.runs.setStatus(run.id, "cancelled", {
-          class: "SLOT_LOST", stage: decided.kind,
-          reason: "收回名额时发现已被其他 run 占用, 本 run 关闭",
-        });
-        await this.emit(run.projectId, run.id, "run.status", null, { status: "cancelled", phase: "stopped" });
-        await this.emit(run.projectId, run.id, "run.completed", null, { status: "cancelled", phase: "stopped" });
-        return decided;
-      }
+      const reacquired = await this.reacquireSlot(run, decided.kind);
+      if (!reacquired) return decided;
     }
 
     void (async () => {
@@ -563,11 +553,141 @@ export class RunnerService {
     return decided;
   }
 
+  /** 迟到批准的名额复查 (G1): 名额已被新 run 占用 → 本 run 以 SLOT_LOST 收口, 返回 false。 */
+  private async reacquireSlot(run: RunDTO, stage: string): Promise<boolean> {
+    const lost = async (reason: string): Promise<false> => {
+      await this.deps.runs.setStatus(run.id, "cancelled", { class: "SLOT_LOST", stage, reason });
+      await this.emit(run.projectId, run.id, "run.status", null, { status: "cancelled", phase: "stopped" });
+      await this.emit(run.projectId, run.id, "run.completed", null, { status: "cancelled", phase: "stopped" });
+      return false;
+    };
+    const active = await this.deps.runs.getActive(run.projectId);
+    if (active && active.id !== run.id) {
+      return lost("审批超时后项目名额已被新 run 占用, 本 run 关闭");
+    }
+    try {
+      await this.deps.runs.markSlotAcquired(run.id);
+    } catch {
+      return lost("收回名额时发现已被其他 run 占用, 本 run 关闭");
+    }
+    return true;
+  }
+
+  /** 破坏性确认决策 (G-04): approve 按新 Spec 继续; reject 派生剔除破坏性
+   * 增量的新 Spec 工件后继续。两路都先落 destructiveResolution 防 buildStage
+   * 重复开门; run 不终结。 */
+  private async decideDestructive(
+    run: RunDTO, decided: ApprovalDTO, decision: "approve" | "reject",
+  ): Promise<ApprovalDTO> {
+    if (run.slotReleased) {
+      const reacquired = await this.reacquireSlot(run, decided.kind);
+      if (!reacquired) return decided;
+    }
+    const state = await this.deps.runs.getState(run.id);
+    const base = run.kind === "iterate" ? await this.baseContext(run.projectId) : null;
+    const art = await this.deps.runs.latestArtifact(run.projectId, "spec");
+    const spec = specSchema.parse(art?.content);
+    const resume = async (effective: Spec) => {
+      try {
+        await this.buildStage(run, effective, base);
+      } catch (e) {
+        if (e instanceof StopSignal) await this.finalizeCancelled(run.id, "USER_STOPPED");
+        else await this.failRun(run.id, e);
+      }
+    };
+    if (decision === "approve") {
+      await this.deps.runs.updateState(run.id, {
+        ...state, pendingDestructive: null, destructiveResolution: "approved",
+      });
+      void resume(spec);
+      return decided;
+    }
+    const clean = base ? stripDestructiveChanges(base.spec, spec) : spec;
+    const newArt = await this.deps.runs.createArtifact({
+      projectId: run.projectId, runId: run.id, kind: "spec", content: clean,
+    });
+    await this.emit(run.projectId, run.id, "artifact.created", "bob", { kind: "spec", artifactId: newArt.id });
+    await this.deps.runs.updateState(run.id, {
+      ...state, pendingDestructive: null, destructiveResolution: "stripped",
+    });
+    await this.deps.runs.appendMessage({
+      projectId: run.projectId, runId: run.id, role: "system", agent: null,
+      content: "已按你的选择保留原来的内容, 其余改动继续进行。",
+    });
+    await this.emit(run.projectId, run.id, "message.created", null, { role: "system" });
+    void resume(clean);
+    return decided;
+  }
+
   // ---------- building / verifying / delivering ----------
+  /** 破坏性变更的人话描述 (消息面与确认面共用口径)。 */
+  private describeDestructive(changes: DestructiveChange[]): string {
+    const typeWord: Record<string, string> = {
+      text: "文字", integer: "整数", decimal: "小数", boolean: "是否", date: "日期",
+    };
+    return changes.map((ch) => ch.kind === "field_removed"
+      ? `去掉「${ch.label}」这一项 (之前填的内容会看不到)`
+      : `把「${ch.label}」从${typeWord[ch.fromType ?? ""] ?? ch.fromType}改成${typeWord[ch.toType ?? ""] ?? ch.toType} (之前填的内容可能对不上)`,
+    ).join("; ");
+  }
+
+  /**
+   * 破坏性变更门 (G-04): 迭代 Spec 相对基线删字段/改类型时, 交付前必须经
+   * 用户确认。返回 true = 可继续构建 (已确认或自动确认); false = 已停
+   * awaiting_destructive 等待决策 (decide 的 destructive_migration 分支续跑)。
+   * 待确认清单落 runs.state.pendingDestructive, 前端确认面经 RunDTO 投影呈现。
+   */
+  private async destructiveGate(
+    run: RunDTO, changes: DestructiveChange[], autoApprove: boolean,
+  ): Promise<boolean> {
+    const state = await this.deps.runs.getState(run.id);
+    await this.deps.runs.updateState(run.id, { ...state, pendingDestructive: changes });
+    const deadlineAt = new Date(Date.now() + this.settings.pipeline.approvalTimeoutMs);
+    const approval = await this.deps.runs.createApproval({
+      runId: run.id, kind: "destructive_migration", artifactId: null, deadlineAt,
+    });
+    if (autoApprove) {
+      await this.deps.runs.decideApproval(approval.id, "approve", null, true);
+      await this.emit(run.projectId, run.id, "approval.decided", null, {
+        approvalId: approval.id, decision: "approve", auto: true,
+      });
+      const s2 = await this.deps.runs.getState(run.id);
+      await this.deps.runs.updateState(run.id, { ...s2, pendingDestructive: null, destructiveResolution: "approved" });
+      await this.deps.runs.appendMessage({
+        projectId: run.projectId, runId: run.id, role: "system", agent: null,
+        content: `本次改动包含需要留意的变更: ${this.describeDestructive(changes)}。已按自动确认模式继续。`,
+      });
+      await this.emit(run.projectId, run.id, "message.created", null, { role: "system" });
+      return true;
+    }
+    await this.setStatus(run, "awaiting_destructive");
+    await this.emit(run.projectId, run.id, "approval.required", null, {
+      approvalId: approval.id, kind: "destructive_migration", artifactId: null,
+      deadlineAt: deadlineAt.toISOString(),
+    });
+    await this.deps.runs.appendMessage({
+      projectId: run.projectId, runId: run.id, role: "agent", agent: "bob",
+      content: `这次改动会动到你已经填过的内容: ${this.describeDestructive(changes)}。先请你确认, 确认后才继续。`,
+    });
+    await this.emit(run.projectId, run.id, "message.created", "bob", { role: "agent" });
+    return false;
+  }
+
   private async buildStage(
     run: RunDTO, spec: Spec,
     base: { prd: Prd; spec: Spec; versionNo: number } | null,
   ): Promise<void> {
+    if (base) {
+      // G-04: 破坏性增量未处置时先过确认门 (decide 续跑时 state 已有处置结论, 不重复开门)
+      const changes = codegenDestructiveChanges(base.spec, spec);
+      if (changes.length > 0) {
+        const state = await this.deps.runs.getState(run.id);
+        if (state["destructiveResolution"] === undefined) {
+          const proceeded = await this.destructiveGate(run, changes, state["autoApprove"] === true);
+          if (!proceeded) return;
+        }
+      }
+    }
     await this.setStatus(run, "building");
     const projectId = run.projectId;
     const generated = await this.step(run, "alex.build", "alex", "tool", async () => {

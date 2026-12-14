@@ -19,7 +19,7 @@ succeeded / succeeded_with_issues / failed / cancelled 为终态 (RUN_TERMINAL_S
 | planning_spec | PRD 已批准 | Bob 产 Spec 且分段校验过 → awaiting_spec; 校验失败重试 1 次仍败 → failed (CONTRACT_INVALID 按段记账) | — |
 | awaiting_spec | Spec 审批单已开 | approve → building; reject → cancelled (同 awaiting_prd 口径); 超时 → 保持本态 + slot_released=true + 事件 | 同上 |
 | building | Spec 已批准 | codegen + Alex 文件全落盘 + 项目库迁移应用 + 沙箱启动成功 → verifying; 任一步失败 → failed (error 记原文, A4: 结果未知时不删工作目录, 留现场) | — |
-| awaiting_destructive | 破坏性迁移待审批 | **本批不实现**: 简单核只有建表迁移, 无破坏性迁移; 状态保留在枚举内, 转移规则按定案登记: approve → building; reject → 回 Bob 改 Spec 且同指纹不得二次送审 (指纹封口); P2 随迭代 run 落地 | 登记留位 |
+| awaiting_destructive | 破坏性迁移待审批 (G-04 已实现, 2026-12-15) | buildStage 入口以 codegenDestructiveChanges 对基线纯函数检测 (删字段/改类型): 命中且未处置 → 开 destructive_migration 确认并驻留本态, 清单落 state.pendingDestructive 经 RunDTO 投影呈现; approve → 按新 Spec 继续 building; reject → stripDestructiveChanges 派生剔除破坏性增量的新 Spec 工件后继续 building (run 不终结); 自动确认模式自动批准并留痕。迁移语义: 物理列只加不删, 破坏性仅作用于应用面 | 确认面三路实证 (e2e-p2 场景 C) |
 | verifying | 沙箱已启动 | QA 三探针取证 (smoke/contract/ui) → QaJudgePort 合成 (P2): 全 pass → delivering; 有 abstain 无 fail → delivering 且终态 succeeded_with_issues; 有 fail → repairing (修复回路, 见下行); 复检 (修复后第二轮 verifying) 仍 fail → failed (QA_FAILED, 证据落 qa_report 工件) | — |
 | repairing | QA 合成 fail (G-03 已实现, 2026-12-15) | Alex 按首检问题清单重新生成页面文件并重启沙箱 → verifying 复检一次; 复检 pass/abstain → delivering; 复检仍 fail → failed (QA_FAILED) 且问题清单以 QA 消息呈现给用户。只修页面, 数据面不动; 修复轮次上限 1 (不无限循环) | 修复消息与复检结论全程留痕 (消息流 + 两份 qa_report 工件) |
 | delivering | QA 合成非 fail | git 提交成版本 + versions 行落账 (锚点 = 交付消息) → succeeded / succeeded_with_issues (按 QA 合成); git 失败重试上限 3 次, 超限 → failed (定案 4.3) | 重试有上限, 不无限循环 |

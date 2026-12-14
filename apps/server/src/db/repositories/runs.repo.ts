@@ -40,6 +40,9 @@ const toRunDTO = (r: RunRow): RunDTO => ({
   kind: r.kind,
   status: r.status,
   leadAgent: leadOf(r.state),
+  destructiveChanges: Array.isArray(r.state?.["pendingDestructive"])
+    ? (r.state["pendingDestructive"] as RunDTO["destructiveChanges"])
+    : null,
   requirement: r.requirement,
   slotReleased: r.slot_released,
   error: r.error ?? null,

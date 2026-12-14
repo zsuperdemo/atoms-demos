@@ -143,6 +143,27 @@ export class DeterministicFakeProvider implements LLMProviderPort {
    * 解析不到新字段时原样返回基线 PRD (不伪造增量, 由调用方按字段差集发现无变化)。
    */
   async draftIterationPrd(base: Prd, requirement: string): Promise<ProviderDraft<unknown>> {
+    // 破坏性增量 (G-04 夹具口径): 「删除/去掉/移除字段 X」删字段;
+    // 「X 改成/改为 <类型词>」改字段类型。命中任一即按破坏性增量产出,
+    // 由 runner 的 awaiting_destructive 门处置, 不走下方新增字段路径。
+    const removeMatch = requirement.match(/(?:删除|去掉|移除)(?:字段|列)?\s*([a-z][a-z0-9_]*)/);
+    const typeMatch = requirement.match(/([a-z][a-z0-9_]*)\s*(?:改成|改为)\s*(整数|小数|金额|日期|是否|布尔|文本)/);
+    if (removeMatch || typeMatch) {
+      const prd: Prd = structuredClone(base);
+      if (removeMatch) {
+        prd.entity.fields = prd.entity.fields.filter((f) => f.name !== removeMatch[1]);
+      }
+      if (typeMatch) {
+        const typeMap: Record<string, FieldSpec["type"]> = {
+          整数: "integer", 小数: "decimal", 金额: "decimal", 日期: "date",
+          是否: "boolean", 布尔: "boolean", 文本: "text",
+        };
+        prd.entity.fields = prd.entity.fields.map((f) =>
+          f.name === typeMatch[1] ? { ...f, type: typeMap[typeMatch[2]!]! } : f);
+      }
+      prd.summary = `${base.summary} 本次迭代: ${requirement.trim()}`;
+      return { value: prd };
+    }
     const existing = new Set(base.entity.fields.map((f) => f.name));
     const candidates = requirement.match(/[a-z][a-z0-9_]{1,47}/g) ?? [];
     const name = candidates.find((c) => !existing.has(c) && !["api", "items", "id"].includes(c));

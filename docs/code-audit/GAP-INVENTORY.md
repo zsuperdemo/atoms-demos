@@ -104,6 +104,13 @@ G-05/G-06 成本与 quota 链 > G-15 真实供应商新界面复验 > 其余留�
 - 处置: 与 G-03 同批裁决: 若迭代后续要支持删列/改名, 先立破坏性
   变更检测再接该状态; 否则同步摘除三面留位。
 - 成本: 中 (实现) / 小 (摘除)
+- 修复状态 (2026-12-15): 已实现 — 迁移语义定案: 物理列只加不删,
+  破坏性仅作用于应用面 (与确认面人话「之前填的内容会看不到」一致)。
+  codegenDestructiveChanges 纯函数检测 (删字段/改类型) + buildStage
+  入口门 + destructive_migration 审批三路 (确认继续 / 拒绝经
+  stripDestructiveChanges 剔除增量继续 / 自动确认留痕); 待确认清单
+  经 RunDTO.destructiveChanges 投影, 前端确认面人话呈现。
+  e2e-p2 场景 C 三路实证全绿。state-machine.md 已同步改写。
 
 ### G-05 成本记账链断裂: cost_cny 永不写入, usedCny 恒为 0
 

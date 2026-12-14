@@ -242,6 +242,105 @@ async function scenarioB(s: Session, pg: Client): Promise<void> {
   check("发布面仍为版本 1", d.publish?.versionNo === 1, JSON.stringify(d.publish));
 }
 
+interface RunDetailShape {
+  run: { id: string; status: string; destructiveChanges: { kind: string; name: string; label: string; fromType?: string; toType?: string }[] | null };
+  approvals: { id: string; kind: string; decision: string | null }[];
+}
+
+async function runDetailFull(s: Session, pid: string, runId: string): Promise<RunDetailShape> {
+  const { json } = await api<{ data: RunDetailShape }>(s, "GET", `/api/projects/${pid}/runs/${runId}`);
+  return json.data;
+}
+
+async function waitApproval(s: Session, pid: string, runId: string, kind: string): Promise<{ id: string }> {
+  const t0 = Date.now();
+  while (Date.now() - t0 < 90000) {
+    const d = await runDetailFull(s, pid, runId);
+    const a = d.approvals.find((x) => x.kind === kind && x.decision === null);
+    if (a) return a;
+    if (["succeeded", "succeeded_with_issues", "failed", "cancelled"].includes(d.run.status)) {
+      throw new Error(`run 在等待 ${kind} 确认前已终结: ${d.run.status}`);
+    }
+    await sleep(300);
+  }
+  throw new Error(`等待 ${kind} 确认超时`);
+}
+
+async function decideApproval(s: Session, pid: string, runId: string, approvalId: string, decision: string) {
+  return api(s, "POST", `/api/projects/${pid}/runs/${runId}/approvals/${approvalId}`, { decision });
+}
+
+async function createRunManual(s: Session, pid: string, requirement: string) {
+  return api<{ data: { run: { id: string; kind: string } } }>(
+    s, "POST", `/api/projects/${pid}/runs`,
+    { clientId: crypto.randomUUID(), requirement, autoApprove: false },
+  );
+}
+
+async function scenarioC(s: Session): Promise<void> {
+  console.log("\n[scenario C] 破坏性变更确认门 (G-04): 无破坏性直通 / 删字段确认 / 改型拒绝");
+  const proj = await api<{ data: { project: { id: string } } }>(
+    s, "POST", "/api/projects", { clientId: crypto.randomUUID(), name: "P2-破坏性确认" },
+  );
+  const pid = proj.json.data.project.id;
+
+  // v1 手动模式建待办 (prd/spec 两次确认)
+  const r1 = await createRunManual(s, pid, "做一个待办事项应用");
+  const rid1 = r1.json.data.run.id;
+  await decideApproval(s, pid, rid1, (await waitApproval(s, pid, rid1, "prd")).id, "approve");
+  await decideApproval(s, pid, rid1, (await waitApproval(s, pid, rid1, "spec")).id, "approve");
+  const st1 = await waitRunStatus(s, pid, rid1, ["succeeded"]);
+  check("v1 手动确认后 succeeded", st1 === "succeeded", st1);
+
+  // 路径一: 无破坏性迭代 — 确认链只有 prd/spec, 不出现 destructive_migration
+  const r2 = await createRunManual(s, pid, "在待办应用里新增一个优先级字段 priority, 类型整数, 展示名 优先级");
+  const rid2 = r2.json.data.run.id;
+  await decideApproval(s, pid, rid2, (await waitApproval(s, pid, rid2, "prd")).id, "approve");
+  await decideApproval(s, pid, rid2, (await waitApproval(s, pid, rid2, "spec")).id, "approve");
+  const st2 = await waitRunStatus(s, pid, rid2, ["succeeded"]);
+  check("无破坏性迭代 succeeded", st2 === "succeeded", st2);
+  const d2 = await runDetailFull(s, pid, rid2);
+  check("无破坏性路径未开破坏性确认", !d2.approvals.some((a) => a.kind === "destructive_migration"),
+    JSON.stringify(d2.approvals.map((a) => a.kind)));
+
+  // 路径二: 删字段 — spec 确认后停 awaiting_destructive, 清单呈现, 确认后继续
+  const r3 = await createRunManual(s, pid, "删除字段 due_date");
+  const rid3 = r3.json.data.run.id;
+  await decideApproval(s, pid, rid3, (await waitApproval(s, pid, rid3, "prd")).id, "approve");
+  await decideApproval(s, pid, rid3, (await waitApproval(s, pid, rid3, "spec")).id, "approve");
+  const destApproval = await waitApproval(s, pid, rid3, "destructive_migration");
+  const d3 = await runDetailFull(s, pid, rid3);
+  check("删字段停 awaiting_destructive", d3.run.status === "awaiting_destructive", d3.run.status);
+  check("待确认清单含 due_date 删除项", (d3.run.destructiveChanges ?? []).some(
+    (c) => c.kind === "field_removed" && c.name === "due_date",
+  ), JSON.stringify(d3.run.destructiveChanges));
+  await decideApproval(s, pid, rid3, destApproval.id, "approve");
+  const st3 = await waitRunStatus(s, pid, rid3, ["succeeded"]);
+  check("确认删除后 succeeded", st3 === "succeeded", st3);
+  let d = await detail(s, pid);
+  const home3 = await (await fetch(d.preview.url!.replace(/\/$/, ""))).text();
+  check("确认删除后页面无 due_date 输入项", !home3.includes('name="due_date"'));
+  const d3b = await runDetailFull(s, pid, rid3);
+  check("处置后待确认清单清空", d3b.run.destructiveChanges === null, JSON.stringify(d3b.run.destructiveChanges));
+
+  // 路径三: 改型 + 拒绝 — 剔除破坏性增量后继续, 字段类型保持基线
+  const r4 = await createRunManual(s, pid, "done 改成文本");
+  const rid4 = r4.json.data.run.id;
+  await decideApproval(s, pid, rid4, (await waitApproval(s, pid, rid4, "prd")).id, "approve");
+  await decideApproval(s, pid, rid4, (await waitApproval(s, pid, rid4, "spec")).id, "approve");
+  const dest4 = await waitApproval(s, pid, rid4, "destructive_migration");
+  const d4 = await runDetailFull(s, pid, rid4);
+  check("改型清单含 done 类型变更", (d4.run.destructiveChanges ?? []).some(
+    (c) => c.kind === "field_type_changed" && c.name === "done" && c.fromType === "boolean" && c.toType === "text",
+  ), JSON.stringify(d4.run.destructiveChanges));
+  await decideApproval(s, pid, rid4, dest4.id, "reject");
+  const st4 = await waitRunStatus(s, pid, rid4, ["succeeded"]);
+  check("拒绝改型后 run 继续并 succeeded (未取消)", st4 === "succeeded", st4);
+  d = await detail(s, pid);
+  const home4 = await (await fetch(d.preview.url!.replace(/\/$/, ""))).text();
+  check("拒绝改型后 done 仍为勾选框", home4.includes('name="done"') && home4.includes('type="checkbox"'));
+}
+
 async function main(): Promise<void> {
   await rm(DATA_DIR, { recursive: true, force: true });
   await rm(PROJECTS_DIR, { recursive: true, force: true });
@@ -300,6 +399,12 @@ async function main(): Promise<void> {
     } catch (e) {
       failures += 1;
       console.log(`  FAIL scenario B threw: ${e instanceof Error ? e.message : String(e)}`);
+    }
+    try {
+      await scenarioC(s);
+    } catch (e) {
+      failures += 1;
+      console.log(`  FAIL scenario C threw: ${e instanceof Error ? e.message : String(e)}`);
     }
     await pg.end();
   } finally {

@@ -15,7 +15,7 @@ const PRD_SYSTEM = `你是产品经理 Emma。把用户的一句话需求转成�
 {"version":1,"title":"应用标题(<=80字)","summary":"一句话摘要(<=500字)","entity":{"name":"实体程序名(snake_case)","label":"实体展示名","fields":[{"name":"字段名(snake_case)","label":"展示名","type":"text|integer|decimal|boolean|date","required":true|false}]},"features":["功能点(<=8条)"],"acceptance":["验收标准(<=8条)"]}
 字段 1-12 个, 至少包含一个标题类 text 字段。`;
 
-const ITERATE_SYSTEM = `你是产品经理 Emma。用户要迭代一个已存在的应用: 给出现有 PRD 与变更需求, 输出更新后的完整 PRD (只输出一个 JSON 对象, 形状与 PRD 相同, 不要解释文字或代码围栏)。硬性规则: entity.name 必须与现有 PRD 完全一致 (数据连续性); 现有字段默认全部保留, 只按变更需求增改字段; features 与 acceptance 同步更新以覆盖新增能力。`;
+const ITERATE_SYSTEM = `你是产品经理 Emma。用户要迭代一个已存在的应用: 给出现有 PRD 与变更需求, 输出更新后的完整 PRD (只输出一个 JSON 对象, 形状与 PRD 相同, 不要解释文字或代码围栏)。硬性规则: entity.name 必须与现有 PRD 完全一致 (数据连续性); 现有字段默认全部保留, 只按变更需求增改字段; 删除字段或修改字段类型属于破坏性变更, 只有变更需求明确要求时才做 (平台会在交付前单独请用户确认); features 与 acceptance 同步更新以覆盖新增能力。`;
 
 const SPEC_SYSTEM = `你是架构师 Bob。把 PRD 转成结构化 Spec, 只输出一个 JSON 对象, 不要任何解释文字或代码围栏。JSON 形状:
 {"version":1,"core":{"appName":"应用名","entity":{"name":"与PRD实体同名","label":"展示名","table":"数据表名(snake_case)","fields":[与PRD相同的字段数组]},"endpoints":[{"method":"GET|POST|PUT|DELETE","path":"/api/items","purpose":"说明"}],"pages":[{"path":"/","purpose":"说明"}],"design":{"primaryColor":"#RRGGBB","density":"comfortable|compact"}},"filePlan":[{"path":"web/index.html","generator":"alex","dependency":"narrow","purpose":"说明"}],"deps":{"packages":[]}}

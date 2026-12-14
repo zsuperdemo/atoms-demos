@@ -63,6 +63,18 @@ export function statusSentence(status: string | null): string {
   }
 }
 
+/** 字段类型的填法词 (破坏性确认面用, 不出现技术类型名) */
+export function fieldTypeWord(type: string | undefined): string {
+  switch (type) {
+    case "text": return "文字";
+    case "integer": return "整数";
+    case "decimal": return "小数";
+    case "boolean": return "是或否";
+    case "date": return "日期";
+    default: return "内容";
+  }
+}
+
 /** 项目状态词 (项目卡) */
 export function projectStatusWord(status: string): { word: string; tone: "idle" | "busy" | "done" | "error" } {
   switch (status) {
