@@ -1,6 +1,15 @@
 import { useEffect, useState } from "react";
 import type { MeDTO, ProjectSummaryDTO } from "@atoms/shared";
 import { api, ApiClientError } from "../lib/api.js";
+import { projectStatusWord, relativeTime } from "../lib/humanize.js";
+
+/** 示例卡: 点一下即新建项目并发起生成, 不要求先输入文字 */
+const EXAMPLES: { title: string; desc: string; requirement: string }[] = [
+  { title: "待办清单", desc: "记下要做的事, 做完打勾", requirement: "做一个待办清单应用, 可以添加、完成和删除待办事项" },
+  { title: "记账本", desc: "记下每一笔花销和收入", requirement: "做一个记账本应用, 可以记录收入和支出, 并统计总额" },
+  { title: "图书管理", desc: "登记书名、作者和借出状态", requirement: "做一个图书管理应用, 可以登记图书并记录借出和归还" },
+  { title: "留言板", desc: "写下留言, 大家都能看到", requirement: "做一个留言板应用, 可以发布留言并查看全部留言" },
+];
 
 export function ProjectListPage({
   me,
@@ -10,15 +19,17 @@ export function ProjectListPage({
   onOpen: (p: ProjectSummaryDTO) => void;
 }) {
   const [items, setItems] = useState<ProjectSummaryDTO[] | null>(null);
+  const [idea, setIdea] = useState("");
   const [name, setName] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
 
   async function load() {
     try {
       const r = await api.listProjects();
       setItems(r.items);
     } catch (err) {
-      setError(err instanceof ApiClientError ? err.message : "加载失败");
+      setError(err instanceof ApiClientError ? err.message : "加载失败, 请刷新页面重试");
     }
   }
 
@@ -26,47 +37,123 @@ export function ProjectListPage({
     void load();
   }, []);
 
+  /** 一句话入口: 建项目 → 发起生成 → 进工作区 */
+  async function startWith(requirement: string, projectName: string) {
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const { project } = await api.createProject(projectName);
+      await api.createRun(project.id, requirement, false);
+      onOpen(project);
+    } catch (err) {
+      setError(err instanceof ApiClientError ? err.message : "没有开始成功, 请再试一次");
+      setBusy(false);
+    }
+  }
+
   async function create(e: React.FormEvent) {
     e.preventDefault();
-    if (!name.trim()) return;
+    if (!name.trim() || busy) return;
+    setBusy(true);
     try {
       await api.createProject(name.trim());
       setName("");
       await load();
     } catch (err) {
-      setError(err instanceof ApiClientError ? err.message : "创建失败");
+      setError(err instanceof ApiClientError ? err.message : "新建失败, 请再试一次");
+    } finally {
+      setBusy(false);
     }
   }
 
   return (
     <div className="page">
-      <div className="page-head">
-        <h1>项目</h1>
-        <div className="small muted">{me.user.name}</div>
-      </div>
-      <form className="create-row" onSubmit={create}>
-        <input
-          placeholder="新项目名称"
-          value={name}
-          onChange={(e) => setName(e.target.value)}
-          aria-label="新项目名称"
-        />
-        <button className="primary" type="submit">新建项目</button>
-      </form>
-      {error && <div className="error-text" role="alert">{error}</div>}
-      {items === null && <p className="muted">加载中…</p>}
-      {items !== null && items.length === 0 && (
-        <div className="empty">
-          <p>还没有项目。</p>
-          <p className="small">新建一个项目，然后用一句话描述你想做的应用。</p>
+      <header className="page-head">
+        <span className="brand-mark" aria-hidden="true">A</span>
+        <span className="brand-name">应用工坊</span>
+        <span className="small muted page-head-user">{me.user.name}</span>
+      </header>
+
+      <section className="hero" aria-label="一句话做应用">
+        <div className="hero-glow" aria-hidden="true" />
+        <h1>说一句话, 做出一个应用</h1>
+        <p className="hero-sub">不用懂技术。把你想要的东西说出来, 剩下的交给我们。</p>
+        <form
+          className="hero-input"
+          onSubmit={(e) => {
+            e.preventDefault();
+            const text = idea.trim();
+            if (text) void startWith(text, text.length > 16 ? `${text.slice(0, 16)}…` : text);
+          }}
+        >
+          <textarea
+            value={idea}
+            onChange={(e) => setIdea(e.target.value)}
+            placeholder="例如: 我想做一个记账本, 能记下每天花了多少钱"
+            aria-label="描述你想做的应用"
+            rows={3}
+          />
+          <div className="hero-input-foot">
+            <span className="small muted">写完点右边的按钮, 马上开始做</span>
+            <button className="primary btn-lg" type="submit" disabled={busy || !idea.trim()}>
+              开始做 →
+            </button>
+          </div>
+        </form>
+        <div className="example-cards">
+          <span className="small muted example-lead">不知道说什么? 点一个现成的:</span>
+          <div className="example-grid">
+            {EXAMPLES.map((x) => (
+              <button key={x.title} type="button" className="example-card" disabled={busy}
+                onClick={() => void startWith(x.requirement, x.title)}>
+                <span className="example-card-title">{x.title}</span>
+                <span className="example-card-desc">{x.desc}</span>
+              </button>
+            ))}
+          </div>
         </div>
-      )}
-      {items?.map((p) => (
-        <button key={p.id} className="project-row" onClick={() => onOpen(p)}>
-          <span>{p.name}</span>
-          <span className="label mono">{p.id} · {p.status}</span>
-        </button>
-      ))}
+      </section>
+
+      {error && <div className="error-text" role="alert">{error}</div>}
+
+      <section aria-label="我的应用">
+        <div className="section-head">
+          <h2>我的应用</h2>
+          <form className="create-row" onSubmit={create}>
+            <input
+              placeholder="先建一个空项目, 名字随便起"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              aria-label="空项目名称"
+            />
+            <button className="btn-secondary" type="submit" disabled={busy || !name.trim()}>新建空项目</button>
+          </form>
+        </div>
+        {items === null && <p className="muted">正在加载…</p>}
+        {items !== null && items.length === 0 && (
+          <div className="empty">
+            <p>还没有做过应用。</p>
+            <p className="small">在上面说一句话, 或者点一个现成的例子, 就可以开始了。</p>
+          </div>
+        )}
+        <div className="project-grid">
+          {items?.map((p) => {
+            const st = projectStatusWord(p.status);
+            return (
+              <button key={p.id} type="button" className="project-card" onClick={() => onOpen(p)}>
+                <span className="project-card-name">{p.name}</span>
+                <span className="project-card-meta">
+                  <span className={`status-dot tone-${st.tone}`} aria-hidden="true" />
+                  <span>{st.word}</span>
+                  {p.currentVersionNo ? <span>· 第 {p.currentVersionNo} 版</span> : null}
+                  <span className="muted">· {relativeTime(p.updatedAt)}</span>
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      </section>
     </div>
   );
 }
