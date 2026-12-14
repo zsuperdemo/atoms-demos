@@ -1,139 +1,191 @@
-← 返回项目列表
-UI终检-待办应用
+← 全部应用
+待办清单
+
+做好了
+
 M
 Mike
+带头安排
+带头
 E
 Emma
+写计划
 B
 Bob
+定方案
 A
 Alex
-QA 于验证阶段判定
-生成阶段
-01
-路由
-02
-PRD
-03
-Spec
-04
-编码
-05
-验证
-06
-交付
-· succeeded
+动手搭建
+检
+检查员
+做检查
+做到哪一步了
+理解需求
+写计划
+定方案
+动手搭建
+检查
+完成
 对话
 我
 
-做一个待办事项应用
+做一个待办清单应用, 可以添加、完成和删除待办事项
 
-bob
+E
+Emma
+写计划
 
-本轮由 Bob 主导路由与解说, 其余环节由团队按分工协作。
+产品计划写好了：待办事项应用 — 根据需求「做一个待办清单应用, 可以添加、完成和删除待办事项」生成的待办事项应用: 支持任务的新增、查看、编辑与删除, 数据持久化保存。
 
-emma
+B
+Bob
+定方案
 
-PRD 已生成: 待办事项应用 — 根据需求「做一个待办事项应用」生成的待办事项应用: 支持任务的新增、查看、编辑与删除, 数据持久化保存。
+搭建方案定好了：待办事项应用，会记录「任务」的 3 项信息。
 
-bob
+检
+检查员
+做检查
 
-Spec 已生成: 待办事项应用, 实体 任务 (3 字段), 文件计划 5 项。
+检查通过了。能不能打开：正常；填写后能不能存下来：正常；页面显示正不正常：正常。
 
-qa
+A
+Alex
+动手搭建
 
-QA 判定 pass: smoke=pass, contract=pass, ui=pass。
+做好了！待办事项应用 已经完成（第 1 版），可以在右边试用，填的内容都会存下来。
 
-alex
-
-生成完成: 待办事项应用 已启动预览 (版本 1), 可在右侧预览中交互, 数据已持久化。
-
-模型档位 
-标准档（当前实现）
- 自动确认计划
-开始生成
-做一个待办事项应用
+计划写好后自动开始, 不用等我确认
+开始生成 →
+做一个待办清单应用
 做一个记账本应用
 做一个图书管理应用
 做一个留言板应用
-做一个库存管理应用
-参考文件
-计划确认面
-PRD 摘要
+参考文件（可选）
+做好了
 
-待办事项应用 — 根据需求「做一个待办事项应用」生成的待办事项应用: 支持任务的新增、查看、编辑与删除, 数据持久化保存。
+这一轮由 Mike 带头
 
-Spec 摘要
+产品计划
 
-待办事项应用 · 实体 任务 · 3 字段
+待办事项应用 — 根据需求「做一个待办清单应用, 可以添加、完成和删除待办事项」生成的待办事项应用: 支持任务的新增、查看、编辑与删除, 数据持久化保存。
 
-时间线
+搭建方案
 
-本轮主导: Bob（@ 指定）
+待办事项应用：会记录「任务」的 3 项信息
+标题
+已完成
+截止日期
 
-#1 run.created · bob
-#2 message.created
-#3 run.status
-#4 step.started · bob
-#5 step.completed · bob
-#6 message.created · bob
-#7 run.status
-#8 step.started · emma
-#9 step.completed · emma
-#10 artifact.created · emma
-#11 message.created · emma
-#12 approval.decided
-#13 run.status
-#14 step.started · bob
-#15 step.completed · bob
-#16 artifact.created · bob
-#17 message.created · bob
-#18 approval.decided
-#19 run.status
-#20 step.started · alex
-#21 sandbox.status · alex
-#22 step.completed · alex
-#23 run.status
-#24 step.started · qa
-#25 step.completed · qa
-#26 step.started · qa
-#27 step.completed · qa
-#28 step.started · qa
-#29 step.completed · qa
-#30 step.started · qa
-#31 step.completed · qa
-#32 artifact.created · qa
-#33 qa.judged · qa
-#34 message.created · qa
-#35 preview.ready · qa
-#36 run.status
-#37 step.started · alex
-#38 step.completed · alex
-#39 version.created · alex
-#40 run.status
-#41 message.created · alex
-#42 run.completed
-#43 publish.scanned
-#44 publish.live
+进度
+M
+开始了：做一个待办清单应用, 可以添加、完成和删除待办事项
+刚刚
+M
+Mike 正在理解你的要求
+刚刚
+M
+Mike 已经理解你的要求
+刚刚
+E
+Emma 正在写产品计划
+刚刚
+E
+Emma 写好了产品计划
+刚刚
+E
+产品计划已经存好
+刚刚
+E
+!Emma 写好了产品计划，请你确认
+刚刚
+你已确认，继续往下做
+刚刚
+B
+Bob 正在安排数据怎么存放
+刚刚
+B
+Bob 定好了搭建方案
+刚刚
+B
+搭建方案已经存好
+刚刚
+B
+!Bob 定好了搭建方案，请你确认
+刚刚
+你已确认，继续往下做
+刚刚
+A
+Alex 正在动手搭建
+刚刚
+A
+预览已经准备好
+刚刚
+A
+Alex 搭建完成
+刚刚
+检
+检查员正在看应用能不能打开
+刚刚
+检
+应用能正常打开
+刚刚
+检
+检查员正在试填一条内容，看能不能存下来
+刚刚
+检
+填写和保存都正常
+刚刚
+检
+检查员正在看页面显示是否正常
+刚刚
+检
+页面显示正常
+刚刚
+检
+检查员正在汇总检查结果
+刚刚
+检
+检查完成
+刚刚
+检
+检查记录已经存好
+刚刚
+检
+检查通过了
+刚刚
+检
+应用已经可以试用了
+刚刚
+A
+Alex 正在收尾保存
+刚刚
+A
+新的一版已经保存好
+刚刚
+A
+第 1 版已经保存
+刚刚
+全部完成
+刚刚
+发布前检查通过
+刚刚
+第 1 版已经发布成功
+刚刚
 预览
-Console
 版本
-版本 1（当前）
-
-待办事项应用 — 做一个待办事项应用
-
-Git 分支
-master
-提交
-875ba43d
-测试结果
-{"detail":{"ui":"pass","smoke":"pass","contract":"pass"},"status":"pass","unknownCount":0}
-预览链接
-http://127.0.0.1:19501/
-对话锚点
-已记录（回滚后可从此继续迭代）
+详细记录
 发布
+已经发布成功
 
-已发布版本 1：http://127.0.0.1:19501/ · 12/14/2026, 3:09:06 PM
+第 1 版：打开应用 · 12/14/2026, 4:14:44 PM
 
-发布当前版本
+全部版本
+第 1 版
+最新
+
+待办事项应用 — 做一个待办清单应用, 可以添加、完成和删除待办事项
+
+检查结果：全部通过 · 刚刚
+
+打开这一版
