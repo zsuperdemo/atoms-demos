@@ -12,7 +12,6 @@ import {
   type LeadAgent,
   type LifecyclePhase,
   type Prd,
-  type QaCheckResult,
   type QaReport,
   type RunDTO,
   type RunStatus,
@@ -32,6 +31,7 @@ import {
   type DestructiveChange,
 } from "../codegen/codegen.js";
 import { appTokenFor } from "../lib/app-token.js";
+import { probeContract, probeSmoke, probeUi } from "./qa-probes.js";
 import type { SandboxDriverPort } from "../sandbox/sandbox.service.js";
 
 const execFileP = promisify(execFile);
@@ -772,10 +772,10 @@ export class RunnerService {
 
   // ---------- QA 验证段 (P2 三态): 探针取证 → 判定端口合成 → 工件落账 ----------
   private async verifyStage(run: RunDTO, spec: Spec, previewUrl: string): Promise<QaReport> {
-    const smoke = await this.step(run, "qa.smoke", "qa", "gate", () => this.probeSmoke(spec, previewUrl));
+    const smoke = await this.step(run, "qa.smoke", "qa", "gate", () => probeSmoke(spec, previewUrl));
     const contract = await this.step(run, "qa.contract", "qa", "gate", () =>
-      this.probeContract(spec, previewUrl, smoke.rowId));
-    const ui = await this.step(run, "qa.ui", "qa", "gate", () => this.probeUi(spec, previewUrl));
+      probeContract(spec, previewUrl, smoke.rowId));
+    const ui = await this.step(run, "qa.ui", "qa", "gate", () => probeUi(spec, previewUrl));
     const checks = [smoke.check, contract, ui];
     const report = await this.step(run, "qa.judge", "qa", "gate", async () => this.deps.qa.judge(checks));
     await this.deps.runs.createArtifact({
@@ -835,118 +835,6 @@ export class RunnerService {
       await this.emit(run.projectId, run.id, "message.created", "qa", { role: "agent" });
     }
     return { report, previewUrl: restarted.previewUrl };
-  }
-
-  /** 冒烟探针: 首页可达且含应用名 + 写入一样本行并读回。证伪证据 → fail; 样本行 id 交契约探针续验。 */
-  private async probeSmoke(
-    spec: Spec, base: string,
-  ): Promise<{ check: QaCheckResult; rowId: number | null }> {
-    const fail = (evidence: string): { check: QaCheckResult; rowId: number | null } => ({
-      check: { name: "smoke", verdict: "fail", evidence }, rowId: null,
-    });
-    try {
-      const home = await fetch(base);
-      if (!home.ok) return fail(`预览首页 HTTP ${home.status}`);
-      const html = await home.text();
-      if (!html.includes(spec.core.appName)) return fail("预览首页未包含应用名");
-      const sample: Record<string, unknown> = {};
-      for (const f of spec.core.entity.fields) {
-        if (f.name === "id" || f.name === "created_at" || f.name === "updated_at") continue;
-        sample[f.name] =
-          f.type === "text" ? "冒烟示例" : f.type === "integer" ? 1 : f.type === "decimal" ? 1.5 : f.type === "boolean" ? false : "2026-01-01";
-      }
-      const created = await fetch(`${base}api/items`, {
-        method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(sample),
-      });
-      if (!created.ok) return fail(`冒烟写入 HTTP ${created.status}`);
-      const createdBody = (await created.json()) as { data: { item: { id: number } } };
-      const rowId = createdBody.data.item.id;
-      const list = await fetch(`${base}api/items`);
-      const listBody = (await list.json()) as { data: { items: { id: number }[] } };
-      if (!listBody.data.items.some((i) => i.id === rowId)) return fail("冒烟写入后列表未读回样本行");
-      return {
-        check: { name: "smoke", verdict: "pass", evidence: `首页 200 含应用名; 样本行 #${rowId} 写入并在列表读回` },
-        rowId,
-      };
-    } catch (e) {
-      return fail(`冒烟取证异常: ${e instanceof Error ? e.message : String(e)}`);
-    }
-  }
-
-  /** 契约探针: 样本行经数据 API 读回, 校验信封形状与字段类型 (B4 规范形按 Spec 派生期望)。 */
-  private async probeContract(
-    spec: Spec, base: string, rowId: number | null,
-  ): Promise<QaCheckResult> {
-    if (rowId === null) {
-      return { name: "contract", verdict: "abstain", evidence: "冒烟未产出样本行, 契约取证前提缺失, 证据不足" };
-    }
-    try {
-      const list = await fetch(`${base}api/items`);
-      const body = (await list.json()) as { data?: { items?: Record<string, unknown>[] } };
-      const items = body?.data?.items;
-      if (!Array.isArray(items)) {
-        return { name: "contract", verdict: "fail", evidence: "列表响应信封形状不符 {data:{items:[]}}" };
-      }
-      const row = items.find((i) => i["id"] === rowId);
-      if (!row) return { name: "contract", verdict: "fail", evidence: `样本行 #${rowId} 未在契约读回中出现` };
-      for (const f of spec.core.entity.fields) {
-        if (f.name === "id" || f.name === "created_at" || f.name === "updated_at") continue;
-        if (!(f.name in row)) return { name: "contract", verdict: "fail", evidence: `字段 ${f.name} 未在读回行中出现` };
-        const v = row[f.name];
-        if (v === null || v === undefined) {
-          if (f.required) return { name: "contract", verdict: "fail", evidence: `必填字段 ${f.name} 读回为 null` };
-          continue;
-        }
-        // 线面规范形 (B4/E12): node-pg 对 bigint/numeric 列以十进制字符串回读,
-        // 平台数据 API 原样透传 — 期望形按该传输规范形派生, 不按 JS number 臆测。
-        const okType =
-          f.type === "text" ? typeof v === "string"
-          : f.type === "integer" ? (typeof v === "number" && Number.isInteger(v)) || (typeof v === "string" && /^-?\d+$/.test(v))
-          : f.type === "decimal" ? typeof v === "number" || (typeof v === "string" && /^-?\d+(\.\d+)?$/.test(v))
-          : f.type === "boolean" ? typeof v === "boolean"
-          : typeof v === "string" && /^\d{4}-\d{2}-\d{2}/.test(v);
-        if (!okType) {
-          return { name: "contract", verdict: "fail", evidence: `字段 ${f.name} 读回类型与 Spec(${f.type}) 不符: ${typeof v}` };
-        }
-      }
-      return {
-        name: "contract", verdict: "pass",
-        evidence: `信封 {data:{items}} 形状成立; 样本行 ${spec.core.entity.fields.length} 字段类型与 Spec 一致`,
-      };
-    } catch (e) {
-      return { name: "contract", verdict: "abstain", evidence: `契约取证请求失败, 证据不足: ${e instanceof Error ? e.message : String(e)}` };
-    } finally {
-      // 冒烟样本行清理 (不污染用户数据): 契约探针收尾统一删除, 成败不影响判定
-      await fetch(`${base}api/items/${rowId}`, { method: "DELETE" }).catch(() => undefined);
-    }
-  }
-
-  /** UI 探针: 首页结构与设计 token。应用名缺失为证伪 → fail; 自定义结构/token 漂移只记证据不足 (G3 warning 口径)。 */
-  private async probeUi(spec: Spec, base: string): Promise<QaCheckResult> {
-    let html: string;
-    try {
-      const home = await fetch(base);
-      if (!home.ok) {
-        return { name: "ui", verdict: "abstain", evidence: `首页 HTTP ${home.status}, 可达性由 smoke 定性, UI 不重复定罪` };
-      }
-      html = await home.text();
-    } catch (e) {
-      return { name: "ui", verdict: "abstain", evidence: `UI 取证请求失败, 证据不足: ${e instanceof Error ? e.message : String(e)}` };
-    }
-    if (!html.includes(spec.core.appName)) {
-      return { name: "ui", verdict: "fail", evidence: "首页未呈现 Spec 应用名" };
-    }
-    const missing = spec.core.entity.fields
-      .filter((f) => !["id", "created_at", "updated_at"].includes(f.name))
-      .filter((f) => !html.includes(`name="${f.name}"`))
-      .map((f) => f.name);
-    if (missing.length > 0) {
-      return { name: "ui", verdict: "abstain", evidence: `页面为自定义结构, 字段输入项不可确认: ${missing.join(", ")}` };
-    }
-    if (!html.toLowerCase().includes(spec.core.design.primaryColor.toLowerCase())) {
-      return { name: "ui", verdict: "abstain", evidence: `主色 token ${spec.core.design.primaryColor} 未在页面检出 (G3 漂移 warning)` };
-    }
-    return { name: "ui", verdict: "pass", evidence: "应用名、全字段输入项与主色 token 均在首页检出" };
   }
 
   private async failRun(runId: string, e: unknown): Promise<void> {
