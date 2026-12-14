@@ -5,7 +5,7 @@
  * 结果增量写入 docs/ui-fullchain/results.json; 截图落 docs/ui-fullchain/shots/。
  */
 import { execFile, spawn, type ChildProcess } from "node:child_process";
-import { mkdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { promisify } from "node:util";
 import { Client } from "pg";
 import { createPool } from "../src/db/pool.js";
@@ -111,7 +111,10 @@ async function clickText(text: string, s?: string, exact = false): Promise<boole
   return cdp.ev<boolean>(`(() => {
     const els = [...document.querySelectorAll('button, a, [role="tab"], li')];
     const t = ${JSON.stringify(text)};
-    const hit = els.find((e) => ${exact ? "e.innerText && e.innerText.trim() === t" : "e.innerText && e.innerText.includes(t)"});
+    const match = (e) => ${exact ? "e.innerText && e.innerText.trim() === t" : "e.innerText && e.innerText.includes(t)"};
+    // 优先真正的可点元素 (button/a/tab), 避免点中包裹层 li — 点 li 不会触发子 button 的 onClick
+    const hit = els.filter((e) => match(e) && (e.tagName === 'BUTTON' || e.tagName === 'A' || e.getAttribute('role') === 'tab'))
+      .find((e) => !e.disabled) ?? els.find((e) => match(e));
     // disabled 按钮的合成 click 是静默空转 (busy 窗口): 视为未点中, 让重试环等窗口过去
     if (!hit || hit.disabled) return false;
     hit.scrollIntoView({ block: 'center' });
@@ -350,18 +353,31 @@ async function scenarioMainChain(): Promise<void> {
   })()`);
   await record("R05", vcard, "版本卡含版本号/摘要/检查词/打开这一版", await shot("B-version-tab"));
   await record("R01", rec && vcard, "预览/版本/详细记录三页签可切换");
-  await clickText("预览");
-  await waitText("现在的状态", 15000);
-  const w0 = await cdp.ev<number>("document.querySelector('.device-frame').getBoundingClientRect().width");
-  await clickText("手机");
-  await sleep(600);
-  const dev = await cdp.ev<{ dev: string; w: number }>(`(() => {
-    const f = document.querySelector('.device-frame');
-    return { dev: f.getAttribute('data-device'), w: f.getBoundingClientRect().width };
-  })()`);
-  await record("R02", dev.dev === "mobile" && dev.w < w0, `设备切换至手机后预览框变窄 (${Math.round(w0)}→${Math.round(dev.w)})`);
-  await clickText("电脑");
-  await sleep(400);
+  try {
+    await clickTextRetry("预览");
+    const frameReady = await (async () => {
+      const t0 = Date.now();
+      while (Date.now() - t0 < 30000) {
+        if (await cdp.ev<boolean>("!!document.querySelector('.device-frame')")) return true;
+        await sleep(400);
+      }
+      return false;
+    })();
+    if (!frameReady) throw new Error("预览页签切换后 device-frame 未出现");
+    const w0 = await cdp.ev<number>("document.querySelector('.device-frame').getBoundingClientRect().width");
+    await clickTextRetry("手机");
+    await sleep(600);
+    const dev = await cdp.ev<{ dev: string; w: number }>(`(() => {
+      const f = document.querySelector('.device-frame');
+      return { dev: f.getAttribute('data-device'), w: f.getBoundingClientRect().width };
+    })()`);
+    await record("R02", dev.dev === "mobile" && dev.w < w0, `设备切换至手机后预览框变窄 (${Math.round(w0)}→${Math.round(dev.w)})`);
+    await clickTextRetry("电脑");
+    await sleep(400);
+  } catch (e) {
+    await record("R02", false, `设备切换段异常: ${e instanceof Error ? e.message : String(e)}`);
+    await clickTextRetry("预览").catch(() => undefined);
+  }
   // 生成应用内操作 (iframe)
   appS = await waitAppSession(60000);
   await record("A01", !!appS && (await bodyText(appS ?? undefined)).includes("还没有记录"), "预览 iframe 内应用呈现标题带/表单/空状态");
@@ -436,14 +452,14 @@ async function scenarioIterateRollback(): Promise<void> {
   console.log("\n[场景 C] 对话迭代/回滚/@ 指定");
   const iterate = async (text: string): Promise<boolean> => {
     await setField("textarea[aria-label='说出你想做的应用']", text);
-    await clickText("开始生成");
+    await clickTextRetry("开始生成");
     return approveToDone();
   };
   const okV2 = await iterate("在待办应用里新增一个优先级字段 priority, 类型整数, 展示名 优先级");
   await clickText("版本");
   await sleep(800);
   const hasV2 = (await bodyText()).includes("第 2 版");
-  await clickText("预览");
+  await clickTextRetry("预览");
   await sleep(500);
   appS = await waitAppSession(60000);
   let formHasPriority = false; let oldDataKept = false;
@@ -456,7 +472,7 @@ async function scenarioIterateRollback(): Promise<void> {
   // R06 回滚到第 1 版
   await clickText("版本");
   await sleep(800);
-  await clickText("回到这一版");
+  await clickTextRetry("回到这一版");
   const hasV3 = await waitText("第 3 版", 60000);
   const anchor = (await bodyText()).includes("已回滚到版本");
   await record("R06", hasV3 && anchor, `回滚后新增 restore 版本行 (对话锚点=${anchor})`, await shot("C-rollback"));
@@ -692,6 +708,15 @@ async function scenarioExceptions(): Promise<void> {
   await waitText("全部应用", 60000);
   await clickText("全部应用");
   await waitText("我的应用", 30000);
+  // 项目列表异步加载 (items=null 时显示「正在加载…」且无卡片), 等首张卡或空状态出现再计数
+  await (async () => {
+    const t0 = Date.now();
+    while (Date.now() - t0 < 30000) {
+      const loaded = await cdp.ev<boolean>("document.querySelectorAll('.project-card').length > 0 || document.body.innerText.includes('还没有做过应用')");
+      if (loaded) return;
+      await sleep(400);
+    }
+  })();
   const projCount = await cdp.ev<number>(`[...document.querySelectorAll('.project-card')].filter((c) => c.innerText.includes('库存')).length`);
   await record("X02", projCount === 1, `开始做连点 3 次后库存类项目数 = ${projCount} (期望 1)`, await shot("J-rapid"));
   // X03 生成中刷新
@@ -788,6 +813,11 @@ const ORDER = ["home", "examples", "main", "iterate", "publish", "blocked", "any
 
 async function main(): Promise<void> {
   const only = process.argv.find((a) => a.startsWith("--only="))?.slice(7).split(",") ?? ORDER;
+  // 复测合并: 载入既有 results.json, 本轮结果按编号 upsert, 不覆盖其他场景的既有结论
+  try {
+    const prev = JSON.parse(await readFile(RESULTS, "utf8")) as PointResult[];
+    for (const r of prev) if (!results.some((x) => x.id === r.id)) results.push(r);
+  } catch { /* 首轮无既有结果 */ }
   await rm(DATA_DIR, { recursive: true, force: true });
   await rm(PROJECTS_DIR, { recursive: true, force: true });
   await mkdir(DATA_DIR, { recursive: true });
