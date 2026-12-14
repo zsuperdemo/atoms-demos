@@ -112,6 +112,23 @@ export interface Settings {
   };
 }
 
+/** 角色模型表解析: 空值视为未设置; 超长值点名报错 (CS-S2) — 不静默丢弃
+ * 已设置的值, 与本文件 fail-fast 口径一致。 */
+function roleModelTable(env: NodeJS.ProcessEnv, problems: string[]): Partial<Record<AgentRole, string>> {
+  const out: Partial<Record<AgentRole, string>> = {};
+  for (const role of AGENT_ROLES) {
+    const key = `LLM_MODEL_${role.toUpperCase()}`;
+    const v = env[key];
+    if (v === undefined || v === "") continue;
+    if (v.length > 120) {
+      problems.push(`${key}: 模型名长度须 <= 120, 收到 ${v.length} 字符`);
+      continue;
+    }
+    out[role] = v;
+  }
+  return out;
+}
+
 function req(env: NodeJS.ProcessEnv, key: string, problems: string[]): string {
   const v = env[key];
   if (v === undefined || v === "") {
@@ -184,16 +201,20 @@ export function loadSettings(env: NodeJS.ProcessEnv = process.env): Settings {
       fastcodeBaseUrl: env["FASTCODE_BASE_URL"] ?? "https://fastcode.world/v1",
       fastcodeApiKey: env["FASTCODE_API_KEY"] || null,
       model: env["LLM_MODEL"] ?? "claude-haiku-4-5",
-      roleModels: Object.fromEntries(
-        AGENT_ROLES
-          .map((role) => [role, env[`LLM_MODEL_${role.toUpperCase()}`]] as const)
-          .filter(([, v]) => typeof v === "string" && v.length > 0 && v.length <= 120),
-      ) as Partial<Record<AgentRole, string>>,
+      roleModels: roleModelTable(env, problems),
       requestTimeoutMs: intIn(env, "LLM_REQUEST_TIMEOUT_MS", 60_000, 1_000, 600_000, problems),
       prices: priceTable(env, problems),
     },
     storage: { masterKey },
   };
+
+  // 交叉校验 (CS-S2): 端口段起止倒置时 allocatePort 候选集为空、只会误报
+  // 「账本已满」; 在此点名, 不留到运行时。
+  if (settings.sandbox.portStart > settings.sandbox.portEnd) {
+    problems.push(
+      `SANDBOX_PORT_START: 须 <= SANDBOX_PORT_END (收到 ${settings.sandbox.portStart} > ${settings.sandbox.portEnd})`,
+    );
+  }
 
   if (problems.length > 0) {
     throw new Error(`配置校验失败:\n${problems.map((p) => `  - ${p}`).join("\n")}`);
