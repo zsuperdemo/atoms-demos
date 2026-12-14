@@ -1,0 +1,41 @@
+# 本地全栈 (P0): postgres + atoms-server + web
+# 金路: cp .env.example .env && docker compose up --build -> http://localhost:4173
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: atoms
+      POSTGRES_PASSWORD: atoms
+      POSTGRES_DB: atoms_platform
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U atoms -d atoms_platform"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+  server:
+    build:
+      context: .
+      dockerfile: apps/server/Dockerfile
+    environment:
+      DATABASE_URL: postgres://atoms:atoms@db:5432/atoms_platform
+      MASTER_KEY: ${MASTER_KEY:?MASTER_KEY required, see .env.example}
+      HOST: 0.0.0.0
+      PORT: "8080"
+      COOKIE_SECURE: ${COOKIE_SECURE:-0}
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "8080:8080"
+  web:
+    build:
+      context: .
+      dockerfile: apps/web/Dockerfile
+    depends_on:
+      - server
+    ports:
+      - "4173:4173"
+volumes:
+  pgdata:
