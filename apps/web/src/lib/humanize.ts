@@ -233,6 +233,22 @@ export function humanizeEvent(e: EventEnvelope): TimelineEntry | null {
   }
 }
 
+/** 发布扫描规则 id → 人话名 (审查 F5-7): 发现清单不直接渲染规则
+ * 机器名; 未知规则回落通用说法, 不把 id 原样抛给用户。 */
+const SCAN_RULE_WORDS: Record<string, string> = {
+  "private-key-block": "私钥内容",
+  "sk-key-literal": "疑似密钥字符串",
+  "aws-access-key": "疑似云服务访问密钥",
+  "github-token": "疑似 GitHub 令牌",
+  "bearer-literal": "疑似登录凭证",
+  "connection-string-password": "连接串里带了密码",
+  "secret-assignment": "疑似把密钥写进了代码",
+};
+
+export function scanRuleWord(rule: string): string {
+  return SCAN_RULE_WORDS[rule] ?? "需要注意的内容";
+}
+
 /** 对话消息原文 → 人话呈现 (后端原文不动, 仅呈现层转换) */
 export function humanizeMessage(content: string): string {
   let s = content;
@@ -267,7 +283,7 @@ export function humanizeMessage(content: string): string {
   s = s.replace(/主导路由与解说, 其余环节由团队按分工协作/, "带头安排这一轮，其余环节由团队按分工协作");
   // 兜底术语替换 (具体句式未覆盖时)
   s = s.replaceAll("PRD", "产品计划").replaceAll("Spec", "搭建方案").replaceAll("QA", "检查")
-    .replaceAll("abstain", "没查清").replaceAll("版本 ", "第 ").replace(/第 (\d+)(?![ 版])/g, "第 $1 版");
+    .replaceAll("abstain", "没查清").replaceAll("版本 ", "第 ").replace(/第 (\d+)(?![ 版\d])/g, "第 $1 版");
   return s;
 }
 

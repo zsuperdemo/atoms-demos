@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { MeDTO, ProjectSummaryDTO } from "@atoms/shared";
 import { api, ApiClientError } from "../lib/api.js";
 import { projectStatusWord, relativeTime } from "../lib/humanize.js";
@@ -40,17 +40,38 @@ export function ProjectListPage({
     void api.me().then(setMe).catch(() => undefined);
   }, []);
 
+  // 一句话入口的意图状态 (审查 F5-10): 建项目成功而发起生成失败时,
+  // 旧实现把半成品留在服务端且重试从头再建一个空项目。意图内复用
+  // 已建项目 id 与两处 clientId, 重试只补未完成的那一步; 失败后刷新
+  // 列表, 已建项目立即可见可点进, 不做无声孤儿。
+  const intentRef = useRef<{
+    key: string; projectClientId: string; runClientId: string; project: ProjectSummaryDTO | null;
+  } | null>(null);
+
   /** 一句话入口: 建项目 → 发起生成 → 进工作区 */
   async function startWith(requirement: string, projectName: string) {
     if (busy) return;
     setBusy(true);
     setError(null);
+    const key = `${projectName}::${requirement}`;
+    if (intentRef.current?.key !== key) {
+      intentRef.current = {
+        key, projectClientId: crypto.randomUUID(), runClientId: crypto.randomUUID(), project: null,
+      };
+    }
+    const intent = intentRef.current;
     try {
-      const { project } = await api.createProject(projectName);
-      await api.createRun(project.id, requirement, false);
+      if (!intent.project) {
+        const { project } = await api.createProject(projectName, intent.projectClientId);
+        intent.project = project;
+      }
+      await api.createRun(intent.project.id, requirement, false, undefined, intent.runClientId);
+      const project = intent.project;
+      intentRef.current = null;
       onOpen(project);
     } catch (err) {
       setError(err instanceof ApiClientError ? err.message : "没有开始成功, 请再试一次");
+      void load();
       setBusy(false);
     }
   }

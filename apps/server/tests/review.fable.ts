@@ -36,6 +36,7 @@ import { AuthService } from "../src/services/auth.service.js";
 import { sha256 } from "../src/lib/crypto.js";
 import { bootSuite } from "./harness.js";
 import { appTokenFor } from "../src/lib/app-token.js";
+import { humanizeMessage, scanRuleWord } from "../../web/src/lib/humanize.js";
 import { DeterministicQaJudge } from "../src/agents/qa.js";
 import { loadSettings } from "../src/config/settings.js";
 
@@ -1238,6 +1239,23 @@ async function sectionHttp(): Promise<void> {
   }
 }
 
+// ---------- H9 前端呈现纯函数 ----------
+async function sectionFrontendPure(): Promise<void> {
+  console.log("== H9 前端呈现 ==");
+  // F5-1: 两位数版本在兜底人话转换中不被回溯拆坏 (旧正则得「第 1 版2」)
+  {
+    const out = humanizeMessage("已经生成版本 12, 可以打开看看");
+    check("F5-1 两位数版本人话转换完整", out.includes("第 12 版") && !out.includes("版2"), out);
+    const out2 = humanizeMessage("已经生成版本 3, 可以打开看看");
+    check("F5-1 一位数版本人话转换正常", out2.includes("第 3 版"), out2);
+  }
+  // F5-7: 扫描规则 id 有人话名, 未知规则不原样外露
+  {
+    check("F5-7 规则人话名", scanRuleWord("secret-assignment") === "疑似把密钥写进了代码"
+      && scanRuleWord("unknown-rule-x") === "需要注意的内容", scanRuleWord("secret-assignment"));
+  }
+}
+
 async function main(): Promise<void> {
   await sectionRunner();
   await sectionBusProbes();
@@ -1246,6 +1264,7 @@ async function main(): Promise<void> {
   await sectionProvider();
   await sectionSettingsAuth();
   await sectionHttp();
+  await sectionFrontendPure();
   await sectionDataPg();
   console.log(failures === 0 ? "\nREVIEW FABLE ALL GREEN" : `\nREVIEW FABLE FAILURES: ${failures}`);
   process.exit(failures === 0 ? 0 : 1);

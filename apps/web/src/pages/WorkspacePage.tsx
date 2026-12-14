@@ -12,7 +12,7 @@ const LEAD_SET: ReadonlySet<string> = new Set<string>(LEAD_AGENTS);
 import { api, ApiClientError } from "../lib/api.js";
 import {
   AGENTS, agentInfo, fieldTypeWord, humanizeEvent, humanizeMessage, previewStatusWord,
-  relativeTime, stageIndex, statusSentence, versionCheckWord, STAGES,
+  relativeTime, scanRuleWord, stageIndex, statusSentence, versionCheckWord, STAGES,
 } from "../lib/humanize.js";
 
 function CheckGlyph() {
@@ -69,6 +69,7 @@ export function WorkspacePage({
   const [device, setDevice] = useState<"desktop" | "tablet" | "mobile">("desktop");
   const [logs, setLogs] = useState<string[]>([]);
   const [publishBlocked, setPublishBlocked] = useState<{ versionNo: number; findings: ScanFindingDTO[] } | null>(null);
+  const [previewNonce, setPreviewNonce] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const lastSeq = useRef(0);
@@ -92,7 +93,19 @@ export function WorkspacePage({
   const prdArtifact = runDetail?.artifacts.find((a) => a.kind === "prd");
   const specArtifact = runDetail?.artifacts.find((a) => a.kind === "spec");
 
+  // refresh 串行化 + 尾随合并 (审查 F5-4): 旧实现每个事件发一次并发
+  // refresh 且无序号保护, 慢响应后到会把新状态覆回旧值。同一时刻只跑
+  // 一个, 期间的调用合并为尾随一次; 串行保证响应不乱序。
+  const refreshGate = useRef({ running: false, pending: false });
+  const publishBlockedRef = useRef<typeof publishBlocked>(null);
+  publishBlockedRef.current = publishBlocked;
   const refresh = useCallback(async () => {
+    const gate = refreshGate.current;
+    if (gate.running) {
+      gate.pending = true;
+      return;
+    }
+    gate.running = true;
     try {
       const [d, m, f] = await Promise.all([
         api.projectDetail(project.id),
@@ -102,7 +115,14 @@ export function WorkspacePage({
       setDetail(d);
       setMessages(m.items);
       setFiles(f.items);
-      const rid = d.activeRun?.id ?? runIdRef.current;
+      setError(null);
+      // 被拦版本已被新版本取代时, 拦截提示随之失效 (审查 F5-3):
+      // 否则用户会对着旧版本的发现点「仍然发布」, 发的却是新版本。
+      const blocked = publishBlockedRef.current;
+      if (blocked && d.latestVersionNo !== blocked.versionNo) setPublishBlocked(null);
+      // 回落定位 (审查 F5-6): 无活跃 run 时用服务端给出的最近 run,
+      // 已终结项目的计划卡/审批面重进可见, 不再只剩本地 ref。
+      const rid = d.activeRun?.id ?? d.lastRunId ?? runIdRef.current;
       if (rid) {
         const rd = await api.getRun(project.id, rid);
         runIdRef.current = rd.run.id;
@@ -110,6 +130,12 @@ export function WorkspacePage({
       }
     } catch (err) {
       setError(err instanceof ApiClientError ? err.message : "加载失败, 请刷新页面重试");
+    } finally {
+      gate.running = false;
+      if (gate.pending) {
+        gate.pending = false;
+        void refresh();
+      }
     }
   }, [project.id]);
 
@@ -119,19 +145,52 @@ export function WorkspacePage({
 
   // 实时进度: 数据事件按 seq 消费, 心跳帧不入列
   useEffect(() => {
-    const es = new EventSource(`/api/projects/${project.id}/events?after=${lastSeq.current}`);
+    let es: EventSource | null = null;
+    let retryTimer: ReturnType<typeof setTimeout> | null = null;
+    let disposed = false;
     const onEvent = (ev: MessageEvent) => {
       try {
         const env = JSON.parse(ev.data as string) as EventEnvelope;
         if (typeof env.seq === "number") {
           lastSeq.current = Math.max(lastSeq.current, env.seq);
-          setEvents((prev) => (prev.some((p) => p.seq === env.seq) ? prev : [...prev, env].slice(-120)));
+          setEvents((prev) => {
+            if (prev.some((p) => p.seq === env.seq)) return prev;
+            // 进度事件入列时同 stepKey 就地折叠 (审查 F5-5c): 旧实现先
+            // slice(-120) 再在渲染层折叠, 高频进度会把早期关键事件
+            // 挤出窗口; 入列折叠后窗口留给真正不同的事件。
+            const entry = humanizeEvent(env);
+            let base = prev;
+            if (entry?.progress && entry.stepKey) {
+              base = prev.filter((p) => {
+                const pe = humanizeEvent(p);
+                return !(pe?.progress && pe.stepKey === entry.stepKey);
+              });
+            }
+            return [...base, env].slice(-120);
+          });
           void refresh();
         }
       } catch { /* 非数据帧忽略 */ }
     };
-    for (const t of EVENT_TYPES) es.addEventListener(t, onEvent);
-    return () => es.close();
+    const connect = () => {
+      if (disposed) return;
+      es = new EventSource(`/api/projects/${project.id}/events?after=${lastSeq.current}`);
+      // 连接被服务端/代理彻底关闭时手动重连 (审查 F5-5b): 旧实现无
+      // onerror, CLOSED 后页面静默停更, 只剩定时刷新兜底且无人知晓。
+      es.onerror = () => {
+        if (es && es.readyState === EventSource.CLOSED && !disposed) {
+          es.close();
+          retryTimer = setTimeout(connect, 3_000);
+        }
+      };
+      for (const t of EVENT_TYPES) es.addEventListener(t, onEvent);
+    };
+    connect();
+    return () => {
+      disposed = true;
+      if (retryTimer) clearTimeout(retryTimer);
+      es?.close();
+    };
   }, [project.id, refresh]);
 
   // 进行中时定时刷新兜底
@@ -158,16 +217,27 @@ export function WorkspacePage({
     setMentionQuery(null);
   }
 
-  async function startRun(text: string, lead?: string) {
-    if (busy) return;
+  // 发起意图的 clientId (审查 F4-5/F5-10): 同一意图重试复用同一
+  // clientId, 服务端幂等据此去重; 成功后作废, 下一次提交是新意图。
+  const runIntentRef = useRef<{ key: string; clientId: string } | null>(null);
+
+  async function startRun(text: string, lead?: string): Promise<boolean> {
+    if (busy) return false;
     setBusy(true);
     setError(null);
+    const key = `${text}::${lead ?? ""}::${autoApprove ? 1 : 0}`;
+    if (runIntentRef.current?.key !== key) {
+      runIntentRef.current = { key, clientId: crypto.randomUUID() };
+    }
     try {
-      const { run } = await api.createRun(project.id, text, autoApprove, lead);
+      const { run } = await api.createRun(project.id, text, autoApprove, lead, runIntentRef.current.clientId);
+      runIntentRef.current = null;
       runIdRef.current = run.id;
       await refresh();
+      return true;
     } catch (err) {
       setError(err instanceof ApiClientError ? err.message : "没有开始成功, 请再试一次");
+      return false;
     } finally {
       setBusy(false);
     }
@@ -176,10 +246,14 @@ export function WorkspacePage({
   async function submitRequirement(e: React.FormEvent) {
     e.preventDefault();
     if (!requirement.trim()) return;
-    await startRun(requirement.trim(), chosenLead ?? undefined);
-    setRequirement("");
-    setChosenLead(null);
-    setMentionQuery(null);
+    // 生成没开始成功时保留输入 (审查 F5-8): 旧实现无条件清空, 用户
+    // 失败后要重打一遍需求。成功才清。
+    const ok = await startRun(requirement.trim(), chosenLead ?? undefined);
+    if (ok) {
+      setRequirement("");
+      setChosenLead(null);
+      setMentionQuery(null);
+    }
   }
 
   async function decide(decision: "approve" | "reject", target?: "prd" | "spec") {
@@ -197,6 +271,12 @@ export function WorkspacePage({
 
   async function answer(skip: boolean) {
     if (!activeRun) return;
+    // 空回答不等于跳过 (审查 F5-12): 旧实现把空文本折算为 null, 与
+    // 「跳过」同路提交, 用户误点即丢一轮澄清。空时在前端拦下点名。
+    if (!skip && !answerText.trim()) {
+      setError("先写下你的回答, 或者点「跳过这一步」");
+      return;
+    }
     setBusy(true);
     try {
       await api.answer(project.id, activeRun.id, skip ? null : answerText.trim() || null);
@@ -235,11 +315,14 @@ export function WorkspacePage({
     }
   }
 
-  async function publish(confirmAnyway: boolean) {
+  async function publish(confirmAnyway: boolean, versionNo?: number) {
     setBusy(true);
     setError(null);
     try {
-      const result = await api.publish(project.id, { confirmAnyway });
+      // 「仍然发布」必须绑定被拦截的那一版 (审查 F5-3): 旧实现不带
+      // versionNo, 服务端按当前最新版发布 — 拦截后又生成新版本时,
+      // 用户确认的是旧版的风险, 发布的却是没检查过的新版。
+      const result = await api.publish(project.id, { confirmAnyway, versionNo });
       if (result.status === "blocked") {
         setPublishBlocked({ versionNo: result.versionNo, findings: result.findings });
       } else {
@@ -263,7 +346,20 @@ export function WorkspacePage({
     }
   }
 
-  const curStage = stageIndex(status);
+  // 阶段刻度兜底 (审查 F5-13): failed/cancelled 时 stageIndex 为 -1,
+  // 刻度会全显「未开始」, 与实际进度矛盾; 用事件流见过的最大阶段兜底。
+  const maxStageSeen = useMemo(() => {
+    let m = -1;
+    for (const e of events) {
+      if (e.type === "run.status" || e.type === "run.completed") {
+        const s = stageIndex((e.data as { status?: string } | null)?.status ?? null);
+        if (s > m) m = s;
+      }
+    }
+    return m;
+  }, [events]);
+  const rawStage = stageIndex(status);
+  const curStage = rawStage >= 0 ? rawStage : maxStageSeen;
   const leadKey = activeRun?.leadAgent ?? null;
   const previewUrl = detail?.preview.url ?? null;
   const inClarify = status === "answering" && messages.some((m) => m.content.startsWith("澄清一下"));
@@ -562,13 +658,25 @@ export function WorkspacePage({
             <div className="device-frame" data-device={device}>
               <div className="device-notch" aria-hidden="true" />
               {previewUrl
-                ? <iframe key={`${detail?.latestVersionNo ?? 0}:${previewUrl}`} title="应用预览" src={previewUrl} />
+                ? <iframe key={`${detail?.latestVersionNo ?? 0}:${previewUrl}:${previewNonce}`} title="应用预览" src={previewUrl} />
                 : <div className="device-empty">做好后, 应用会出现在这里, 可以直接点着试用</div>}
             </div>
             <div className="row-gap preview-foot">
               <span className="small muted">现在的状态：{previewStatusWord(detail?.preview.status)}</span>
               {previewUrl && (
-                <button type="button" className="btn-text" onClick={() => void api.restartSandbox(project.id).then(() => refresh())}>
+                <button type="button" className="btn-text" onClick={() => {
+                  // 重启失败要留痕 (审查 F5-9): 旧实现无 catch, 失败时
+                  // 无提示且 iframe 不重挂, 用户以为已重启。成功后以
+                  // nonce 强制 iframe 重新挂载到新进程。
+                  void api.restartSandbox(project.id)
+                    .then(() => {
+                      setPreviewNonce((n) => n + 1);
+                      return refresh();
+                    })
+                    .catch((err: unknown) => {
+                      setError(err instanceof ApiClientError ? err.message : "预览没有重新打开, 请再试一次");
+                    });
+                }}>
                   重新打开预览
                 </button>
               )}
@@ -591,6 +699,12 @@ export function WorkspacePage({
                       : "（没有地址）"}
                     <span className="muted"> · {new Date(detail.publish.publishedAt).toLocaleString()}</span>
                   </p>
+                  {detail.latestVersionNo !== null && detail.latestVersionNo > detail.publish.versionNo && (
+                    <button type="button" className="primary" disabled={busy}
+                      onClick={() => void publish(false)}>
+                      发布第 {detail.latestVersionNo} 版
+                    </button>
+                  )}
                 </div>
               </div>
             ) : (
@@ -605,17 +719,20 @@ export function WorkspacePage({
             {publishBlocked && (
               <div className="publish-blocked" role="alert">
                 <p>发布前检查发现 {publishBlocked.findings.length} 处需要注意的地方, 先拦下了第 {publishBlocked.versionNo} 版的发布：</p>
-                <ul className="small mono findings">
+                <ul className="small findings">
                   {publishBlocked.findings.map((f, i) => (
-                    <li key={i}>{f.file} · {f.rule} · {f.snippet}</li>
+                    <li key={i}>
+                      {f.file} · {scanRuleWord(f.rule)}
+                      <span className="mono small muted"> · {f.snippet}</span>
+                    </li>
                   ))}
                 </ul>
                 <div className="row-gap">
                   <button type="button" className="btn-secondary" disabled={busy} onClick={() => void publish(false)}>
                     我已处理, 重新检查
                   </button>
-                  <button type="button" className="btn-text danger" disabled={busy} onClick={() => void publish(true)}>
-                    了解风险, 仍然发布
+                  <button type="button" className="btn-text danger" disabled={busy} onClick={() => void publish(true, publishBlocked.versionNo)}>
+                    了解风险, 仍然发布第 {publishBlocked.versionNo} 版
                   </button>
                 </div>
               </div>

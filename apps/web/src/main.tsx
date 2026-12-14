@@ -1,7 +1,7 @@
 import { StrictMode, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import type { MeDTO, ProjectSummaryDTO } from "@atoms/shared";
-import { api, setCsrf } from "./lib/api.js";
+import { api, ApiClientError, setCsrf } from "./lib/api.js";
 import { ProjectListPage } from "./pages/ProjectListPage.js";
 import { WorkspacePage } from "./pages/WorkspacePage.js";
 import "./styles/tokens.css";
@@ -24,7 +24,11 @@ function App() {
       let me: MeDTO;
       try {
         me = await api.me();
-      } catch {
+      } catch (err) {
+        // 只在确实未登录 (401) 时新建访客会话 (审查 F5-11): 旧实现对
+        // 任何失败 (网络抖动/服务端 500) 都新建 guest, 会悄悄换掉用户
+        // 身份且掩盖真实故障; 其余错误进错误视图如实呈现。
+        if (!(err instanceof ApiClientError && err.http === 401)) throw err;
         const g = await api.guest();
         setCsrf(g.csrfToken);
         me = await api.me();
