@@ -119,3 +119,29 @@ input {
 @media (prefers-reduced-motion: reduce) {
   * { animation: none !important; transition: none !important; }
 }
+
+/* P1 工作区接线 */
+.agent-group { display: flex; gap: var(--space-2); align-items: center; flex-wrap: wrap; margin: var(--space-3) 0; }
+.agent-chip { display: inline-flex; gap: 6px; align-items: center; padding: 2px 8px 2px 2px; border: 1px solid var(--outline-variant); border-radius: 999px; }
+.agent-chip .avatar { width: 22px; height: 22px; border-radius: 50%; background: var(--surface-muted); display: inline-flex; align-items: center; justify-content: center; font-size: 12px; }
+.agent-chip.lead { border-color: var(--warning); }
+.agent-chip.lead .avatar { background: var(--warning); color: var(--ink); }
+.stage-scale li.done { color: var(--muted); }
+.msg-list { display: flex; flex-direction: column; gap: var(--space-2); margin-bottom: var(--space-3); }
+.msg p { margin: 2px 0 0; }
+.req-form { display: flex; flex-direction: column; gap: var(--space-2); }
+.row-gap { display: flex; gap: var(--space-2); align-items: center; flex-wrap: wrap; }
+.example-row { display: flex; gap: 6px; flex-wrap: wrap; margin-top: var(--space-2); }
+.example-row .chip { font-size: 12px; padding: 2px 8px; border-radius: 999px; }
+.file-list { list-style: none; padding: 0; margin: var(--space-2) 0; }
+.clarify-box { border: 1px solid var(--warning); padding: var(--space-3); margin-bottom: var(--space-3); display: flex; flex-direction: column; gap: var(--space-2); }
+.plan-panel section { margin-bottom: var(--space-3); }
+.plan-panel h3 { font-size: var(--text-h2); margin: 0 0 4px; }
+.timeline { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 4px; }
+.ws-preview-frame iframe { width: 100%; height: 480px; border: 1px solid var(--outline-variant); background: #fff; }
+.ws-preview-frame[data-device="tablet"] iframe { width: 768px; max-width: 100%; }
+.ws-preview-frame[data-device="mobile"] iframe { width: 375px; max-width: 100%; }
+.console-box { white-space: pre-wrap; word-break: break-all; background: var(--surface-muted); padding: var(--space-3); max-height: 480px; overflow: auto; }
+.version-card dl { display: grid; grid-template-columns: 72px 1fr; gap: 4px 8px; }
+.version-card dt { color: var(--muted); }
+.version-card dd { margin: 0; }

@@ -1,4 +1,7 @@
-import type { MeDTO, ProjectSummaryDTO, UserDTO } from "@atoms/shared";
+import type {
+  ApprovalDTO, ArtifactDTO, FileDTO, MeDTO, MessageDTO, ProjectDetailDTO,
+  ProjectSummaryDTO, RunDTO, UserDTO,
+} from "@atoms/shared";
 
 // 平台 API 客户端: 会话靠 Cookie (credentials: include), 写操作带 X-Atoms-CSRF。
 let csrfToken: string | null = null;
@@ -53,4 +56,46 @@ export const api = {
       clientId: crypto.randomUUID(),
       name,
     }),
+  projectDetail: (id: string) => call<ProjectDetailDTO>("GET", `/api/projects/${id}/detail`),
+  projectMessages: (id: string) => call<{ items: MessageDTO[] }>("GET", `/api/projects/${id}/messages`),
+  createRun: (id: string, requirement: string, autoApprove: boolean) =>
+    call<{ run: RunDTO }>("POST", `/api/projects/${id}/runs`, {
+      clientId: crypto.randomUUID(),
+      requirement,
+      autoApprove,
+    }),
+  getRun: (id: string, runId: string) =>
+    call<{ run: RunDTO; artifacts: ArtifactDTO[]; approvals: ApprovalDTO[] }>(
+      "GET", `/api/projects/${id}/runs/${runId}`,
+    ),
+  decide: (id: string, runId: string, approvalId: string, decision: "approve" | "reject", target?: "prd" | "spec") =>
+    call<{ approval: ApprovalDTO }>("POST", `/api/projects/${id}/runs/${runId}/approvals/${approvalId}`, {
+      decision,
+      target,
+    }),
+  answer: (id: string, runId: string, text: string | null) =>
+    call<{ run: RunDTO }>("POST", `/api/projects/${id}/runs/${runId}/answer`, {
+      text: text ?? undefined,
+      skip: text === null,
+    }),
+  stopRun: (id: string, runId: string) =>
+    call<{ run: RunDTO }>("POST", `/api/projects/${id}/runs/${runId}/stop`),
+  restartSandbox: (id: string) =>
+    call<{ preview: { status: string; url: string; port: number } }>("POST", `/api/projects/${id}/sandbox/restart`),
+  sandboxLogs: (id: string) => call<{ lines: string[] }>("GET", `/api/projects/${id}/sandbox/logs`),
+  listFiles: (id: string) => call<{ items: FileDTO[] }>("GET", `/api/projects/${id}/files`),
+  uploadFile: async (id: string, file: File): Promise<{ file: FileDTO }> => {
+    const form = new FormData();
+    form.append("file", file);
+    const headers: Record<string, string> = {};
+    if (csrfToken) headers["x-atoms-csrf"] = csrfToken;
+    const res = await fetch(`/api/projects/${id}/files`, {
+      method: "POST", headers, credentials: "include", body: form,
+    });
+    const json = (await res.json()) as { data?: { file: FileDTO } } & ApiErrorBody;
+    if (!res.ok) {
+      throw new ApiClientError(json.error?.code ?? "INTERNAL", json.error?.message ?? res.statusText, res.status);
+    }
+    return json.data as { file: FileDTO };
+  },
 };
