@@ -1,4 +1,4 @@
-import type { CreateProjectInput, ProjectSummaryDTO } from "@atoms/shared";
+import { AppError, type CreateProjectInput, type ProjectSummaryDTO } from "@atoms/shared";
 import type { Settings } from "../config/settings.js";
 import type { ProjectsRepo } from "../db/repositories/projects.repo.js";
 import { encryptSecret, randomHex } from "../lib/crypto.js";
@@ -24,6 +24,13 @@ export class ProjectsService {
       dbRole: `p_${id}`,
       dbPasswordEnc: encryptSecret(this.settings.storage.masterKey, dbPassword),
     });
+  }
+
+  /** 归属校验单点: 不存在与非本人项目统一 404, 不泄露存在性。 */
+  async getOwned(ownerId: string, id: string): Promise<ProjectSummaryDTO> {
+    const project = await this.projects.findOwned(ownerId, id);
+    if (!project) throw new AppError("NOT_FOUND", "项目不存在");
+    return project;
   }
 
   async list(ownerId: string): Promise<ProjectSummaryDTO[]> {

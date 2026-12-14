@@ -9,6 +9,7 @@ import type { SandboxesRepo } from "../db/repositories/sandboxes.repo.js";
 
 /** 沙箱驱动端口 (定案 4.2 SandboxDriverPort): 本批实现为子进程形态, Docker 实现 P2 同端口替换。 */
 export interface SandboxDriverPort {
+  workdirFor(projectId: string): string;
   writeAppFiles(projectId: string, files: { path: string; content: string }[]): Promise<string>;
   start(projectId: string, opts: { appToken: string; platformInternalUrl: string }): Promise<{ port: number; previewUrl: string; workdir: string }>;
   stop(projectId: string): Promise<void>;

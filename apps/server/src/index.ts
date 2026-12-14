@@ -6,6 +6,14 @@ import { createPool } from "./db/pool.js";
 import { UsersRepo } from "./db/repositories/users.repo.js";
 import { SessionsRepo } from "./db/repositories/sessions.repo.js";
 import { ProjectsRepo } from "./db/repositories/projects.repo.js";
+import { RunsRepo } from "./db/repositories/runs.repo.js";
+import { EventsRepo } from "./db/repositories/events.repo.js";
+import { SandboxesRepo } from "./db/repositories/sandboxes.repo.js";
+import { AppDataRepo } from "./db/repositories/appdata.repo.js";
+import { InProcEventBus } from "./events/bus.js";
+import { createProvider } from "./agents/providers.js";
+import { SubprocessSandboxDriver } from "./sandbox/sandbox.service.js";
+import { RunnerService } from "./services/runner.service.js";
 import { Argon2Hasher } from "./lib/password.js";
 import { AuthService } from "./services/auth.service.js";
 import { ProjectsService } from "./services/projects.service.js";
@@ -21,7 +29,28 @@ const projectsRepo = new ProjectsRepo(db);
 const auth = new AuthService(usersRepo, sessionsRepo, projectsRepo, new Argon2Hasher(), settings);
 const projects = new ProjectsService(projectsRepo, settings);
 
-const app = createApp({ settings, db, auth, projects });
+const runsRepo = new RunsRepo(db);
+const eventsRepo = new EventsRepo(db);
+const sandboxesRepo = new SandboxesRepo(db);
+const appDataRepo = new AppDataRepo(db);
+const bus = new InProcEventBus();
+const sandboxDriver = new SubprocessSandboxDriver(settings, sandboxesRepo);
+const runner = new RunnerService({
+  settings,
+  runs: runsRepo,
+  events: eventsRepo,
+  bus,
+  appData: appDataRepo,
+  provider: createProvider(settings),
+  sandbox: sandboxDriver,
+});
+runner.startSweeper();
+
+const app = createApp({
+  settings, db, auth, projects,
+  runs: runsRepo, events: eventsRepo, bus, appData: appDataRepo,
+  sandboxesRepo, sandboxes: sandboxDriver, runner,
+});
 
 serve({ fetch: app.fetch, hostname: settings.server.host, port: settings.server.port }, (info) => {
   console.log(`atoms-server listening on http://${info.address}:${info.port}`);

@@ -8,12 +8,27 @@ import type { ProjectsService } from "../services/projects.service.js";
 import { checkDb, type Db } from "../db/pool.js";
 import { authRoutes } from "./routes/auth.routes.js";
 import { projectRoutes } from "./routes/projects.routes.js";
+import { runRoutes, internalRoutes } from "./routes/runs.routes.js";
+import type { RunsRepo } from "../db/repositories/runs.repo.js";
+import type { EventsRepo } from "../db/repositories/events.repo.js";
+import type { SandboxesRepo } from "../db/repositories/sandboxes.repo.js";
+import type { AppDataRepo } from "../db/repositories/appdata.repo.js";
+import type { EventBusPort } from "../events/bus.js";
+import type { RunnerService } from "../services/runner.service.js";
+import type { SandboxDriverPort } from "../sandbox/sandbox.service.js";
 
 export interface AppDeps {
   settings: Settings;
   db: Db;
   auth: AuthService;
   projects: ProjectsService;
+  runs: RunsRepo;
+  events: EventsRepo;
+  bus: EventBusPort;
+  appData: AppDataRepo;
+  sandboxesRepo: SandboxesRepo;
+  sandboxes: SandboxDriverPort;
+  runner: RunnerService;
 }
 
 export interface AppEnv {
@@ -70,6 +85,8 @@ export function createApp(deps: AppDeps) {
 
   app.route("/api/auth", authRoutes(deps));
   app.route("/api", projectRoutes(deps));
+  app.route("/api", runRoutes(deps));
+  app.route("/internal", internalRoutes(deps));
 
   app.onError((e, c) => {
     const requestId = c.get("requestId") ?? "unknown";

@@ -47,6 +47,22 @@ export class ProjectsRepo {
     return toDTO(rows[0]!);
   }
 
+  async getById(id: string): Promise<ProjectSummaryDTO | null> {
+    const { rows } = await this.db.query<ProjectRow>(
+      "select * from projects where id = $1 and deleted_at is null",
+      [id],
+    );
+    return rows[0] ? toDTO(rows[0]) : null;
+  }
+
+  async findOwned(ownerId: string, id: string): Promise<ProjectSummaryDTO | null> {
+    const { rows } = await this.db.query<ProjectRow>(
+      "select * from projects where id = $1 and owner_id = $2 and deleted_at is null",
+      [id, ownerId],
+    );
+    return rows[0] ? toDTO(rows[0]) : null;
+  }
+
   async listByOwner(ownerId: string, limit = 50): Promise<ProjectSummaryDTO[]> {
     const { rows } = await this.db.query<ProjectRow>(
       `select * from projects where owner_id = $1 and deleted_at is null

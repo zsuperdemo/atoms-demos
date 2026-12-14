@@ -105,6 +105,11 @@ export class RunsRepo {
     );
   }
 
+  /** 收回名额: 若已有其他活跃 run 占名额, 唯一索引抛 23505, 调用方按 SLOT_LOST 处置。 */
+  async markSlotAcquired(id: string): Promise<void> {
+    await this.db.query("update runs set slot_released = false where id = $1", [id]);
+  }
+
   async markSlotReleased(id: string): Promise<void> {
     await this.db.query("update runs set slot_released = true where id = $1", [id]);
   }
