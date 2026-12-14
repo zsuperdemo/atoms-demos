@@ -197,8 +197,13 @@ export class RunsRepo {
   }
 
   async listMessages(projectId: string, limit = 200): Promise<MessageDTO[]> {
+    // 审查 F2-3: 取最新 limit 条再正序返回 — 旧实现 asc+limit 在消息数
+    // 超过上限后永远只返回最早一批, 最新对话从详情面消失。
     const { rows } = await this.db.query<MessageRow>(
-      "select * from messages where project_id = $1 order by created_at asc limit $2",
+      `select * from (
+         select * from messages where project_id = $1
+          order by created_at desc, id desc limit $2
+       ) recent order by created_at asc, id asc`,
       [projectId, limit],
     );
     return rows.map(toMessageDTO);
@@ -211,14 +216,24 @@ export class RunsRepo {
     kind: ArtifactDTO["kind"];
     content: unknown;
   }): Promise<ArtifactDTO> {
-    const { rows } = await this.db.query<ArtifactRow>(
-      `insert into artifacts (project_id, run_id, kind, version, content)
-       select $1, $2, $3, coalesce(max(version), 0) + 1, $4::jsonb
-         from artifacts where project_id = $1 and kind = $3
-       returning *`,
-      [input.projectId, input.runId, input.kind, JSON.stringify(input.content)],
-    );
-    return toArtifactDTO(rows[0]!);
+    // max+1 竞态 (审查 F2-7): 与 createVersion 同口径, 23505 有界重试。
+    let lastErr: unknown;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        const { rows } = await this.db.query<ArtifactRow>(
+          `insert into artifacts (project_id, run_id, kind, version, content)
+           select $1, $2, $3, coalesce(max(version), 0) + 1, $4::jsonb
+             from artifacts where project_id = $1 and kind = $3
+           returning *`,
+          [input.projectId, input.runId, input.kind, JSON.stringify(input.content)],
+        );
+        return toArtifactDTO(rows[0]!);
+      } catch (e) {
+        if ((e as { code?: string })?.code !== "23505") throw e;
+        lastErr = e;
+      }
+    }
+    throw lastErr instanceof Error ? lastErr : new Error(String(lastErr));
   }
 
   async listArtifacts(runId: string): Promise<ArtifactDTO[]> {

@@ -25,18 +25,28 @@ function assertIdent(name: string, what: string): string {
   return name;
 }
 
-/** 值规范化 (B4): 按 Spec 字段类型把外部输入收敛为入库规范形, 非法即 422。 */
+/** 值规范化 (B4): 按 Spec 字段类型把外部输入收敛为入库规范形, 非法即 422。
+ * 审查 F2-9: 空白串不许被 Number() 静默收敛为 0; integer 须落 int4 范围;
+ * boolean 只认明确真值/假值, 其余报错不静默变 false; date 须为真实日历
+ * 日期 (仅格式合法的 2026-02-30 会被 PG 拒为 500); text 剥除 NUL 字节
+ * (PG text 不接受 \0, 原样入库同样变 500)。 */
 function coerce(field: Field, value: unknown): unknown {
+  if (typeof value === "string" && value.trim() === "") value = "";
   if (value === undefined || value === null || value === "") {
     if (field.required) throw new AppError("VALIDATION_FAILED", `字段 ${field.label} 必填`);
     return null;
   }
   switch (field.type) {
     case "text":
-      return String(value).slice(0, 2000);
+      return String(value).replace(/\0/g, "").slice(0, 2000);
     case "integer": {
+      if (typeof value === "string" && !/^-?\d+$/.test(value.trim())) {
+        throw new AppError("VALIDATION_FAILED", `字段 ${field.label} 须为整数`);
+      }
       const n = Number(value);
-      if (!Number.isInteger(n)) throw new AppError("VALIDATION_FAILED", `字段 ${field.label} 须为整数`);
+      if (!Number.isInteger(n) || n < -2_147_483_648 || n > 2_147_483_647) {
+        throw new AppError("VALIDATION_FAILED", `字段 ${field.label} 须为整数 (int4 范围)`);
+      }
       return n;
     }
     case "decimal": {
@@ -44,11 +54,19 @@ function coerce(field: Field, value: unknown): unknown {
       if (!Number.isFinite(n)) throw new AppError("VALIDATION_FAILED", `字段 ${field.label} 须为数字`);
       return n;
     }
-    case "boolean":
-      return value === true || value === "true" || value === 1;
+    case "boolean": {
+      if (value === true || value === "true" || value === 1) return true;
+      if (value === false || value === "false" || value === 0) return false;
+      throw new AppError("VALIDATION_FAILED", `字段 ${field.label} 须为布尔值`);
+    }
     case "date": {
       const s = String(value);
       if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) throw new AppError("VALIDATION_FAILED", `字段 ${field.label} 须为 YYYY-MM-DD`);
+      const [y, m, d] = s.split("-").map(Number) as [number, number, number];
+      const dt = new Date(Date.UTC(y, m - 1, d));
+      if (dt.getUTCFullYear() !== y || dt.getUTCMonth() !== m - 1 || dt.getUTCDate() !== d) {
+        throw new AppError("VALIDATION_FAILED", `字段 ${field.label} 不是真实日历日期`);
+      }
       return s;
     }
   }
@@ -96,16 +114,27 @@ export class AppDataRepo {
     source?: "agent" | "restore";
     anchorMessageId?: string | null;
   }): Promise<number> {
-    const { rows } = await this.db.query<{ no: number }>(
-      `insert into versions (project_id, no, commit_sha, migration_no, run_id, source, summary, branch, test_result, preview_url, anchor_message_id)
-       select $1, coalesce(max(no), 0) + 1, $2, $3, $4, $9, $5, $6, $7::jsonb, $8, $10
-         from versions where project_id = $1
-       returning no`,
-      [input.projectId, input.commitSha, input.migrationNo, input.runId, input.summary,
-       input.branch, JSON.stringify(input.testResult), input.previewUrl,
-       input.source ?? "agent", input.anchorMessageId ?? null],
-    );
-    return rows[0]!.no;
+    // max+1 竞态 (审查 F2-7): 并发插入可同算出同一 no 撞唯一约束 —
+    // 23505 时重算重试 (有界 3 次), 不把瞬时竞争暴露为 500。
+    let lastErr: unknown;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        const { rows } = await this.db.query<{ no: number }>(
+          `insert into versions (project_id, no, commit_sha, migration_no, run_id, source, summary, branch, test_result, preview_url, anchor_message_id)
+           select $1, coalesce(max(no), 0) + 1, $2, $3, $4, $9, $5, $6, $7::jsonb, $8, $10
+             from versions where project_id = $1
+           returning no`,
+          [input.projectId, input.commitSha, input.migrationNo, input.runId, input.summary,
+           input.branch, JSON.stringify(input.testResult), input.previewUrl,
+           input.source ?? "agent", input.anchorMessageId ?? null],
+        );
+        return rows[0]!.no;
+      } catch (e) {
+        if ((e as { code?: string })?.code !== "23505") throw e;
+        lastErr = e;
+      }
+    }
+    throw lastErr instanceof Error ? lastErr : new Error(String(lastErr));
   }
 
   async setVersionAnchor(projectId: string, no: number, messageId: string): Promise<void> {
@@ -151,15 +180,30 @@ export class AppDataRepo {
   }
 
   async publishVersion(projectId: string, versionNo: number, url: string | null): Promise<void> {
-    await this.db.query(
-      "update deployments set status = 'superseded' where project_id = $1 and status = 'live'",
-      [projectId],
-    );
-    await this.db.query(
-      `insert into deployments (project_id, version_no, status, url, live_at)
-       values ($1, $2, 'live', $3, now())`,
-      [projectId, versionNo, url],
-    );
+    // 显式事务 (审查 F2-2): 旧实现两条独立语句无事务 — 中途失败会留下
+    // 「旧 live 已 superseded、新 live 未插入」的无 live 空窗, 违反
+    // one_live 不变量。注: 单语句 CTE 形态不可用 — 同语句内 INSERT 的
+    // 部分唯一索引检查看不到 CTE UPDATE 的效果, 会误撞 deployments_one_live
+    // (H4 实测), 故用专用连接的显式事务。
+    const client = await this.db.connect();
+    try {
+      await client.query("begin");
+      await client.query(
+        "update deployments set status = 'superseded' where project_id = $1 and status = 'live'",
+        [projectId],
+      );
+      await client.query(
+        `insert into deployments (project_id, version_no, status, url, live_at)
+         values ($1, $2, 'live', $3, now())`,
+        [projectId, versionNo, url],
+      );
+      await client.query("commit");
+    } catch (e) {
+      await client.query("rollback").catch(() => undefined);
+      throw e;
+    } finally {
+      client.release();
+    }
   }
 
   async recordSecurityScan(input: {
@@ -200,12 +244,17 @@ export class AppDataRepo {
     return `${appSchemaName(projectId)}.${assertIdent(entity.table, "表名")}`;
   }
 
-  private presentFields(entity: Entity, data: Record<string, unknown>): { cols: string[]; vals: unknown[] } {
+  private presentFields(
+    entity: Entity, data: Record<string, unknown>, partial = false,
+  ): { cols: string[]; vals: unknown[] } {
     const cols: string[] = [];
     const vals: unknown[] = [];
     for (const f of entity.fields) {
       if (f.name === "id" || f.name === "created_at" || f.name === "updated_at") continue;
-      if (!(f.name in data) && !f.required) continue;
+      // 部分更新 (审查 F2-1): 未提交的字段一律不进 SET 子句 — 旧实现给
+      // updateRow 喂全字段名对象, 未提交的可选字段被写成 NULL、必填字段
+      // 误报必填, 部分更新实际是整行覆写。
+      if (!(f.name in data) && (partial || !f.required)) continue;
       cols.push(assertIdent(f.name, "字段名"));
       vals.push(coerce(f, data[f.name]));
     }
@@ -236,7 +285,7 @@ export class AppDataRepo {
     id: number,
     data: Record<string, unknown>,
   ): Promise<Record<string, unknown> | null> {
-    const { cols, vals } = this.presentFields(entity, { ...Object.fromEntries(entity.fields.map((f) => [f.name, data[f.name]])) });
+    const { cols, vals } = this.presentFields(entity, data, true);
     if (cols.length === 0) throw new AppError("VALIDATION_FAILED", "没有可更新的字段");
     const sets = cols.map((c, i) => `${c} = $${i + 1}`).join(", ");
     const { rows } = await this.db.query(

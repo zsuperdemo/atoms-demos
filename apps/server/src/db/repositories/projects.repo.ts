@@ -39,12 +39,22 @@ export class ProjectsRepo {
     dbRole: string;
     dbPasswordEnc: Buffer;
   }): Promise<ProjectSummaryDTO> {
-    const { rows } = await this.db.query<ProjectRow>(
-      `insert into projects (id, owner_id, name, template_id, client_id, db_role, db_password_enc)
-       values ($1, $2, $3, $4, $5, $6, $7) returning *`,
-      [input.id, input.ownerId, input.name, input.templateId, input.clientId, input.dbRole, input.dbPasswordEnc],
-    );
-    return toDTO(rows[0]!);
+    try {
+      const { rows } = await this.db.query<ProjectRow>(
+        `insert into projects (id, owner_id, name, template_id, client_id, db_role, db_password_enc)
+         values ($1, $2, $3, $4, $5, $6, $7) returning *`,
+        [input.id, input.ownerId, input.name, input.templateId, input.clientId, input.dbRole, input.dbPasswordEnc],
+      );
+      return toDTO(rows[0]!);
+    } catch (e) {
+      // 并发幂等 (审查 F2-4): 同 (owner, clientId) 并发创建时后到者撞
+      // 唯一约束 — 幂等语义下回读先到者的行返回, 不暴露 500。
+      if ((e as { code?: string })?.code === "23505") {
+        const existing = await this.findByClientId(input.ownerId, input.clientId);
+        if (existing) return existing;
+      }
+      throw e;
+    }
   }
 
   async getById(id: string): Promise<ProjectSummaryDTO | null> {
@@ -73,9 +83,13 @@ export class ProjectsRepo {
   }
 
   async countActiveRuns(ownerId: string): Promise<number> {
+    // 审查 F2-5: 名额已释放 (slot_released) 的停泊 run 不占活跃额度;
+    // 软删项目的 run 同样不计 — 旧口径使超时释放后的用户被自己的
+    // 遗留 run 永久占额。
     const { rows } = await this.db.query<{ n: string }>(
       `select count(*)::text as n from runs r join projects p on p.id = r.project_id
-       where p.owner_id = $1
+       where p.owner_id = $1 and p.deleted_at is null
+         and not r.slot_released
          and r.status not in ('succeeded','succeeded_with_issues','failed','cancelled')`,
       [ownerId],
     );

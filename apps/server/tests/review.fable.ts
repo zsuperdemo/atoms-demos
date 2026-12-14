@@ -19,6 +19,16 @@ import { gitCheckoutPaths, gitCommitAll } from "../src/services/runner/git.js";
 import { SubprocessSandboxDriver } from "../src/sandbox/sandbox.service.js";
 import { InProcEventBus } from "../src/events/bus.js";
 import { probeSmoke } from "../src/services/qa-probes.js";
+import { existsSync, readdirSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import pg from "pg";
+import { createPool } from "../src/db/pool.js";
+import { runMigrations } from "../src/db/migrate.js";
+import { RunsRepo } from "../src/db/repositories/runs.repo.js";
+import { ProjectsRepo } from "../src/db/repositories/projects.repo.js";
+import { AppDataRepo } from "../src/db/repositories/appdata.repo.js";
+import { EventsRepo } from "../src/db/repositories/events.repo.js";
+import { runCodegen } from "../src/codegen/codegen.js";
 import { DeterministicQaJudge } from "../src/agents/qa.js";
 import { loadSettings } from "../src/config/settings.js";
 
@@ -686,10 +696,192 @@ async function sectionBusProbes(): Promise<void> {
   }
 }
 
+// ---------- H4 数据面 (真实 PG, 手工集群, 沿 integration 路线) ----------
+function pgBinDirReview(): string {
+  const optBin = "/opt/atoms-pg/native/bin";
+  if (existsSync(path.join(optBin, "initdb"))) return optBin;
+  const pnpmDir = path.resolve(process.cwd(), "../../node_modules/.pnpm");
+  for (const entry of readdirSync(pnpmDir)) {
+    if (entry.startsWith("@embedded-postgres+linux-x64@")) {
+      const bin = path.join(pnpmDir, entry, "node_modules/@embedded-postgres/linux-x64/native/bin");
+      if (existsSync(path.join(bin, "initdb"))) return bin;
+    }
+  }
+  throw new Error("embedded-postgres PG binaries not found");
+}
+
+async function sectionDataPg(): Promise<void> {
+  console.log("== H4 数据面 (真实 PG) ==");
+  const PG_PORT = 55451;
+  const dataDir = "/tmp/atoms-pgdata-review";
+  const bin = pgBinDirReview();
+  const asPg = (b: string, args: string[]) =>
+    execFileP("runuser", ["-u", "atomspg", "--", b, ...args], { env: { ...process.env, LC_ALL: "C" } });
+  await execFileP("rm", ["-rf", dataDir]);
+  await execFileP("mkdir", ["-p", dataDir]);
+  await execFileP("chown", ["-R", "atomspg:atomspg", dataDir]);
+  await asPg(path.join(bin, "initdb"), ["-D", dataDir, "-U", "postgres", "--auth=trust", "--no-instructions"]);
+  await asPg(path.join(bin, "pg_ctl"), ["-D", dataDir, "-o", `-p ${PG_PORT} -k /tmp -h 127.0.0.1`, "-l", path.join(dataDir, "pg.log"), "start"]);
+  const admin = new pg.Client({ connectionString: `postgres://postgres@127.0.0.1:${PG_PORT}/postgres` });
+  await admin.connect();
+  await admin.query("create database atoms_review");
+  await admin.end();
+  const db = createPool(`postgres://postgres@127.0.0.1:${PG_PORT}/atoms_review`);
+  try {
+    // F2-8: 并发迁移不互撞 (advisory lock 串行化), 两路都正常完成
+    const [a1, a2] = await Promise.all([runMigrations(db), runMigrations(db)]);
+    check("F2-8 并发迁移串行完成且只应用一次", a1.length + a2.length === a1.length || a2.length === 0 || a1.length === 0,
+      `a1=${a1.length} a2=${a2.length}`);
+    check("F2-8 迁移已应用", (a1.length + a2.length) >= 6, `total=${a1.length + a2.length}`);
+
+    const { rows: urows } = await db.query<{ id: string }>(
+      "insert into users (name, role) values ('review', 'user') returning id");
+    const ownerId = urows[0]!.id;
+    const projects = new ProjectsRepo(db);
+    const runs = new RunsRepo(db);
+    const appData = new AppDataRepo(db);
+    const events = new EventsRepo(db);
+    const mkProject = async (id: string, clientId: string) => projects.create({
+      id, ownerId, name: id, templateId: null, clientId,
+      dbRole: `role_${id}`, dbPasswordEnc: Buffer.from("x"),
+    });
+    await mkProject("revp0001", randomUUID());
+
+    // 终态吸收 (F1-1 的 DB 面): succeeded 后再写 failed 不生效
+    {
+      const run = await runs.create({ projectId: "revp0001", kind: "create", requirement: "r", clientId: randomUUID(), budgetCny: 1 });
+      await runs.setStatus(run.id, "succeeded");
+      await runs.setStatus(run.id, "failed");
+      const after = await runs.get(run.id);
+      check("DB setStatus 终态吸收: succeeded 不被改写", after?.status === "succeeded", `status=${after?.status}`);
+    }
+    // F2-3: listMessages 返回最新 200 条
+    {
+      const run = await runs.create({ projectId: "revp0001", kind: "create", requirement: "r", clientId: randomUUID(), budgetCny: 1 });
+      for (let i = 0; i < 205; i++) {
+        await runs.appendMessage({ projectId: "revp0001", runId: run.id, role: "user", agent: null, content: `m-${i}` });
+      }
+      const msgs = await runs.listMessages("revp0001");
+      check("F2-3 listMessages 上限 200 且含最新消息",
+        msgs.length === 200 && msgs[msgs.length - 1]?.content === "m-204" && msgs[0]?.content === "m-5",
+        `len=${msgs.length} first=${msgs[0]?.content} last=${msgs[msgs.length - 1]?.content}`);
+      await runs.setStatus(run.id, "cancelled"); // 收尾: 不给后续计数断言留活跃 run
+    }
+    // F2-4: 同 clientId 并发/重复创建回读既有项目
+    {
+      const cid = randomUUID();
+      const p1 = await mkProject("revp0002", cid);
+      const p2 = await projects.create({
+        id: "revp0003", ownerId, name: "dup", templateId: null, clientId: cid,
+        dbRole: "role_revp0003", dbPasswordEnc: Buffer.from("x"),
+      }).catch((e: unknown) => e);
+      check("F2-4 重复 clientId 创建返回既有项目而非 23505",
+        !(p2 instanceof Error) && (p2 as { id: string }).id === p1.id,
+        p2 instanceof Error ? String(p2) : `id=${(p2 as { id: string }).id}`);
+    }
+    // F2-5: countActiveRuns 排除 slot_released 与软删项目 (直插行绕开
+    // runs.create 的单活跃守卫, 只验计数口径本身)
+    {
+      await mkProject("revp0005", randomUUID());
+      await mkProject("revp0006", randomUUID());
+      const ins = (pid: string, status: string, released: boolean) => db.query(
+        `insert into runs (project_id, kind, status, requirement, client_id, budget_cny, slot_released)
+         values ($1, 'create', $2, 'r', gen_random_uuid(), 1, $3)`, [pid, status, released]);
+      await ins("revp0005", "building", false);
+      await ins("revp0005", "awaiting_prd", true);
+      await ins("revp0006", "building", false);
+      await db.query("update projects set deleted_at = now() where id = 'revp0006'");
+      const n = await projects.countActiveRuns(ownerId);
+      check("F2-5 活跃计数只计未释放、未删项目的非终态 run (期望 1)",
+        n === 1, `n=${n}`);
+    }
+    // F2-7: createVersion 并发不撞号
+    {
+      const nos = await Promise.all([1, 2, 3, 4, 5].map((i) => appData.createVersion({
+        projectId: "revp0001", commitSha: `sha${i}`, migrationNo: 1, runId: null,
+        summary: `v${i}`, branch: null, testResult: null, previewUrl: null,
+      })));
+      check("F2-7 并发 createVersion 号互不相同", new Set(nos).size === 5, JSON.stringify(nos));
+    }
+    // F2-2: publishVersion 后恒只有一个 live
+    {
+      await appData.publishVersion("revp0001", 1, "http://x/1");
+      await appData.publishVersion("revp0001", 2, "http://x/2");
+      const live = await appData.latestLiveDeployment("revp0001");
+      const { rows } = await db.query<{ n: string }>(
+        "select count(*)::text as n from deployments where project_id = 'revp0001' and status = 'live'");
+      check("F2-2 发布后 live 恒为一条且为最新版", live?.versionNo === 2 && rows[0]?.n === "1",
+        `live=${live?.versionNo} count=${rows[0]?.n}`);
+    }
+    // F2-1/F2-9: 实体行部分更新与 coerce 边界
+    {
+      const specAll = specSchema.parse({
+        version: 1,
+        core: {
+          appName: "全字段", entity: {
+            name: "item", label: "条目", table: "items", fields: [
+              { name: "title", label: "标题", type: "text", required: true },
+              { name: "count", label: "数量", type: "integer", required: false },
+              { name: "done", label: "完成", type: "boolean", required: false },
+              { name: "day", label: "日期", type: "date", required: false },
+            ],
+          },
+          endpoints: [{ method: "GET", path: "/api/items", purpose: "列表" }],
+          pages: [{ path: "/", purpose: "主页" }],
+          design: { primaryColor: "#333333", density: "comfortable" },
+        },
+        filePlan: [{ path: "web/index.html", generator: "alex", dependency: "narrow", purpose: "页面" }],
+        deps: { packages: [] },
+      });
+      await appData.applySchemaSql(runCodegen("revp0001", specAll).schemaSql);
+      const entity = specAll.core.entity;
+      const row = await appData.insertRow("revp0001", entity, { title: "原始", count: 1, done: false, day: "2026-01-01" });
+      const updated = await appData.updateRow("revp0001", entity, Number(row["id"]), { count: 9 });
+      check("F2-1 部分更新不冲掉未提交字段",
+        updated?.["title"] === "原始" && Number(updated?.["count"]) === 9 && updated?.["day"] !== null,
+        JSON.stringify(updated));
+      // 空白串对可选数值字段按「未填」归一为 null, 不许静默变 0 (F2-9 原缺陷形态)
+      const blank = await appData.insertRow("revp0001", entity, { title: "空白", count: " " });
+      check("F2-9 integer 空白串归一为 null 而非 0", blank["count"] === null, JSON.stringify(blank["count"]));
+      const rejects: [string, Record<string, unknown>][] = [
+        ["integer 超 int4", { title: "x", count: 2_147_483_648 }],
+        ["boolean 非法值", { title: "x", done: "yes" }],
+        ["date 非真实日期", { title: "x", day: "2026-02-30" }],
+      ];
+      for (const [name, data] of rejects) {
+        let code: string | null = null;
+        try {
+          await appData.insertRow("revp0001", entity, data);
+        } catch (e) {
+          code = e instanceof AppError ? e.code : "OTHER";
+        }
+        check(`F2-9 coerce 拒绝 ${name}`, code === "VALIDATION_FAILED", `code=${code}`);
+      }
+      const nul = await appData.insertRow("revp0001", entity, { title: "a\0b" });
+      check("F2-9 text 中 NUL 被剥除而非触发 PG 拒绝", nul["title"] === "ab", JSON.stringify(nul["title"]));
+    }
+    // F2-10: 项目不存在时 events.append 落 NOT_FOUND
+    {
+      let code: string | null = null;
+      try {
+        await events.append({ projectId: "nope0000", runId: null, type: "run.status", agent: null, data: {} });
+      } catch (e) {
+        code = e instanceof AppError ? e.code : `OTHER:${(e as Error).constructor.name}`;
+      }
+      check("F2-10 不存在项目的事件落账为 NOT_FOUND", code === "NOT_FOUND", `code=${code}`);
+    }
+  } finally {
+    await db.end().catch(() => undefined);
+    await asPg(path.join(bin, "pg_ctl"), ["-D", dataDir, "stop", "-m", "fast"]).catch(() => undefined);
+    await execFileP("rm", ["-rf", dataDir]).catch(() => undefined);
+  }
+}
+
 async function main(): Promise<void> {
   await sectionRunner();
   await sectionBusProbes();
   await sectionSandboxGit();
+  await sectionDataPg();
   console.log(failures === 0 ? "\nREVIEW FABLE ALL GREEN" : `\nREVIEW FABLE FAILURES: ${failures}`);
   process.exit(failures === 0 ? 0 : 1);
 }
