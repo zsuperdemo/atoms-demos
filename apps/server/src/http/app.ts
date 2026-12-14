@@ -13,6 +13,7 @@ import type { RunsRepo } from "../db/repositories/runs.repo.js";
 import type { EventsRepo } from "../db/repositories/events.repo.js";
 import type { SandboxesRepo } from "../db/repositories/sandboxes.repo.js";
 import type { AppDataRepo } from "../db/repositories/appdata.repo.js";
+import type { FilesRepo } from "../db/repositories/files.repo.js";
 import type { EventBusPort } from "../events/bus.js";
 import type { RunnerService } from "../services/runner.service.js";
 import type { SandboxDriverPort } from "../sandbox/sandbox.service.js";
@@ -26,6 +27,7 @@ export interface AppDeps {
   events: EventsRepo;
   bus: EventBusPort;
   appData: AppDataRepo;
+  files: FilesRepo;
   sandboxesRepo: SandboxesRepo;
   sandboxes: SandboxDriverPort;
   runner: RunnerService;

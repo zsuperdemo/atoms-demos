@@ -15,6 +15,7 @@ export type EventType =
   | "sandbox.status"
   | "preview.ready"
   | "version.created"
+  | "file.uploaded"
   | "run.completed";
 
 export interface EventEnvelope<T extends EventType = EventType, D = unknown> {

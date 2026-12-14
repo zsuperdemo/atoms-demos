@@ -110,6 +110,18 @@ export class RunsRepo {
     await this.db.query("update runs set slot_released = false where id = $1", [id]);
   }
 
+  async getState(id: string): Promise<Record<string, unknown>> {
+    const { rows } = await this.db.query<{ state: Record<string, unknown> }>(
+      "select state from runs where id = $1",
+      [id],
+    );
+    return rows[0]?.state ?? {};
+  }
+
+  async updateState(id: string, state: Record<string, unknown>): Promise<void> {
+    await this.db.query("update runs set state = $2::jsonb where id = $1", [id, JSON.stringify(state)]);
+  }
+
   async markSlotReleased(id: string): Promise<void> {
     await this.db.query("update runs set slot_released = true where id = $1", [id]);
   }

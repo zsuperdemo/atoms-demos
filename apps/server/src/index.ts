@@ -10,6 +10,7 @@ import { RunsRepo } from "./db/repositories/runs.repo.js";
 import { EventsRepo } from "./db/repositories/events.repo.js";
 import { SandboxesRepo } from "./db/repositories/sandboxes.repo.js";
 import { AppDataRepo } from "./db/repositories/appdata.repo.js";
+import { FilesRepo } from "./db/repositories/files.repo.js";
 import { InProcEventBus } from "./events/bus.js";
 import { createProvider } from "./agents/providers.js";
 import { SubprocessSandboxDriver } from "./sandbox/sandbox.service.js";
@@ -33,6 +34,7 @@ const runsRepo = new RunsRepo(db);
 const eventsRepo = new EventsRepo(db);
 const sandboxesRepo = new SandboxesRepo(db);
 const appDataRepo = new AppDataRepo(db);
+const filesRepo = new FilesRepo(db);
 const bus = new InProcEventBus();
 const sandboxDriver = new SubprocessSandboxDriver(settings, sandboxesRepo);
 const runner = new RunnerService({
@@ -48,7 +50,7 @@ runner.startSweeper();
 
 const app = createApp({
   settings, db, auth, projects,
-  runs: runsRepo, events: eventsRepo, bus, appData: appDataRepo,
+  runs: runsRepo, events: eventsRepo, bus, appData: appDataRepo, files: filesRepo,
   sandboxesRepo, sandboxes: sandboxDriver, runner,
 });
 

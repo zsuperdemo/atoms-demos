@@ -1,5 +1,5 @@
 import type { Db } from "../pool.js";
-import { AppError, type Spec } from "@atoms/shared";
+import { AppError, type Spec, type VersionDTO } from "@atoms/shared";
 import { appSchemaName } from "../../codegen/codegen.js";
 
 type Entity = Spec["core"]["entity"];
@@ -77,15 +77,36 @@ export class AppDataRepo {
     migrationNo: number;
     runId: string;
     summary: string;
+    branch: string | null;
+    testResult: unknown;
+    previewUrl: string | null;
   }): Promise<number> {
     const { rows } = await this.db.query<{ no: number }>(
-      `insert into versions (project_id, no, commit_sha, migration_no, run_id, source, summary)
-       select $1, coalesce(max(no), 0) + 1, $2, $3, $4, 'agent', $5
+      `insert into versions (project_id, no, commit_sha, migration_no, run_id, source, summary, branch, test_result, preview_url)
+       select $1, coalesce(max(no), 0) + 1, $2, $3, $4, 'agent', $5, $6, $7::jsonb, $8
          from versions where project_id = $1
        returning no`,
-      [input.projectId, input.commitSha, input.migrationNo, input.runId, input.summary],
+      [input.projectId, input.commitSha, input.migrationNo, input.runId, input.summary,
+       input.branch, JSON.stringify(input.testResult), input.previewUrl],
     );
     return rows[0]!.no;
+  }
+
+  async latestVersion(projectId: string): Promise<VersionDTO | null> {
+    const { rows } = await this.db.query<{
+      no: number; summary: string; branch: string | null; test_result: unknown;
+      preview_url: string | null; commit_sha: string; run_id: string | null; created_at: Date;
+    }>(
+      "select * from versions where project_id = $1 order by no desc limit 1",
+      [projectId],
+    );
+    const r = rows[0];
+    if (!r) return null;
+    return {
+      no: r.no, summary: r.summary, branch: r.branch, testResult: r.test_result ?? null,
+      previewUrl: r.preview_url, commitSha: r.commit_sha, runId: r.run_id,
+      createdAt: r.created_at.toISOString(),
+    };
   }
 
   async setCurrentVersion(projectId: string, no: number): Promise<void> {

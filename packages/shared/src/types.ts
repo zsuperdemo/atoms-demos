@@ -92,9 +92,32 @@ export interface PreviewDTO {
   port: number | null;
 }
 
+export interface VersionDTO {
+  no: number;
+  summary: string;
+  branch: string | null;
+  /** QA 三态结论 (对齐附录 N03): { status, unknownCount, detail } */
+  testResult: unknown;
+  previewUrl: string | null;
+  commitSha: string;
+  runId: string | null;
+  createdAt: string;
+}
+
+export interface FileDTO {
+  id: string;
+  projectId: string;
+  name: string;
+  ext: string;
+  sizeBytes: number;
+  sha256: string;
+  createdAt: string;
+}
+
 export interface ProjectDetailDTO {
   project: ProjectSummaryDTO;
   preview: PreviewDTO;
   activeRun: RunDTO | null;
   latestVersionNo: number | null;
+  latestVersion: VersionDTO | null;
 }

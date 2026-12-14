@@ -38,5 +38,7 @@ export type CreateRunInput = z.infer<typeof createRunInput>;
 export const approvalDecisionInput = z.object({
   decision: z.enum(["approve", "reject"]),
   feedback: z.string().max(1000).optional(),
+  /** 分项驳回 (对齐附录 N02): reject 时指明驳回对象, 缺省为审批单自身 kind */
+  target: z.enum(["prd", "spec"]).optional(),
 });
 export type ApprovalDecisionInput = z.infer<typeof approvalDecisionInput>;

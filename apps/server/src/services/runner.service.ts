@@ -26,6 +26,20 @@ import type { SandboxDriverPort } from "../sandbox/sandbox.service.js";
 
 const execFileP = promisify(execFile);
 
+/** 用户主动停止 (N06): 阶段边界协作式取消, 不强杀进行中的原子步。 */
+class StopSignal extends Error {
+  constructor() {
+    super("STOP_REQUESTED");
+  }
+}
+
+/** Mike 澄清回合 (N01): 路由后、PRD 前; 确定性规则给出 0-1 个问题 (真实供应商后扩 0-3)。 */
+export function clarifyQuestions(requirement: string): string[] {
+  const t = requirement.trim();
+  if (t.length >= 8) return [];
+  return ["这个应用主要记录哪些字段? 可直接回复字段名, 或跳过使用默认字段。"];
+}
+
 /** 状态 → 生命周期相位投影 (定案 4.3, 与 docs/state-machine.md 同源)。 */
 export function phaseOf(status: RunStatus): LifecyclePhase {
   switch (status) {
@@ -60,6 +74,7 @@ export interface RunnerDeps {
 export class RunnerService {
   private sweepTimer: NodeJS.Timeout | null = null;
   private readonly executing = new Set<string>();
+  private readonly stopRequested = new Set<string>();
 
   constructor(private readonly deps: RunnerDeps) {}
 
@@ -89,7 +104,11 @@ export class RunnerService {
   }
 
   // ---------- run 创建 (E3 幂等) ----------
-  async createRun(projectId: string, input: CreateRunInput): Promise<RunDTO> {
+  async createRun(
+    projectId: string,
+    input: CreateRunInput,
+    referenceFiles: { name: string; ext: string; sizeBytes: number }[] = [],
+  ): Promise<RunDTO> {
     const existing = await this.deps.runs.findByClientId(projectId, input.clientId);
     if (existing) return existing;
     const run = await this.deps.runs.create({
@@ -97,14 +116,16 @@ export class RunnerService {
       kind: "create",
       requirement: input.requirement,
       clientId: input.clientId,
-      budgetCny: 10,
+      budgetCny: this.settings.pipeline.runBudgetCny,
     });
+    const autoApprove = input.autoApprove ?? this.settings.pipeline.autoApprove;
+    // run 上下文: 审批模式与参考文件摘要+引用 (N07: 不整文件塞入, 只记摘要)
+    await this.deps.runs.updateState(run.id, { autoApprove, referenceFiles });
     await this.deps.runs.appendMessage({
       projectId, runId: run.id, role: "user", agent: null, content: input.requirement,
     });
     await this.emit(projectId, run.id, "run.created", null, { requirement: input.requirement });
     await this.emit(projectId, run.id, "message.created", null, { role: "user" });
-    const autoApprove = input.autoApprove ?? this.settings.pipeline.autoApprove;
     void this.execute(run.id, autoApprove).catch((e) => {
       console.error(`[runner] execute ${run.id} crashed`, e);
     });
@@ -122,6 +143,29 @@ export class RunnerService {
       const decision = await this.step(run, "mike.route", "mike", "llm", async () =>
         routeRequirement(run.requirement ?? "", false),
       );
+      this.checkStop(run.id);
+      if (decision.outcome === "route") {
+        const questions = clarifyQuestions(run.requirement ?? "");
+        if (questions.length > 0 && !autoApprove) {
+          // 澄清回合 (N01): 停 answering 等待回答/跳过; 自动模式直接跳过并留痕
+          const state = await this.deps.runs.getState(run.id);
+          await this.deps.runs.updateState(run.id, { ...state, pendingClarify: questions });
+          await this.setStatus(run, "answering");
+          await this.deps.runs.appendMessage({
+            projectId: run.projectId, runId: run.id, role: "agent", agent: "mike",
+            content: `澄清一下: ${questions.join(" ")}`,
+          });
+          await this.emit(run.projectId, run.id, "message.created", "mike", { role: "agent" });
+          return;
+        }
+        if (questions.length > 0 && autoApprove) {
+          await this.deps.runs.appendMessage({
+            projectId: run.projectId, runId: run.id, role: "system", agent: null,
+            content: "澄清回合已按自动模式跳过, 使用默认字段继续。",
+          });
+          await this.emit(run.projectId, run.id, "message.created", null, { role: "system" });
+        }
+      }
       if (decision.outcome === "abstain") {
         await this.setStatus(run, "answering");
         await this.deps.runs.appendMessage({
@@ -134,13 +178,16 @@ export class RunnerService {
         return;
       }
 
+      this.checkStop(run.id);
       const prd = await this.producePrd(run);
       if (!prd) return;
+      this.checkStop(run.id);
       const gate1 = await this.gate(run, "prd", prd.artifactId, autoApprove);
       if (gate1 === "waiting") return;
       await this.specStage(run, prd.content, autoApprove);
     } catch (e) {
-      await this.failRun(runId, e);
+      if (e instanceof StopSignal) await this.finalizeCancelled(runId, "USER_STOPPED");
+      else await this.failRun(runId, e);
     } finally {
       this.executing.delete(runId);
     }
@@ -230,6 +277,7 @@ export class RunnerService {
     }
     const gate2 = await this.gate(run, "spec", artifactId, autoApprove);
     if (gate2 === "waiting") return;
+    this.checkStop(run.id);
     await this.buildStage(run, spec);
   }
 
@@ -256,8 +304,79 @@ export class RunnerService {
     return "waiting";
   }
 
+  private checkStop(runId: string): void {
+    if (this.stopRequested.has(runId)) throw new StopSignal();
+  }
+
+  private async finalizeCancelled(runId: string, klass: string): Promise<void> {
+    const run = await this.deps.runs.get(runId);
+    if (!run) return;
+    this.stopRequested.delete(runId);
+    await this.deps.runs.setStatus(runId, "cancelled", { class: klass });
+    await this.emit(run.projectId, runId, "run.status", null, { status: "cancelled", phase: "stopped" });
+    await this.emit(run.projectId, runId, "run.completed", null, { status: "cancelled", phase: "stopped" });
+  }
+
+  /** 澄清回合回答/跳过 (N01): 仅 answering 且有待答问题时可用。 */
+  async answer(runId: string, text: string | null): Promise<RunDTO> {
+    const run = await this.deps.runs.get(runId);
+    if (!run) throw new AppError("NOT_FOUND", "run 不存在");
+    const state = await this.deps.runs.getState(runId);
+    const pending = (state["pendingClarify"] as string[] | undefined) ?? [];
+    if (run.status !== "answering" || pending.length === 0) {
+      throw new AppError("CONFLICT_VERSION", "当前没有待回答的澄清问题");
+    }
+    await this.deps.runs.appendMessage({
+      projectId: run.projectId, runId: run.id, role: "user", agent: null,
+      content: text ?? "(跳过澄清, 使用默认字段)",
+    });
+    await this.emit(run.projectId, run.id, "message.created", null, { role: "user" });
+    const autoApprove = state["autoApprove"] === true;
+    await this.deps.runs.updateState(runId, { ...state, pendingClarify: [] });
+    void (async () => {
+      try {
+        this.checkStop(run.id);
+        const prd = await this.producePrd(run);
+        if (!prd) return;
+        this.checkStop(run.id);
+        const gate1 = await this.gate(run, "prd", prd.artifactId, autoApprove);
+        if (gate1 === "waiting") return;
+        await this.specStage(run, prd.content, autoApprove);
+      } catch (e) {
+        if (e instanceof StopSignal) await this.finalizeCancelled(run.id, "USER_STOPPED");
+        else await this.failRun(run.id, e);
+      }
+    })();
+    return run;
+  }
+
+  /** 主动停止 (N06): 停泊态立即终结; 执行态在下一阶段边界协作取消。 */
+  async stop(runId: string): Promise<RunDTO> {
+    const run = await this.deps.runs.get(runId);
+    if (!run) throw new AppError("NOT_FOUND", "run 不存在");
+    if (["succeeded", "succeeded_with_issues", "failed", "cancelled"].includes(run.status)) {
+      throw new AppError("CONFLICT_VERSION", "run 已终结, 不可停止");
+    }
+    const parked = ["awaiting_prd", "awaiting_spec", "awaiting_destructive", "answering", "queued"].includes(run.status);
+    if (parked || !this.executing.has(runId)) {
+      await this.finalizeCancelled(runId, "USER_STOPPED");
+      await this.deps.runs.appendMessage({
+        projectId: run.projectId, runId: run.id, role: "system", agent: null,
+        content: "已按用户要求停止本次生成。",
+      });
+    } else {
+      this.stopRequested.add(runId);
+    }
+    return (await this.deps.runs.get(runId))!;
+  }
+
   // ---------- 审批决策 (路线调用) ----------
-  async decide(approvalId: string, decision: "approve" | "reject", feedback: string | null): Promise<ApprovalDTO> {
+  async decide(
+    approvalId: string,
+    decision: "approve" | "reject",
+    feedback: string | null,
+    target?: "prd" | "spec",
+  ): Promise<ApprovalDTO> {
     const before = await this.deps.runs.getApproval(approvalId);
     if (!before) throw new AppError("NOT_FOUND", "审批单不存在");
     const decided = await this.deps.runs.decideApproval(approvalId, decision, feedback, false);
@@ -272,13 +391,13 @@ export class RunnerService {
       // reject 转移 (定案 4.3 落地形态, 见 docs/state-machine.md 注):
       // run 以 cancelled 终态收口并记原因, 项目回可再次提交态。
       await this.deps.runs.setStatus(run.id, "cancelled", {
-        class: "APPROVAL_REJECTED", stage: decided.kind, feedback,
+        class: "APPROVAL_REJECTED", stage: target ?? decided.kind, feedback,
       });
       run.status = "cancelled";
       await this.emit(run.projectId, run.id, "run.status", null, { status: "cancelled", phase: "stopped" });
       await this.deps.runs.appendMessage({
         projectId: run.projectId, runId: run.id, role: "system", agent: null,
-        content: `${decided.kind === "prd" ? "PRD" : "Spec"} 已被拒绝${feedback ? `: ${feedback}` : ""}。可修改需求后重新提交。`,
+        content: `${(target ?? decided.kind) === "prd" ? "PRD" : "Spec"} 已被拒绝${feedback ? `: ${feedback}` : ""}。可修改需求后重新提交。`,
       });
       await this.emit(run.projectId, run.id, "run.completed", null, { status: "cancelled", phase: "stopped" });
       return decided;
@@ -311,17 +430,20 @@ export class RunnerService {
 
     void (async () => {
       try {
+        const state = await this.deps.runs.getState(run.id);
+        const autoApprove = state["autoApprove"] === true;
         if (decided.kind === "prd") {
           const art = await this.deps.runs.latestArtifact(run.projectId, "prd");
           const prd = prdSchema.parse(art?.content);
-          await this.specStage(run, prd, false);
+          await this.specStage(run, prd, autoApprove);
         } else {
           const art = await this.deps.runs.latestArtifact(run.projectId, "spec");
           const spec = specSchema.parse(art?.content);
           await this.buildStage(run, spec);
         }
       } catch (e) {
-        await this.failRun(run.id, e);
+        if (e instanceof StopSignal) await this.finalizeCancelled(run.id, "USER_STOPPED");
+        else await this.failRun(run.id, e);
       }
     })();
     return decided;
@@ -384,8 +506,18 @@ export class RunnerService {
     const versionNo = await this.step(run, "alex.deliver", "alex", "tool", async () => {
       const workdir = this.deps.sandbox.workdirFor(projectId);
       const sha = await gitCommitAll(workdir, `feat: generate ${spec.core.appName} (run ${run.id})`);
+      const branch = await gitBranch(workdir);
+      // 版本卡测试结果 (N03): QA 三态结论口径 — 本批冒烟为 gate 结果,
+      // contract/ui 未跑记 not_run (不以 boolean 冒充, G2), unknown 单列计数
+      const testResult = {
+        status: "pass",
+        unknownCount: 0,
+        detail: { smoke: "pass", contract: "not_run", ui: "not_run" },
+      };
       const no = await this.deps.appData.createVersion({
-        projectId, commitSha: sha, migrationNo: 1, runId: run.id, summary: spec.core.appName,
+        projectId, commitSha: sha, migrationNo: 1, runId: run.id,
+        summary: `${spec.core.appName} — ${run.requirement ?? ""}`,
+        branch, testResult, previewUrl: generated.previewUrl,
       });
       await this.deps.appData.setCurrentVersion(projectId, no);
       await this.deps.appData.setProjectStatus(projectId, "ready");
@@ -445,6 +577,15 @@ export class RunnerService {
 }
 
 /** git 提交工作目录全部文件; 无变更时复用 HEAD。身份以 -c 注入, 不改全局配置。 */
+export async function gitBranch(workdir: string): Promise<string | null> {
+  try {
+    const out = await execFileP("git", ["-C", workdir, "branch", "--show-current"]);
+    return out.stdout.trim() || null;
+  } catch {
+    return null;
+  }
+}
+
 export async function gitCommitAll(workdir: string, message: string): Promise<string> {
   const git = (args: string[]) =>
     execFileP("git", ["-C", workdir, "-c", "user.name=Muse", "-c", "user.email=muse@local", ...args]);
