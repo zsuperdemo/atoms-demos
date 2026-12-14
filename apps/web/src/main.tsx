@@ -7,9 +7,9 @@ import { WorkspacePage } from "./pages/WorkspacePage.js";
 import "./styles/tokens.css";
 import "./styles/app.css";
 
-// 规格变更 (2026-12-14 用户令): 无登录/注册状态 — 应用打开即直接使用。
-// 会话由静默匿名 (guest) 机制自动建立, 用户无感知; P0 邮箱密码接口保留在
-// 服务端代码中但不接入界面, 不作为任何功能的使用的前提。
+// 无账号体系 (2026-12-15 用户终局令): 应用打开即直接使用, 不设登录
+// 注册。会话由静默匿名 (guest) 机制自动建立, 用户无感知; 服务端亦无
+// 注册/登录接口 (EG-06 已删除), 本文件不预设任何账号路径。
 type View =
   | { kind: "loading" }
   | { kind: "error"; message: string }
@@ -45,7 +45,17 @@ function App() {
   }, []);
 
   if (view.kind === "loading") return <p className="muted" style={{ padding: 24 }}>加载中…</p>;
-  if (view.kind === "error") return <p className="error-text" style={{ padding: 24 }} role="alert">{view.message}</p>;
+  if (view.kind === "error") {
+    return (
+      <div style={{ padding: 24 }}>
+        <p className="error-text" role="alert">{view.message}</p>
+        <button type="button" className="btn-secondary"
+          onClick={() => { setView({ kind: "loading" }); void boot(); }}>
+          重新加载
+        </button>
+      </div>
+    );
+  }
   if (view.kind === "workspace") {
     return (
       <WorkspacePage

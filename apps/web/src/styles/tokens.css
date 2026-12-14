@@ -33,6 +33,20 @@
   --status-neutral: #5c665f;
   --on-error: #ffffff;
   --error-container: #f9e8e4;
+  /* 深青面上的错误字 (全链路梳理 F-UI-16/17 登记): 浅底 error 在深色面
+     对比不足, 深色面错误提示专用此值 */
+  --error-on-inverse: #f0a49c;
+
+  /* 深色面派生色 (F-UI-16): on-inverse 的 alpha 档、入口光晕、玻璃亮边
+     与右栏接缝阴影 — 消费面 CSS 不许再写裸 rgba/hex, 一律引此组 */
+  --on-inverse-18: rgba(234, 243, 240, 0.18);
+  --on-inverse-25: rgba(234, 243, 240, 0.25);
+  --on-inverse-30: rgba(234, 243, 240, 0.3);
+  --on-inverse-35: rgba(234, 243, 240, 0.35);
+  --halo-core: rgba(255, 209, 138, 0.5);
+  --halo-edge: rgba(255, 241, 214, 0);
+  --glass-edge: rgba(255, 255, 255, 0.55);
+  --shadow-side-inset: inset 18px 0 28px -18px rgba(19, 60, 55, 0.18);
 
   /* 智能体专属色 (DESIGN.md Components 登记) */
   --agent-mike: #2e6da4;
@@ -91,7 +105,7 @@
   --dur-celebrate: 550ms;
   --ease: cubic-bezier(0.2, 0, 0, 1);
   /* 弹簧采样曲线 (DESIGN.md easing-spring-celebrate; ζ=0.72 的 linear() 采样近似,
-     只许发布成功徽记与完成态版本标记两处) */
+     只许发布成功徽记一处 (全链路梳理 F-UI-22 收口)) */
   --ease-spring-celebrate: linear(0.000, 0.054 5%, 0.179 10%, 0.335 15%, 0.494 20%, 0.639 25%, 0.762 30%, 0.858 35%, 0.930 40%, 0.980 45%, 1.012 50%, 1.029 55%, 1.037 60%, 1.038 65%, 1.035 70%, 1.030 75%, 1.023 80%, 1.017 85%, 1.012 90%, 1.008 95%, 1.004 100%);
   /* 交错步进 (DESIGN.md stagger-step; 非均匀 45/90 交替, 总偏移上限 270ms) */
   --stagger-step: 45ms;

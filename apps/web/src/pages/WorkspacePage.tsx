@@ -88,6 +88,9 @@ export function WorkspacePage({
   const [requirement, setRequirement] = useState("");
   const [chosenLead, setChosenLead] = useState<string | null>(null);
   const [mentionQuery, setMentionQuery] = useState<string | null>(null);
+  // @ 浮层键盘活动项 (全链路梳理 F-UI-11): 上下键移动、Enter 选中、
+  // Escape 关闭; 索引随候选集变化钳制。
+  const [mentionIndex, setMentionIndex] = useState(0);
   const [autoApprove, setAutoApprove] = useState(false);
   const [answerText, setAnswerText] = useState("");
   const [files, setFiles] = useState<FileDTO[]>([]);
@@ -130,6 +133,10 @@ export function WorkspacePage({
   }, [detail]);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // 计划确认合并授权 (全链路梳理 F-UI-01): 用户在计划卡上一次确认即
+  // 授权本轮两道门 — 方案审批单出现后按同一授权自动提交一次同意,
+  // 服务端两道顺序门与判定面不变; 驳回任一面即撤销授权。
+  const chainApproveRef = useRef<{ runId: string; armed: boolean }>({ runId: "", armed: false });
   const lastSeq = useRef(0);
   const runIdRef = useRef<string | null>(null);
 
@@ -267,6 +274,7 @@ export function WorkspacePage({
     setRequirement(v);
     const m = /(?:^|\s)@([a-zA-Z]*)$/.exec(v);
     setMentionQuery(m ? (m[1] ?? "") : null);
+    setMentionIndex(0);
   }
 
   function pickMention(key: string) {
@@ -316,9 +324,14 @@ export function WorkspacePage({
 
   async function decide(decision: "approve" | "reject", target?: "prd" | "spec") {
     if (!pendingApproval || !activeRun) return;
+    const wasPrdGate = pendingApproval.kind === "prd";
     setBusy(true);
     try {
       await api.decide(project.id, activeRun.id, pendingApproval.id, decision, target);
+      if (decision === "approve" && wasPrdGate) {
+        chainApproveRef.current = { runId: activeRun.id, armed: true };
+      }
+      if (decision === "reject") chainApproveRef.current.armed = false;
       await refresh();
     } catch (err) {
       setError(err instanceof ApiClientError ? err.message : "没有提交成功, 请再试一次");
@@ -326,6 +339,18 @@ export function WorkspacePage({
       setBusy(false);
     }
   }
+
+  // 合并授权的第二段: 方案审批单出现且授权在册时自动提交同意 (仅一次,
+  // 提交前先撤销授权防重入); 用户在方案写好前改主意仍可从对话提出。
+  useEffect(() => {
+    if (pendingApproval?.kind === "spec" && activeRun
+      && chainApproveRef.current.armed && chainApproveRef.current.runId === activeRun.id) {
+      chainApproveRef.current.armed = false;
+      void decide("approve");
+    }
+    // decide 每次渲染重建, 触发条件只认审批单 id 变化
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pendingApproval?.id]);
 
   async function answer(skip: boolean) {
     if (!activeRun) return;
@@ -449,7 +474,7 @@ export function WorkspacePage({
       <aside className="ws-rail" aria-label="对话">
         <button type="button" className="btn-text on-dark" onClick={onBack}>← 全部应用</button>
         <h2 className="rail-title">{project.name}</h2>
-        <p className="rail-status">{statusSentence(status)}</p>
+        <p className="rail-status">最近动静 · {relativeTime(project.updatedAt)}</p>
 
         <div className="agent-group" aria-label="为你工作的团队">
           {AGENTS.map((a) => (
@@ -462,7 +487,7 @@ export function WorkspacePage({
           ))}
         </div>
 
-        <div className="rail-label">做到哪一步了</div>
+        <div className="rail-label rail-label-stage">做到哪一步了</div>
         <ol className="stage-scale">
           {STAGES.map((s, i) => {
             const state = status === "succeeded" || status === "succeeded_with_issues" || i < curStage
@@ -476,7 +501,7 @@ export function WorkspacePage({
           })}
         </ol>
 
-        <div className="rail-label">对话</div>
+        <div className="rail-label rail-label-chat">对话</div>
         <div className="msg-list">
           {messages.map((m) => {
             const info = agentInfo(m.agent);
@@ -519,16 +544,29 @@ export function WorkspacePage({
               placeholder="例如: 做一个记账本, 能记下每天花了多少钱"
               value={requirement}
               onChange={(e) => onRequirementChange(e.target.value)}
+              onKeyDown={(e) => {
+                if (mentionQuery === null) return;
+                const cands = AGENTS.filter((a) => LEAD_SET.has(a.key)
+                  && a.name.toLowerCase().startsWith(mentionQuery.toLowerCase()));
+                if (e.key === "Escape") { setMentionQuery(null); e.preventDefault(); return; }
+                if (cands.length === 0) return;
+                if (e.key === "ArrowDown") { setMentionIndex((i) => (i + 1) % cands.length); e.preventDefault(); }
+                if (e.key === "ArrowUp") { setMentionIndex((i) => (i - 1 + cands.length) % cands.length); e.preventDefault(); }
+                if (e.key === "Enter" && !e.shiftKey) {
+                  const pick = cands[Math.min(mentionIndex, cands.length - 1)];
+                  if (pick) { pickMention(pick.key); e.preventDefault(); }
+                }
+              }}
               aria-label="说出你想做的应用"
               rows={3}
             />
             {mentionQuery !== null && (
               <ul className="mention-popup" aria-label="指定这一轮由谁带头">
-                {AGENTS.filter((a) => LEAD_SET.has(a.key) && a.name.toLowerCase().startsWith(mentionQuery.toLowerCase())).map((a) => (
+                {AGENTS.filter((a) => LEAD_SET.has(a.key) && a.name.toLowerCase().startsWith(mentionQuery.toLowerCase())).map((a, i) => (
                   <li key={a.key}>
-                    <button type="button" onClick={() => pickMention(a.key)}>
+                    <button type="button" className={i === mentionIndex ? "mention-active" : undefined} onClick={() => pickMention(a.key)}>
                       <Avatar agentKey={a.key} size={22} /> @{a.name}
-                      <span className="muted small"> · {a.role}（这一轮由他带头）</span>
+                      <span className="muted small"> · {a.role}（这一轮由这位带头）</span>
                     </button>
                   </li>
                 ))}
@@ -565,10 +603,10 @@ export function WorkspacePage({
           ))}
         </div>
 
-        <div className="rail-label" style={{ marginTop: "var(--space-4)" }}>参考文件（可选）</div>
+        <div className="rail-label rail-label-files" style={{ marginTop: "var(--space-4)" }}>参考文件（可选）</div>
         <input
           type="file"
-          accept=".png,.jpg,.md,.txt,.csv"
+          accept=".png,.jpg,.jpeg,.md,.txt,.csv"
           aria-label="上传参考文件"
           className="file-input"
           onChange={(e) => {
@@ -586,7 +624,11 @@ export function WorkspacePage({
       </aside>
 
       <main className="ws-main" aria-label="进度">
-        <h2 className="status-headline">{statusSentence(status)}</h2>
+        {detail === null && !error ? (
+          <p className="muted" role="status">正在打开这个应用…</p>
+        ) : (
+          <h2 className="status-headline">{statusSentence(status)}</h2>
+        )}
         {activeRun && (
           <p className="small muted" style={{ margin: "0 0 var(--space-4)" }}>
             这一轮由 {agentInfo(leadKey)?.name ?? "Mike"} 带头
@@ -600,6 +642,20 @@ export function WorkspacePage({
             <h3>{pendingApproval.kind === "prd" ? "产品计划" : pendingApproval.kind === "spec" ? "搭建方案" : "一处改动"}</h3>
             {pendingApproval.kind === "prd" && prd && (
               <p className="approval-body">{prd.title} — {prd.summary}</p>
+            )}
+            {pendingApproval.kind === "prd" && (
+              <div className="approval-sub">
+                <div className="plan-label">搭建方案</div>
+                {spec ? (
+                  <p className="approval-body">
+                    {spec.core?.appName}：会记录「{spec.core?.entity?.label}」的 {specFields.length} 项信息
+                  </p>
+                ) : (
+                  <p className="approval-body muted">
+                    方案还在写。你确认这份计划后, 方案写好会按这次确认直接开始搭建, 不用再确认一次。
+                  </p>
+                )}
+              </div>
             )}
             {pendingApproval.kind === "spec" && spec && (
               <p className="approval-body">
@@ -708,10 +764,26 @@ export function WorkspacePage({
       </main>
 
       <aside className="ws-side" aria-label="预览和版本">
-        <div className="tabs" role="tablist" aria-label="右栏页签" ref={tabsRef}>
-          <button type="button" role="tab" data-tab="preview" aria-selected={tab === "preview"} className={tab === "preview" ? "tab active" : "tab"} onClick={() => setTab("preview")}>预览</button>
-          <button type="button" role="tab" data-tab="version" aria-selected={tab === "version"} className={tab === "version" ? "tab active" : "tab"} onClick={() => setTab("version")}>版本</button>
-          <button type="button" role="tab" data-tab="records" aria-selected={tab === "records"} className={tab === "records" ? "tab active" : "tab"} onClick={() => setTab("records")}>详细记录</button>
+        <div className="tabs" role="tablist" aria-label="右栏页签" ref={tabsRef}
+          onKeyDown={(e) => {
+            // 页签方向键漫游 (全链路梳理 F-UI-11, WAI-ARIA tabs 模式):
+            // 左右键在页签间移动并直接激活, Home/End 跳首尾。
+            if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)) return;
+            const order = ["preview", "version", "records"] as const;
+            const cur = order.indexOf(tab);
+            const next = e.key === "Home" ? 0
+              : e.key === "End" ? order.length - 1
+              : (cur + (e.key === "ArrowRight" ? 1 : -1) + order.length) % order.length;
+            const target = order[next]!;
+            setTab(target);
+            requestAnimationFrame(() => {
+              tabsRef.current?.querySelector<HTMLButtonElement>(`[data-tab="${target}"]`)?.focus();
+            });
+            e.preventDefault();
+          }}>
+          <button type="button" role="tab" id="tab-preview" data-tab="preview" aria-selected={tab === "preview"} aria-controls="panel-preview" tabIndex={tab === "preview" ? 0 : -1} className={tab === "preview" ? "tab active" : "tab"} onClick={() => setTab("preview")}>预览</button>
+          <button type="button" role="tab" id="tab-version" data-tab="version" aria-selected={tab === "version"} aria-controls="panel-version" tabIndex={tab === "version" ? 0 : -1} className={tab === "version" ? "tab active" : "tab"} onClick={() => setTab("version")}>版本</button>
+          <button type="button" role="tab" id="tab-records" data-tab="records" aria-selected={tab === "records"} aria-controls="panel-records" tabIndex={tab === "records" ? 0 : -1} className={tab === "records" ? "tab active" : "tab"} onClick={() => setTab("records")}>详细记录</button>
           {tabInk && (
             <span className="tab-indicator" aria-hidden="true"
               style={{ transform: `translateX(${tabInk.x}px)`, width: tabInk.w }} />
@@ -719,7 +791,7 @@ export function WorkspacePage({
         </div>
 
         {tab === "preview" && (
-          <div className="tab-panel">
+          <div className="tab-panel" role="tabpanel" id="panel-preview" aria-labelledby="tab-preview">
             <div className="row-gap small device-row">
               <span className="muted">看多大屏幕</span>
               {(["desktop", "tablet", "mobile"] as const).map((d) => (
@@ -758,7 +830,7 @@ export function WorkspacePage({
         )}
 
         {tab === "version" && (
-          <div className="tab-panel">
+          <div className="tab-panel" role="tabpanel" id="panel-version" aria-labelledby="tab-version">
             <div className="section-label">发布</div>
             {detail?.publish ? (
               <div className={`publish-live${celebrate ? " celebrate" : ""}`}>
@@ -795,8 +867,11 @@ export function WorkspacePage({
                 <ul className="small findings">
                   {publishBlocked.findings.map((f, i) => (
                     <li key={i}>
-                      {f.file} · {scanRuleWord(f.rule)}
-                      <span className="mono small muted"> · {f.snippet}</span>
+                      {scanRuleWord(f.rule)} · {f.file.split("/").pop() ?? f.file}
+                      <details className="finding-tech">
+                        <summary className="small muted">技术细节</summary>
+                        <span className="mono small muted">{f.file} · {f.snippet}</span>
+                      </details>
                     </li>
                   ))}
                 </ul>
@@ -822,6 +897,7 @@ export function WorkspacePage({
                       {isLatest && <span className="latest-badge">最新</span>}
                     </div>
                     <p className="small">{v.summary}</p>
+                    {v.branch && <p className="small muted mono">分支 {v.branch}</p>}
                     <p className="small muted">{versionCheckWord(v.testResult)} · {relativeTime(v.createdAt)}</p>
                     <div className="row-gap">
                       {v.previewUrl && <a className="btn-text linklike" href={v.previewUrl} target="_blank" rel="noreferrer">打开这一版</a>}
@@ -831,7 +907,7 @@ export function WorkspacePage({
                         </button>
                       )}
                     </div>
-                    {!isLatest && <p className="small muted">回到旧版本不会删掉你填过的内容。</p>}
+                    {!isLatest && <p className="small muted">回到旧版本不会删掉你填过的内容；但如果新版本改过要记录的信息项（比如多记了一项），回到旧版本后，那些多出来的内容在旧版本里看不到。</p>}
                   </div>
                 );
               })
@@ -842,7 +918,7 @@ export function WorkspacePage({
         )}
 
         {tab === "records" && (
-          <div className="tab-panel">
+          <div className="tab-panel" role="tabpanel" id="panel-records" aria-labelledby="tab-records">
             <p className="small muted">这里是给懂技术的人看的原始记录, 平时不用看。</p>
             <div className="section-label">原始事件</div>
             <ul className="raw-events mono small">

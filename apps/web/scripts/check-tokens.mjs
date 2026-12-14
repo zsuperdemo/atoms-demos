@@ -52,7 +52,12 @@ const MAPPING = {
   "--outline": "outline",
   "--outline-variant": "outline-variant",
   "--inverse-surface": "inverse-surface",
+  "--inverse-raised": "inverse-raised",
   "--on-inverse": "on-inverse",
+  "--on-inverse-muted": "on-inverse-muted",
+  "--ink-2": "on-surface-2",
+  "--error-container": "error-container",
+  "--error-on-inverse": "error-on-inverse",
   "--ink": "on-surface",
   "--ink-3": "on-surface-muted",
   "--error": "error",
@@ -138,11 +143,47 @@ function walk(dir) {
     "--ease-spring-celebrate": ["motion", "easing-spring-celebrate"],
     "--stagger-step": ["motion", "stagger-step"],
     "--shadow-float": ["elevation", "float"],
+    "--raised-ring": ["elevation", "ring"],
   };
   for (const [cssVar, [sec, key]] of Object.entries(MOTION_MAPPING)) {
     const designVal = sec === "motion" ? designMotion[key] : designElevation[key];
-    if (norm(cssAll[cssVar]) !== norm(designVal)) {
-      fail(`动效值漂移: ${cssVar}=${cssAll[cssVar] ?? "<缺失>"} 与 DESIGN.md ${sec}.${key}=${designVal ?? "<缺失>"} 不一致`);
+    const cssVal = (cssAll[cssVar] ?? "").replaceAll("var(--outline-variant)", designColors["outline-variant"] ?? "");
+    if (norm(cssVal) !== norm(designVal)) {
+      fail(`动效值漂移: ${cssVar}=${cssVal ?? "<缺失>"} 与 DESIGN.md ${sec}.${key}=${designVal ?? "<缺失>"} 不一致`);
+    }
+  }
+}
+
+// --- 检查 5: 登记双向差集 (全链路梳理 F-UI-17) ---
+// DESIGN colors 的每个键必须有 tokens.css 落点 (经 MAPPING), tokens.css
+// 的每个 hex 色变量必须已登记 (MAPPING 或正文登记组); 任一方向缺口即红,
+// 防「实现了未登记 / 登记了未实现」型分叉再次静默出现。
+const BODY_REGISTERED = new Set([
+  "--status-success", "--status-progress", "--status-warning", "--status-error", "--status-neutral",
+  "--agent-mike", "--agent-emma", "--agent-bob", "--agent-alex", "--agent-qa",
+]); // DESIGN 正文语义色组与 Components 智能体专属色的登记落点
+{
+  const mappedKeys = new Set(Object.values(MAPPING));
+  for (const key of Object.keys(designColors)) {
+    if (!mappedKeys.has(key)) fail(`DESIGN colors 键 ${key} 无 tokens.css 落点 (未进 MAPPING)`);
+  }
+  for (const name of Object.keys(cssVars)) {
+    if (!(name in MAPPING) && !BODY_REGISTERED.has(name)) {
+      fail(`tokens.css 变量 ${name} 未在 DESIGN 登记 (不在 MAPPING 也不在正文登记组)`);
+    }
+  }
+}
+
+// --- 检查 6: 消费面裸色值扫描 (全链路梳理 F-UI-16) ---
+// tokens.css 是唯一许写色值字面量的文件; 其余 CSS 出现 hex/rgba/rgb
+// 字面量即红 — 新裸值在构建前置即被拦, 不靠审计轮次发现。
+{
+  const stylesDir = path.join(webDir, "src/styles");
+  for (const e of readdirSync(stylesDir)) {
+    if (!e.endsWith(".css") || e === "tokens.css") continue;
+    const src = readFileSync(path.join(stylesDir, e), "utf8");
+    for (const m of src.matchAll(/#[0-9a-fA-F]{3,8}\b|rgba?\(/g)) {
+      fail(`${e} 含裸色值 ${m[0]} (消费面只许引 var(--token), 色值字面量只许在 tokens.css)`);
     }
   }
 }
@@ -152,4 +193,4 @@ if (failures.length > 0) {
   for (const f of failures) console.error(` - ${f}`);
   process.exit(1);
 }
-console.log(`check-tokens OK: ${Object.keys(MAPPING).length} 个映射色一致, 同值组 ${WHITELIST_GROUPS.length} 组白名单, 引用全有定义`);
+console.log(`check-tokens OK: ${Object.keys(MAPPING).length} 个映射色一致, 同值组 ${WHITELIST_GROUPS.length} 组白名单, 引用全有定义, 登记双向无差集, 消费面无裸色值`);
