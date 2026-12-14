@@ -135,6 +135,33 @@ export class DeterministicFakeProvider implements LLMProviderPort {
     return { value: prd };
   }
 
+  /**
+   * 迭代 PRD (测试替身确定性实现): 从变更需求中解析一个新增字段。
+   * 解析规则 (手写夹具口径, C3): snake_case 标识为字段名; 类型由中文关键词定
+   * (整数→integer, 小数/金额→decimal, 日期→date, 是否/布尔→boolean, 其余 text);
+   * 展示名取「展示名 X」或「X 字段」前的中文词, 缺失回落字段名。
+   * 解析不到新字段时原样返回基线 PRD (不伪造增量, 由调用方按字段差集发现无变化)。
+   */
+  async draftIterationPrd(base: Prd, requirement: string): Promise<ProviderDraft<unknown>> {
+    const existing = new Set(base.entity.fields.map((f) => f.name));
+    const candidates = requirement.match(/[a-z][a-z0-9_]{1,47}/g) ?? [];
+    const name = candidates.find((c) => !existing.has(c) && !["api", "items", "id"].includes(c));
+    if (!name) return { value: structuredClone(base) };
+    const type: FieldSpec["type"] =
+      /整数/.test(requirement) ? "integer"
+      : /小数|金额/.test(requirement) ? "decimal"
+      : /日期/.test(requirement) ? "date"
+      : /是否|布尔/.test(requirement) ? "boolean"
+      : "text";
+    const labelMatch = requirement.match(/展示名[:：]?\s*([^\s,，、]+)/) ?? requirement.match(/([一-龥]{1,10})(?:字段|列)/);
+    const label = labelMatch?.[1] ?? name;
+    const prd: Prd = structuredClone(base);
+    prd.entity.fields = [...prd.entity.fields, { name, label, type, required: false }];
+    prd.features = [...prd.features, `新增字段「${label}」的录入与展示`];
+    prd.summary = `${base.summary} 本次迭代: ${requirement.trim()}`;
+    return { value: prd };
+  }
+
   async draftSpec(prd: Prd): Promise<ProviderDraft<unknown>> {
     const tpl = pickTemplate(prd.title + prd.summary);
     const table = prd.entity.name.endsWith("s") ? prd.entity.name : `${prd.entity.name}s`;

@@ -1,6 +1,15 @@
 // 配置类型化 (v4 定案 4.2): 分组 Settings 对象, 启动时全量校验,
 // 坏键点名退出; 业务代码禁止直读 process.env, 只经组合根注入本对象。
 
+export type AgentRole = "mike" | "emma" | "bob" | "alex" | "qa";
+
+export const AGENT_ROLES: readonly AgentRole[] = ["mike", "emma", "bob", "alex", "qa"];
+
+/** 角色模型解析单点真源 (B2): 角色专属配置优先, 缺省回落默认模型。 */
+export function modelForRole(settings: Settings, role: AgentRole): string {
+  return settings.llm.roleModels[role] ?? settings.llm.model;
+}
+
 export interface Settings {
   server: {
     host: string;
@@ -46,8 +55,11 @@ export interface Settings {
     fastcodeBaseUrl: string;
     /** FastCode API Key: 只从服务端 env 读 (FASTCODE_API_KEY), 禁进仓库/前端/日志 */
     fastcodeApiKey: string | null;
-    /** 模型名 (LLM_MODEL): 业务代码禁止硬编码模型名 (E1); 按 Agent 分模型在 P2 以配置扩展 */
+    /** 默认模型名 (LLM_MODEL): 业务代码禁止硬编码模型名 (E1) */
     model: string;
+    /** 按 Agent 角色分模型 (P2, 分组决策 22:37): LLM_MODEL_MIKE/EMMA/BOB/ALEX/QA,
+     * 缺省回落 model; key 已切 default 分组, 多模型同 key 可用。 */
+    roleModels: Partial<Record<AgentRole, string>>;
     /** 单次 LLM 请求超时 (防失控技术上限, 非额度) */
     requestTimeoutMs: number;
   };
@@ -130,6 +142,11 @@ export function loadSettings(env: NodeJS.ProcessEnv = process.env): Settings {
       fastcodeBaseUrl: env["FASTCODE_BASE_URL"] ?? "https://fastcode.world/v1",
       fastcodeApiKey: env["FASTCODE_API_KEY"] || null,
       model: env["LLM_MODEL"] ?? "claude-haiku-4-5",
+      roleModels: Object.fromEntries(
+        AGENT_ROLES
+          .map((role) => [role, env[`LLM_MODEL_${role.toUpperCase()}`]] as const)
+          .filter(([, v]) => typeof v === "string" && v.length > 0 && v.length <= 120),
+      ) as Partial<Record<AgentRole, string>>,
       requestTimeoutMs: intIn(env, "LLM_REQUEST_TIMEOUT_MS", 60_000, 1_000, 600_000, problems),
     },
     storage: { masterKey },

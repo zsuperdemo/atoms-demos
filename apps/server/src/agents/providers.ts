@@ -22,6 +22,7 @@ export const PROVIDER_REGISTRY: Record<string, (settings: Settings) => LLMProvid
       baseUrl: settings.llm.fastcodeBaseUrl,
       apiKey: settings.llm.fastcodeApiKey,
       model: settings.llm.model,
+      roleModels: settings.llm.roleModels,
       timeoutMs: settings.llm.requestTimeoutMs,
     });
   },

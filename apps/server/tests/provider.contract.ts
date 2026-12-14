@@ -126,6 +126,54 @@ async function main(): Promise<void> {
     },
   );
 
+  // 按角色分模型 (P2): draftPrd→emma / draftSpec→bob / draftAppPage→alex, 各用角色配置
+  await withStub(
+    () => ({
+      status: 200,
+      body: {
+        choices: [{ message: { content: JSON.stringify(PRD_FIXTURE) } }],
+        usage: { prompt_tokens: 10, completion_tokens: 5 },
+      },
+    }),
+    async (baseUrl, captured) => {
+      const provider = new FastCodeProvider({
+        baseUrl, apiKey: "k", model: "model-default", timeoutMs: 5000,
+        roleModels: { emma: "model-emma", bob: "model-bob", alex: "model-alex" },
+      });
+      await provider.draftPrd("做一个待办事项应用");
+      check("draftPrd 使用 emma 角色模型", captured[0]?.body["model"] === "model-emma",
+        String(captured[0]?.body["model"]));
+      check("modelForRole 可观测 (qa 缺省回落默认)",
+        provider.modelForRole("qa") === "model-default" && provider.modelForRole("bob") === "model-bob");
+    },
+  );
+  await withStub(
+    () => ({
+      status: 200,
+      body: { choices: [{ message: { content: "<html><body>ok</body></html>" } }], usage: {} },
+    }),
+    async (baseUrl, captured) => {
+      const provider = new FastCodeProvider({
+        baseUrl, apiKey: "k", model: "model-default", timeoutMs: 5000,
+        roleModels: { alex: "model-alex" },
+      });
+      const spec = {
+        version: 1 as const,
+        core: {
+          appName: "待办事项", entity: { name: "task", label: "任务", table: "tasks", fields: [] },
+          endpoints: [], pages: [],
+          design: { primaryColor: "#13524E", density: "comfortable" as const },
+        },
+        filePlan: [], deps: { packages: [] },
+      };
+      const page = await provider.draftAppPage(spec as never);
+      check("draftAppPage 使用 alex 角色模型", captured[0]?.body["model"] === "model-alex",
+        String(captured[0]?.body["model"]));
+      check("draftAppPage usage.model 记实际模型", page.usage?.model === "model-alex",
+        JSON.stringify(page.usage));
+    },
+  );
+
   // 注册表: fastcode 无 key 拒绝构造; fake 为默认
   const baseEnv = {
     DATABASE_URL: "postgres://u:p@127.0.0.1:1/db",
@@ -142,6 +190,16 @@ async function main(): Promise<void> {
   check("默认供应商为 fake", fake.id === "fake-deterministic", fake.id);
   const fc = createProvider(loadSettings({ ...baseEnv, LLM_PROVIDER: "fastcode", FASTCODE_API_KEY: "k" }));
   check("fastcode 有 key 时构造成功", fc.id === "fastcode", fc.id);
+
+  // Settings: LLM_MODEL_<ROLE> 解析与回落 (B5 配置五件套之解析/校验面)
+  const { modelForRole } = await import("../src/config/settings.js");
+  const roleSettings = loadSettings({
+    ...baseEnv, LLM_MODEL: "model-base", LLM_MODEL_EMMA: "model-emma-x",
+  });
+  check("Settings 解析 LLM_MODEL_EMMA", roleSettings.llm.roleModels.emma === "model-emma-x",
+    JSON.stringify(roleSettings.llm.roleModels));
+  check("modelForRole 回落默认模型", modelForRole(roleSettings, "alex") === "model-base"
+    && modelForRole(roleSettings, "emma") === "model-emma-x");
 
   console.log(failures === 0 ? "\nCONTRACT ALL GREEN" : `\nCONTRACT FAILURES: ${failures}`);
   process.exit(failures === 0 ? 0 : 1);

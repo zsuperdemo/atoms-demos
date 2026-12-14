@@ -4,13 +4,18 @@ import type { GeneratedFile, LLMProviderPort, ProviderDraft, UsageInfo } from ".
 export interface FastCodeConfig {
   baseUrl: string;
   apiKey: string;
+  /** 默认模型 (LLM_MODEL) */
   model: string;
+  /** 按角色分模型 (P2): 键为 Agent 角色, 缺省回落 model */
+  roleModels?: Partial<Record<"mike" | "emma" | "bob" | "alex" | "qa", string>>;
   timeoutMs: number;
 }
 
 const PRD_SYSTEM = `你是产品经理 Emma。把用户的一句话需求转成结构化 PRD, 只输出一个 JSON 对象, 不要任何解释文字或代码围栏。JSON 形状:
 {"version":1,"title":"应用标题(<=80字)","summary":"一句话摘要(<=500字)","entity":{"name":"实体程序名(snake_case)","label":"实体展示名","fields":[{"name":"字段名(snake_case)","label":"展示名","type":"text|integer|decimal|boolean|date","required":true|false}]},"features":["功能点(<=8条)"],"acceptance":["验收标准(<=8条)"]}
 字段 1-12 个, 至少包含一个标题类 text 字段。`;
+
+const ITERATE_SYSTEM = `你是产品经理 Emma。用户要迭代一个已存在的应用: 给出现有 PRD 与变更需求, 输出更新后的完整 PRD (只输出一个 JSON 对象, 形状与 PRD 相同, 不要解释文字或代码围栏)。硬性规则: entity.name 必须与现有 PRD 完全一致 (数据连续性); 现有字段默认全部保留, 只按变更需求增改字段; features 与 acceptance 同步更新以覆盖新增能力。`;
 
 const SPEC_SYSTEM = `你是架构师 Bob。把 PRD 转成结构化 Spec, 只输出一个 JSON 对象, 不要任何解释文字或代码围栏。JSON 形状:
 {"version":1,"core":{"appName":"应用名","entity":{"name":"与PRD实体同名","label":"展示名","table":"数据表名(snake_case)","fields":[与PRD相同的字段数组]},"endpoints":[{"method":"GET|POST|PUT|DELETE","path":"/api/items","purpose":"说明"}],"pages":[{"path":"/","purpose":"说明"}],"design":{"primaryColor":"#RRGGBB","density":"comfortable|compact"}},"filePlan":[{"path":"web/index.html","generator":"alex","dependency":"narrow","purpose":"说明"}],"deps":{"packages":[]}}
@@ -50,7 +55,13 @@ export class FastCodeProvider implements LLMProviderPort {
 
   constructor(private readonly cfg: FastCodeConfig) {}
 
-  private async chat(system: string, user: string): Promise<{ content: string; usage: UsageInfo }> {
+  /** 角色模型解析 (B5 可观测): 与 Settings.modelForRole 同口径 — 角色配置优先, 缺省回落默认。 */
+  modelForRole(role: "mike" | "emma" | "bob" | "alex" | "qa"): string {
+    return this.cfg.roleModels?.[role] ?? this.cfg.model;
+  }
+
+  private async chat(system: string, user: string, role: "emma" | "bob" | "alex"): Promise<{ content: string; usage: UsageInfo }> {
+    const model = this.modelForRole(role);
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), this.cfg.timeoutMs);
     let res: Response;
@@ -62,7 +73,7 @@ export class FastCodeProvider implements LLMProviderPort {
           authorization: `Bearer ${this.cfg.apiKey}`,
         },
         body: JSON.stringify({
-          model: this.cfg.model,
+          model,
           messages: [
             { role: "system", content: system },
             { role: "user", content: user },
@@ -88,7 +99,7 @@ export class FastCodeProvider implements LLMProviderPort {
     return {
       content,
       usage: {
-        model: this.cfg.model,
+        model,
         promptTokens: json?.usage?.prompt_tokens ?? null,
         completionTokens: json?.usage?.completion_tokens ?? null,
       },
@@ -96,17 +107,26 @@ export class FastCodeProvider implements LLMProviderPort {
   }
 
   async draftPrd(requirement: string): Promise<ProviderDraft<unknown>> {
-    const { content, usage } = await this.chat(PRD_SYSTEM, `需求: ${requirement}`);
+    const { content, usage } = await this.chat(PRD_SYSTEM, `需求: ${requirement}`, "emma");
+    return { value: extractJson(content), usage };
+  }
+
+  async draftIterationPrd(base: Prd, requirement: string): Promise<ProviderDraft<unknown>> {
+    const { content, usage } = await this.chat(
+      ITERATE_SYSTEM,
+      `现有 PRD: ${JSON.stringify(base)}\n变更需求: ${requirement}`,
+      "emma",
+    );
     return { value: extractJson(content), usage };
   }
 
   async draftSpec(prd: Prd): Promise<ProviderDraft<unknown>> {
-    const { content, usage } = await this.chat(SPEC_SYSTEM, `PRD: ${JSON.stringify(prd)}`);
+    const { content, usage } = await this.chat(SPEC_SYSTEM, `PRD: ${JSON.stringify(prd)}`, "bob");
     return { value: extractJson(content), usage };
   }
 
   async draftAppPage(spec: Spec): Promise<ProviderDraft<GeneratedFile>> {
-    const { content, usage } = await this.chat(PAGE_SYSTEM, `Spec: ${JSON.stringify(spec)}`);
+    const { content, usage } = await this.chat(PAGE_SYSTEM, `Spec: ${JSON.stringify(spec)}`, "alex");
     const html = content.replace(/```(?:html)?/g, "").trim();
     if (!html.includes("<")) throw new AppError("LLM_UPSTREAM", "上游返回的页面不是 HTML");
     return { value: { path: "web/index.html", content: html }, usage };
