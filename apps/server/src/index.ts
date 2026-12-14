@@ -15,6 +15,7 @@ import { InProcEventBus } from "./events/bus.js";
 import { createProvider } from "./agents/providers.js";
 import { SubprocessSandboxDriver } from "./sandbox/sandbox.service.js";
 import { RunnerService } from "./services/runner.service.js";
+import { PublishService } from "./services/publish.service.js";
 import { DeterministicQaJudge } from "./agents/qa.js";
 import { Argon2Hasher } from "./lib/password.js";
 import { AuthService } from "./services/auth.service.js";
@@ -50,10 +51,14 @@ const runner = new RunnerService({
 });
 runner.startSweeper();
 
+const publish = new PublishService({
+  appData: appDataRepo, events: eventsRepo, bus, sandbox: sandboxDriver,
+});
+
 const app = createApp({
   settings, db, auth, projects,
   runs: runsRepo, events: eventsRepo, bus, appData: appDataRepo, files: filesRepo,
-  sandboxesRepo, sandboxes: sandboxDriver, runner,
+  sandboxesRepo, sandboxes: sandboxDriver, runner, publish,
 });
 
 serve({ fetch: app.fetch, hostname: settings.server.host, port: settings.server.port }, (info) => {

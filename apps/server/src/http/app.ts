@@ -16,6 +16,7 @@ import type { AppDataRepo } from "../db/repositories/appdata.repo.js";
 import type { FilesRepo } from "../db/repositories/files.repo.js";
 import type { EventBusPort } from "../events/bus.js";
 import type { RunnerService } from "../services/runner.service.js";
+import type { PublishService } from "../services/publish.service.js";
 import type { SandboxDriverPort } from "../sandbox/sandbox.service.js";
 
 export interface AppDeps {
@@ -31,6 +32,7 @@ export interface AppDeps {
   sandboxesRepo: SandboxesRepo;
   sandboxes: SandboxDriverPort;
   runner: RunnerService;
+  publish: PublishService;
 }
 
 export interface AppEnv {

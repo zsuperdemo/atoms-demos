@@ -105,6 +105,28 @@ export function runRoutes(deps: AppDeps) {
     return c.json({ data: { run: updated } });
   });
 
+  // 版本回滚 (P2/N12): 只动代码面, 数据不动; 回滚落账为 source=restore 新版本行
+  r.post("/projects/:id/versions/:no/rollback", async (c) => {
+    const session = requireSession(c);
+    const project = await projects.getOwned(session.user.id, c.req.param("id"));
+    const no = Number.parseInt(c.req.param("no"), 10);
+    if (!Number.isInteger(no) || no < 1) throw new AppError("VALIDATION_FAILED", "版本号不合法");
+    const version = await runner.rollback(project.id, no);
+    return c.json({ data: { version } });
+  });
+
+  // 基础发布 + 安全扫描门 (P2): 有发现且未显式确认 → 409 blocked (两路出路见 PublishService)
+  r.post("/projects/:id/publish", async (c) => {
+    const session = requireSession(c);
+    const project = await projects.getOwned(session.user.id, c.req.param("id"));
+    const body = (await c.req.json().catch(() => ({}))) as { versionNo?: number; confirmAnyway?: boolean };
+    const result = await deps.publish.publish(project.id, {
+      versionNo: typeof body.versionNo === "number" ? body.versionNo : undefined,
+      confirmAnyway: body.confirmAnyway === true,
+    });
+    return c.json({ data: { publish: result } }, result.status === "blocked" ? 409 : 200);
+  });
+
   r.post("/projects/:id/runs/:runId/stop", async (c) => {
     const session = requireSession(c);
     const project = await projects.getOwned(session.user.id, c.req.param("id"));

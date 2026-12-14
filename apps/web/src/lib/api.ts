@@ -1,7 +1,15 @@
 import type {
   ApprovalDTO, ArtifactDTO, FileDTO, MeDTO, MessageDTO, ProjectDetailDTO,
-  ProjectSummaryDTO, RunDTO, UserDTO,
+  ProjectSummaryDTO, RunDTO, UserDTO, VersionDTO,
 } from "@atoms/shared";
+
+export interface PublishResultDTO {
+  status: "live" | "blocked";
+  versionNo: number;
+  url: string | null;
+  findings: { file: string; rule: string; snippet: string }[];
+  decision: string;
+}
 
 // 平台 API 客户端: 会话靠 Cookie (credentials: include), 写操作带 X-Atoms-CSRF。
 let csrfToken: string | null = null;
@@ -82,6 +90,19 @@ export const api = {
     call<{ run: RunDTO }>("POST", `/api/projects/${id}/runs/${runId}/stop`),
   restartSandbox: (id: string) =>
     call<{ preview: { status: string; url: string; port: number } }>("POST", `/api/projects/${id}/sandbox/restart`),
+  rollbackVersion: (id: string, no: number) =>
+    call<{ version: VersionDTO }>("POST", `/api/projects/${id}/versions/${no}/rollback`),
+  // 发布门: blocked 以 409 + data 返回 (业务结果非异常), 故单独解析不走 call 的抛错路径
+  publish: async (id: string, opts: { versionNo?: number; confirmAnyway?: boolean }): Promise<PublishResultDTO> => {
+    const headers: Record<string, string> = { "content-type": "application/json" };
+    if (csrfToken) headers["x-atoms-csrf"] = csrfToken;
+    const res = await fetch(`/api/projects/${id}/publish`, {
+      method: "POST", headers, credentials: "include", body: JSON.stringify(opts),
+    });
+    const json = (await res.json()) as { data?: { publish: PublishResultDTO } } & ApiErrorBody;
+    if (json.data?.publish) return json.data.publish;
+    throw new ApiClientError(json.error?.code ?? "INTERNAL", json.error?.message ?? res.statusText, res.status);
+  },
   sandboxLogs: (id: string) => call<{ lines: string[] }>("GET", `/api/projects/${id}/sandbox/logs`),
   listFiles: (id: string) => call<{ items: FileDTO[] }>("GET", `/api/projects/${id}/files`),
   uploadFile: async (id: string, file: File): Promise<{ file: FileDTO }> => {

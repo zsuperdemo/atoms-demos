@@ -61,6 +61,7 @@ export function WorkspacePage({
   const [tab, setTab] = useState<"preview" | "console" | "version">("preview");
   const [device, setDevice] = useState<"desktop" | "tablet" | "mobile">("desktop");
   const [logs, setLogs] = useState<string[]>([]);
+  const [publishBlocked, setPublishBlocked] = useState<{ versionNo: number; findings: { file: string; rule: string; snippet: string }[] } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const lastSeq = useRef(0);
@@ -112,7 +113,8 @@ export function WorkspacePage({
     };
     const types = ["run.created", "run.status", "step.started", "step.completed", "step.failed",
       "message.created", "artifact.created", "approval.required", "approval.decided",
-      "approval.timeout", "sandbox.status", "preview.ready", "version.created", "run.completed", "file.uploaded"];
+      "approval.timeout", "sandbox.status", "preview.ready", "version.created", "run.completed", "file.uploaded",
+      "qa.judged", "version.rolled_back", "publish.scanned", "publish.live"];
     for (const t of types) es.addEventListener(t, onEvent);
     return () => es.close();
   }, [project.id, refresh]);
@@ -181,6 +183,37 @@ export function WorkspacePage({
       await refresh();
     } catch (err) {
       setError(err instanceof ApiClientError ? err.message : "停止失败");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function rollback(no: number) {
+    setBusy(true);
+    setError(null);
+    try {
+      await api.rollbackVersion(project.id, no);
+      await refresh();
+    } catch (err) {
+      setError(err instanceof ApiClientError ? err.message : "回滚失败");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function publish(confirmAnyway: boolean) {
+    setBusy(true);
+    setError(null);
+    try {
+      const result = await api.publish(project.id, { confirmAnyway });
+      if (result.status === "blocked") {
+        setPublishBlocked({ versionNo: result.versionNo, findings: result.findings });
+      } else {
+        setPublishBlocked(null);
+      }
+      await refresh();
+    } catch (err) {
+      setError(err instanceof ApiClientError ? err.message : "发布失败");
     } finally {
       setBusy(false);
     }
@@ -397,22 +430,68 @@ export function WorkspacePage({
         )}
 
         {tab === "version" && (
-          version ? (
-            <div className="version-card">
-              <h3>版本 {version.no}</h3>
-              <p className="small">{version.summary}</p>
-              <dl className="small">
-                <dt>Git 分支</dt><dd className="mono">{version.branch ?? "—"}</dd>
-                <dt>提交</dt><dd className="mono">{version.commitSha.slice(0, 8)}</dd>
-                <dt>测试结果</dt>
-                <dd>{version.testResult ? JSON.stringify(version.testResult) : "—"}</dd>
-                <dt>预览链接</dt>
-                <dd>{version.previewUrl ? <a href={version.previewUrl} target="_blank" rel="noreferrer">{version.previewUrl}</a> : "—"}</dd>
-              </dl>
-            </div>
-          ) : (
-            <p className="muted small">暂无版本。生成交付后在此呈现版本卡（描述 / 分支 / 测试结果 / 预览链接）。</p>
-          )
+          <div>
+            {detail && detail.versions.length > 0 ? (
+              <>
+                {detail.versions.map((v) => (
+                  <div key={v.no} className="version-card">
+                    <h3>版本 {v.no}{detail.latestVersionNo === v.no ? "（当前）" : ""}</h3>
+                    <p className="small">{v.summary}</p>
+                    <dl className="small">
+                      <dt>Git 分支</dt><dd className="mono">{v.branch ?? "—"}</dd>
+                      <dt>提交</dt><dd className="mono">{v.commitSha.slice(0, 8)}</dd>
+                      <dt>测试结果</dt>
+                      <dd>{v.testResult ? JSON.stringify(v.testResult) : "—"}</dd>
+                      <dt>预览链接</dt>
+                      <dd>{v.previewUrl ? <a href={v.previewUrl} target="_blank" rel="noreferrer">{v.previewUrl}</a> : "—"}</dd>
+                      <dt>对话锚点</dt>
+                      <dd>{v.anchorMessageId ? "已记录（回滚后可从此继续迭代）" : "—"}</dd>
+                    </dl>
+                    {detail.latestVersionNo !== v.no && (
+                      <button type="button" disabled={busy} onClick={() => void rollback(v.no)}>
+                        回滚到此版本（仅代码，数据不变）
+                      </button>
+                    )}
+                  </div>
+                ))}
+                <div className="label" style={{ marginTop: "var(--space-4)" }}>发布</div>
+                {detail.publish ? (
+                  <p className="small">
+                    已发布版本 {detail.publish.versionNo}：
+                    {detail.publish.url
+                      ? <a href={detail.publish.url} target="_blank" rel="noreferrer">{detail.publish.url}</a>
+                      : "（无地址）"}
+                    <span className="muted"> · {new Date(detail.publish.publishedAt).toLocaleString()}</span>
+                  </p>
+                ) : (
+                  <p className="small muted">尚未发布。发布前会先做安全扫描。</p>
+                )}
+                <button type="button" className="primary" disabled={busy} onClick={() => void publish(false)}>
+                  发布当前版本
+                </button>
+                {publishBlocked && (
+                  <div className="error-text" role="alert" style={{ marginTop: "var(--space-3)" }}>
+                    <p>安全扫描拦下版本 {publishBlocked.versionNo} 的发布，发现 {publishBlocked.findings.length} 项：</p>
+                    <ul className="small">
+                      {publishBlocked.findings.map((f, i) => (
+                        <li key={i} className="mono">{f.file} · {f.rule} · {f.snippet}</li>
+                      ))}
+                    </ul>
+                    <div className="row-gap">
+                      <button type="button" disabled={busy} onClick={() => void publish(false)}>
+                        已处理问题，重新扫描发布（Resolve All）
+                      </button>
+                      <button type="button" disabled={busy} onClick={() => void publish(true)}>
+                        仍要发布（Publish Anyway，留痕）
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </>
+            ) : (
+              <p className="muted small">暂无版本。生成交付后在此呈现版本卡（描述 / 分支 / 测试结果 / 预览链接）。</p>
+            )}
+          </div>
         )}
       </aside>
     </div>
