@@ -1,0 +1,371 @@
+[
+  {
+    "id": "H01",
+    "result": "pass",
+    "detail": "无登录页, 品牌与主标题呈现",
+    "shot": "shots/A-home.png"
+  },
+  {
+    "id": "H02",
+    "result": "pass",
+    "detail": "填写后开始做可点"
+  },
+  {
+    "id": "H03",
+    "result": "pass",
+    "detail": "清空后开始做禁用, 空提交不可达"
+  },
+  {
+    "id": "H10",
+    "result": "pass",
+    "detail": "空项目名为空时新建按钮禁用"
+  },
+  {
+    "id": "H09",
+    "result": "pass",
+    "detail": "空项目新建后列表出现条目"
+  },
+  {
+    "id": "H11",
+    "result": "pass",
+    "detail": "条目呈现状态词「还没开始」, 点击进工作区"
+  },
+  {
+    "id": "H11b",
+    "result": "pass",
+    "detail": "条目点击进入工作区 (空状态呈现)"
+  },
+  {
+    "id": "L01",
+    "result": "pass",
+    "detail": "工作区返回按钮回项目列表"
+  },
+  {
+    "id": "H05",
+    "result": "pass",
+    "detail": "示例卡「待办清单」点入进工作区并发起生成至计划确认面"
+  },
+  {
+    "id": "H06",
+    "result": "pass",
+    "detail": "示例卡「记账本」点入进工作区并发起生成至计划确认面"
+  },
+  {
+    "id": "H07",
+    "result": "pass",
+    "detail": "示例卡「图书管理」点入进工作区并发起生成至计划确认面"
+  },
+  {
+    "id": "H08",
+    "result": "pass",
+    "detail": "示例卡「留言板」点入进工作区并发起生成至计划确认面"
+  },
+  {
+    "id": "H04",
+    "result": "pass",
+    "detail": "一句话提交自动建项目进工作区并发起生成"
+  },
+  {
+    "id": "M01",
+    "result": "pass",
+    "detail": "时间线出现开始条目, 等待态呈现"
+  },
+  {
+    "id": "M02",
+    "result": "pass",
+    "detail": "计划确认面含计划摘要/确认主按钮/驳回次级",
+    "shot": "shots/B-approval-prd.png"
+  },
+  {
+    "id": "L02",
+    "result": "pass",
+    "detail": "团队 chips 呈现且带头标记在 Mike"
+  },
+  {
+    "id": "M04",
+    "result": "pass",
+    "detail": "驳回计划后本轮收口, 呈现没有通过与可重新提交说明",
+    "shot": "shots/B-reject-prd.png"
+  },
+  {
+    "id": "M03",
+    "result": "pass",
+    "detail": "确认计划后进入搭建方案确认面",
+    "shot": "shots/B-approval-spec.png"
+  },
+  {
+    "id": "M05",
+    "result": "pass",
+    "detail": "驳回方案后本轮收口, 消息指明没有通过的是搭建方案"
+  },
+  {
+    "id": "M06",
+    "result": "pass",
+    "detail": "方案面点「计划也要改」后收口, 消息指明没有通过的是产品计划"
+  },
+  {
+    "id": "M07",
+    "result": "pass",
+    "detail": "确认方案后构建推进至完成 (途经动手搭建=true)"
+  },
+  {
+    "id": "M08",
+    "result": "pass",
+    "detail": "完成态保留计划+方案双摘要",
+    "shot": "shots/B-done.png"
+  },
+  {
+    "id": "L03",
+    "result": "pass",
+    "detail": "阶段刻度六段全部完成态"
+  },
+  {
+    "id": "M11",
+    "result": "pass",
+    "detail": "时间线逐条人话且无事件码"
+  },
+  {
+    "id": "L04",
+    "result": "pass",
+    "detail": "对话流含用户需求与智能体署名消息"
+  },
+  {
+    "id": "R04",
+    "result": "pass",
+    "detail": "详细记录页签呈现原始事件码与运行输出"
+  },
+  {
+    "id": "R05",
+    "result": "pass",
+    "detail": "版本卡含版本号/摘要/检查词/打开这一版",
+    "shot": "shots/B-version-tab.png"
+  },
+  {
+    "id": "R01",
+    "result": "pass",
+    "detail": "预览/版本/详细记录三页签可切换"
+  },
+  {
+    "id": "M12",
+    "result": "pass",
+    "detail": "迭代生成第 2 版 (新字段表单=true, 旧数据保留=true)",
+    "shot": "shots/C-v2.png"
+  },
+  {
+    "id": "R06",
+    "result": "pass",
+    "detail": "回滚后新增 restore 版本行 (对话锚点=true)",
+    "shot": "shots/C-rollback.png"
+  },
+  {
+    "id": "R07",
+    "result": "pass",
+    "detail": "从回滚点再迭代生成第 4 版"
+  },
+  {
+    "id": "M13",
+    "result": "pass",
+    "detail": "@Bob 文本指定后主导标注 Bob 且注明你指定的"
+  },
+  {
+    "id": "R08",
+    "result": "pass",
+    "detail": "干净发布直通, 呈现已发布面与打开应用链接",
+    "shot": "shots/D-published.png"
+  },
+  {
+    "id": "R12",
+    "result": "pass",
+    "detail": "发布面显示版本号与发布时间"
+  },
+  {
+    "id": "L06",
+    "result": "pass",
+    "detail": "自动确认开启后无审批直通构建完成"
+  },
+  {
+    "id": "A09",
+    "result": "pass",
+    "detail": "记账本金额小数与日期录入后正确显示",
+    "shot": "shots/E-ledger-row.png"
+  },
+  {
+    "id": "R09",
+    "result": "pass",
+    "detail": "发布被拦面呈现 2 条发现与两处置按钮",
+    "shot": "shots/E-blocked.png"
+  },
+  {
+    "id": "R10",
+    "result": "pass",
+    "detail": "清除问题后复扫转发布成功面"
+  },
+  {
+    "id": "R11",
+    "result": "pass",
+    "detail": "点「了解风险, 仍然发布」后转已发布成功面",
+    "shot": "shots/F-anyway.png"
+  },
+  {
+    "id": "M09",
+    "result": "pass",
+    "detail": "澄清回答提交后继续至计划确认面",
+    "shot": "shots/G-clarify-answered.png"
+  },
+  {
+    "id": "M10",
+    "result": "pass",
+    "detail": "澄清跳过后继续至计划确认面"
+  },
+  {
+    "id": "L14",
+    "result": "pass",
+    "detail": "需求为空时开始生成禁用"
+  },
+  {
+    "id": "L07",
+    "result": "pass",
+    "detail": "@ 浮层打开且候选不含检查员",
+    "shot": "shots/H-mention.png"
+  },
+  {
+    "id": "L09",
+    "result": "pass",
+    "detail": "@ 无匹配时呈现没有找到这位成员"
+  },
+  {
+    "id": "L08",
+    "result": "pass",
+    "detail": "选择 Bob 后主导 chip 出现且 @ 片段清除 (输入框='')"
+  },
+  {
+    "id": "L10",
+    "result": "pass",
+    "detail": "点取消后主导 chip 消失"
+  },
+  {
+    "id": "L05",
+    "result": "pass",
+    "detail": "左栏示例 chip 点击即发起生成"
+  },
+  {
+    "id": "L13",
+    "result": "pass",
+    "detail": "运行中点停下来后呈现已停下来状态",
+    "shot": "shots/H-stopped.png"
+  },
+  {
+    "id": "L11",
+    "result": "pass",
+    "detail": "上传 .csv 后文件列表出现文件名"
+  },
+  {
+    "id": "L12",
+    "result": "pass",
+    "detail": "上传 .exe 被拒并呈现错误提示: 文件类型不允许: .exe (仅 png/jpg/md/txt/csv)"
+  },
+  {
+    "id": "H12",
+    "result": "pass",
+    "detail": "超长需求 (111 字) 完整呈现且页面无横向溢出",
+    "shot": "shots/J-long-req.png"
+  },
+  {
+    "id": "X01",
+    "result": "pass",
+    "detail": "特殊字符需求原样呈现, 脚本未执行 (无弹窗)",
+    "shot": "shots/J-special.png"
+  },
+  {
+    "id": "X02",
+    "result": "pass",
+    "detail": "开始做连点 3 次后库存类项目数 = 1 (期望 1)",
+    "shot": "shots/J-rapid.png"
+  },
+  {
+    "id": "R02",
+    "result": "pass",
+    "detail": "设备切换至手机后预览框变窄 (376→320)"
+  },
+  {
+    "id": "A01",
+    "result": "pass",
+    "detail": "预览 iframe 内应用呈现标题带/表单/空状态"
+  },
+  {
+    "id": "A02",
+    "result": "pass",
+    "detail": "新增记录后表格出现新行",
+    "shot": "shots/B-app-added.png"
+  },
+  {
+    "id": "A03",
+    "result": "pass",
+    "detail": "必填为空被浏览器校验拦截, 未新增行"
+  },
+  {
+    "id": "A08",
+    "result": "pass",
+    "detail": "布尔字段以徽记呈现"
+  },
+  {
+    "id": "A04",
+    "result": "pass",
+    "detail": "编辑回填保存后行内容更新 (点编辑后按钮=保存修改, 保存后按钮=新增任务)"
+  },
+  {
+    "id": "A06",
+    "result": "pass",
+    "detail": "超长值单元格换行, 应用页无横向溢出",
+    "shot": "shots/B-app-long.png"
+  },
+  {
+    "id": "A05",
+    "result": "pass",
+    "detail": "删除后该行消失"
+  },
+  {
+    "id": "X04",
+    "result": "pass",
+    "detail": "特殊字符记录以纯文本呈现, 未触发脚本弹窗"
+  },
+  {
+    "id": "A07",
+    "result": "pass",
+    "detail": "重新打开预览后此前记录仍在"
+  },
+  {
+    "id": "R03",
+    "result": "pass",
+    "detail": "重新打开预览后应用可交互, 状态呈现"
+  },
+  {
+    "id": "X03",
+    "result": "pass",
+    "detail": "生成中 (Bob 正在定搭建方案) 刷新后恢复并完成, 时间线 29 条, 当前 headline=做好了",
+    "shot": "shots/J-reload.png"
+  },
+  {
+    "id": "M14",
+    "result": "pass",
+    "detail": "3 字需求呈现还差一点信息 (弃权人话), 不生成版本",
+    "shot": "shots/J-abstain.png"
+  },
+  {
+    "id": "V01",
+    "result": "pass",
+    "detail": "移动首页无横向溢出, 四张示例卡呈现",
+    "shot": "shots/K-mobile-home.png"
+  },
+  {
+    "id": "V02",
+    "result": "pass",
+    "detail": "移动视口完成审批至生成完成主链",
+    "shot": "shots/K-mobile-done.png"
+  },
+  {
+    "id": "V03",
+    "result": "pass",
+    "detail": "移动视口预览内新增记录成功"
+  }
+]
