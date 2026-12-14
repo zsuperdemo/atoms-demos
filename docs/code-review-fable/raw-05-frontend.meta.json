@@ -1,0 +1,14 @@
+{
+  "facet": "05-frontend",
+  "session_id": "687375d3-6b59-4357-824b-b9d0252790c8",
+  "is_error": false,
+  "modelUsage": [
+    "claude-fable-5-2"
+  ],
+  "num_turns": 2,
+  "duration_ms": 171636,
+  "total_cost_usd": 0.9536689999999999,
+  "wall_s": 173,
+  "main_chars": 7211,
+  "extra_blocks": 1
+}

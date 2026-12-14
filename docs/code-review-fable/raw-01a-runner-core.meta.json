@@ -1,0 +1,14 @@
+{
+  "facet": "01a-runner-core",
+  "session_id": "f6afe376-58fa-421e-9508-cbce5ca7c622",
+  "is_error": false,
+  "modelUsage": [
+    "claude-fable-5-2"
+  ],
+  "num_turns": 2,
+  "duration_ms": 170576,
+  "total_cost_usd": 0.9804660000000001,
+  "wall_s": 173,
+  "main_chars": 9185,
+  "extra_blocks": 1
+}

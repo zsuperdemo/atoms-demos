@@ -1,0 +1,10 @@
+{
+  "facet": "03-sandbox",
+  "is_error": false,
+  "modelUsage": [
+    "claude-fable-5-2"
+  ],
+  "num_turns": 2,
+  "duration_ms": 273319,
+  "total_cost_usd": 1.122512
+}

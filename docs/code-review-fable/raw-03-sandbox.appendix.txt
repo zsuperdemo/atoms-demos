@@ -1,0 +1,16 @@
+验收门报出的 4 项均不在本轮产出范围内, 本轮不修复。
+
+- **来源**: `apps/server/tests/ui-fullchain2.ts` 与 `docs/ui-fullchain2/` 在会话开始时的 git 状态中已是未跟踪文件, 属于其他工作线的未提交改动。本轮没有创建或修改任何文件。
+- **约束**: 本轮任务明确要求只审查、不修改任何文件、不调用任何工具。修复这 4 项需要读写这两个文件, 与该约束冲突。
+- **本轮交付**: 面 3 审查报告已在上一条回复中完整给出 (16 条发现加已核无违反清单), 不受这 4 项影响。
+
+这 4 项的内容如下, 供所属工作线处理:
+
+| 文件 | 位置 | 问题 |
+|---|---|---|
+| `apps/server/tests/ui-fullchain2.ts` | 第 300 行 `scenarioMainChain` | 183 行, 超过硬上限 180 |
+| `apps/server/tests/ui-fullchain2.ts` | 第 724 行 `scenarioExceptions` | 92 行、17 个分支, 超过计分上限 80 行、15 分支 |
+| `apps/server/tests/ui-fullchain2.ts` | 第 1135 行 `main` | 101 行、27 个分支, 超过计分上限 |
+| `docs/ui-fullchain2/FEATURE-MATRIX.md` | 第 1 行 | 引用 `tests/ui-sim-server.ts`, 仓库内该文件位于 `apps/server/tests/ui-sim-server.ts` |
+
+如需我在本会话修复这 4 项, 请解除"不修改文件、不调用工具"的限制。

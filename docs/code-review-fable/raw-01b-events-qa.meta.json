@@ -1,0 +1,14 @@
+{
+  "facet": "01b-events-qa",
+  "session_id": "81549b9d-b8b9-4a62-b4dd-c42518afee8f",
+  "is_error": false,
+  "modelUsage": [
+    "claude-fable-5-2"
+  ],
+  "num_turns": 2,
+  "duration_ms": 139348,
+  "total_cost_usd": 0.7275984,
+  "wall_s": 141,
+  "main_chars": 6999,
+  "extra_blocks": 1
+}

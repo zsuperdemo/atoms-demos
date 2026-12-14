@@ -1,0 +1,14 @@
+{
+  "facet": "04-api-contract",
+  "session_id": "23dee286-f06e-413d-97ea-79419a6ed060",
+  "is_error": false,
+  "modelUsage": [
+    "claude-fable-5-2"
+  ],
+  "num_turns": 2,
+  "duration_ms": 167720,
+  "total_cost_usd": 0.8812906,
+  "wall_s": 169,
+  "main_chars": 8767,
+  "extra_blocks": 1
+}
