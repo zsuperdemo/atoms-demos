@@ -527,7 +527,7 @@ export function WorkspacePage({
             <div className="device-frame" data-device={device}>
               <div className="device-notch" aria-hidden="true" />
               {previewUrl
-                ? <iframe title="应用预览" src={previewUrl} />
+                ? <iframe key={`${detail?.latestVersionNo ?? 0}:${previewUrl}`} title="应用预览" src={previewUrl} />
                 : <div className="device-empty">做好后, 应用会出现在这里, 可以直接点着试用</div>}
             </div>
             <div className="row-gap preview-foot">
