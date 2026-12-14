@@ -2,8 +2,9 @@ import type { LeadAgent } from "./agents.js";
 
 // 生命周期与领域状态词汇 (v4 定案 4.3): 全系统各只有一套。
 
-/** 统一生命周期五相位; 各领域状态必须可投影到此。 */
-export type LifecyclePhase = "starting" | "running" | "stopping" | "stopped" | "failed";
+/** 统一生命周期相位; 各领域状态必须可投影到此。
+ * (G-09: stopping 从未产生 — stop 为阶段边界协作取消无独立驻留期, 已摘除。) */
+export type LifecyclePhase = "starting" | "running" | "stopped" | "failed";
 
 /** runs.status 全集 (与平台库 CHECK 约束同源, 改一处须同步迁移)。 */
 export const RUN_STATUSES = [
@@ -55,7 +56,8 @@ export interface DestructiveChangeDTO {
 export interface RunDTO {
   id: string;
   projectId: string;
-  kind: "create" | "iterate" | "fix" | "question";
+  /** run 类型 (G-10: 与 DB CHECK 同源收窄 — repairing 是 run 内状态, 澄清复用普通 run) */
+  kind: "create" | "iterate";
   status: RunStatus;
   /** 本轮主导智能体 (N11): @ 指定值, 缺省 "mike"; 真源在 runs.state, 此处为投影 */
   leadAgent: LeadAgent;
@@ -83,7 +85,7 @@ export interface ApprovalDTO {
   runId: string;
   kind: "prd" | "spec" | "destructive_migration";
   artifactId: string | null;
-  decision: "approve" | "revise" | "reject" | null;
+  decision: "approve" | "reject" | null;
   feedback: string | null;
   auto: boolean;
   deadlineAt: string | null;

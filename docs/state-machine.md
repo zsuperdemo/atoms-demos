@@ -12,7 +12,7 @@ succeeded / succeeded_with_issues / failed / cancelled 为终态 (RUN_TERMINAL_S
 
 | 状态 | 进入条件 | 出边 (触发 → 目标) | reject / 超时处置 |
 |---|---|---|---|
-| queued | POST /runs 创建 (jobs 租约排队) | runner 领取 → routing | 用户取消 → cancelled |
+| queued | POST /runs 创建 (进程内执行, 无队列 — G-07: jobs 表已删) | runner 直接进入 → routing | 用户取消 → cancelled |
 | routing | runner 启动 | Mike 结论 create 且项目无版本 → planning_prd; 结论 iterate 且有版本 → planning_prd (P2 已落地: kind 由 createRun 按项目有无版本派生, 基线 PRD/Spec 取当前版本 run 的工件, Emma 走 draftIterationPrd 增量 — 实体名变更判契约失败, Bob 表名以基线归一, build 只补新增列不动既有数据); Mike abstain → answering | — |
 | planning_prd | 路由完成 | Emma 产 PRD 且契约校验过 → awaiting_prd; 校验失败重试 1 次仍败 → failed (CONTRACT_INVALID; 降级阶梯 P2) | — |
 | awaiting_prd | PRD 审批单已开 (deadline_at 已记) | approve → planning_spec; reject → cancelled (记 APPROVAL_REJECTED + feedback, 项目回可再次提交态, 见下注); 超时 → 保持本态 + slot_released=true (释放项目单活跃名额, G1) + approval.timeout 事件; 超时后迟到 approve → 复查名额: 无其他活跃 run 则继续 planning_spec, 有则该审批单作废并记事件 (防双活跃) | reject 有转移, 不死锁; 超时不终结 run, 只释放名额 |

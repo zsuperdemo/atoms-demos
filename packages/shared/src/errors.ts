@@ -1,5 +1,6 @@
-// 错误代数 (v4 定案 4.3): 全系统唯一错误表达。
-// 业务错误是返回值 (Result), 只有技术失败抛异常且在边界翻译为 AppError。
+// 错误代数 (v4 定案 4.3, G-08 处置后口径): 全系统唯一错误表达。
+// 错误以 throw AppError 贯穿服务层, HTTP 层统一翻译为 ErrorBody;
+// 定案原设的 Result 返回值形态从未接线, 已摘除 (见 GAP-INVENTORY G-08)。
 
 export const ERROR_CODES = {
   UNAUTHENTICATED: { http: 401, retryable: false },
@@ -37,11 +38,6 @@ export class AppError extends Error {
     this.details = details;
   }
 }
-
-export type Result<T> = { ok: true; data: T } | { ok: false; error: AppError };
-
-export const ok = <T>(data: T): Result<T> => ({ ok: true, data });
-export const err = (error: AppError): Result<never> => ({ ok: false, error });
 
 export interface ErrorBody {
   error: { code: ErrorCode; message: string; details?: unknown; requestId: string };

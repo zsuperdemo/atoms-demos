@@ -47,7 +47,7 @@ export interface ApprovalRequiredData {
 
 export interface ApprovalDecidedData {
   approvalId: string;
-  decision: "approve" | "revise" | "reject";
+  decision: "approve" | "reject";
   auto: boolean;
 }
 

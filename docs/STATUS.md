@@ -32,8 +32,8 @@
   HMAC 令牌) 访问项目专属 PG schema; Docker 形态改为应用直连项目库。
 - LLM 默认: DeterministicFakeProvider 为测试替身 (明确标注, 不冒充真实智能);
   FastCodeProvider 已实现并经契约测试 + 一次真实冒烟, 经 LLM_PROVIDER=fastcode 切换。
-- 限额 (N10): 上传单文件上限在边界强制校验; 沙箱 CPU/内存为 Settings 登记值,
-  子进程形态不强制执行, Docker 形态 (P2) 按登记值执行。
+- 限额 (N10): 上传单文件上限在边界强制校验; 沙箱 CPU/内存登记值已随
+  G-12 摘除 (子进程形态无真实限制手段, Docker 形态不实跑, 无消费点)。
 - 额度 (22:31 令): 不设 run 预算硬上限; runs.budget_cny 只作记账口径;
   用量 (token/调用数) 记 run.state.usage, 记账失败不拦截生成;
   防失控只保留技术上限: 单 run 步数上限 (PIPELINE_MAX_STEPS_PER_RUN, 默认 64)

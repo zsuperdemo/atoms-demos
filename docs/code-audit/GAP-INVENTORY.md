@@ -162,6 +162,9 @@ G-05/G-06 成本与 quota 链 > G-15 真实供应商新界面复验 > 其余留�
 - 处置: 二选一 —— 删表迁移 + 修订状态机文档表述为进程内执行;
   或把 runner 改走 jobs 队列 (多实例部署才有必要, 当前形态不建议)。
 - 成本: 小 (删表改文档) / 中 (接队列)
+- 修复状态 (2026-12-15): 已摘除 — 迁移 0005_cleanup.sql 删除 jobs 表;
+  state-machine.md queued 行改写为「进程内执行, 无队列」与代码实情一致。
+
 
 ### G-08 Result<T> / ok / err 契约定义零消费
 
@@ -175,6 +178,9 @@ G-05/G-06 成本与 quota 链 > G-15 真实供应商新界面复验 > 其余留�
 - 处置: 摘除 Result/ok/err, 或在端口层 (agents/ports) 真实接线
   二选一; 当前 throw 形态已自洽, 建议摘除并在定案文档登记差异。
 - 成本: 小
+- 修复状态 (2026-12-15): 已摘除 — Result/ok/err 从 shared errors.ts
+  删除, 文件头注释改写为现行 throw AppError 口径; 全仓 typecheck 通过。
+
 
 ### G-09 LifecyclePhase 的 stopping 成员永不产生
 
@@ -189,6 +195,9 @@ G-05/G-06 成本与 quota 链 > G-15 真实供应商新界面复验 > 其余留�
   投影 stopping 并补前端呈现; 当前 stop 为阶段边界协作取消、
   无独立驻留期, 建议摘除。
 - 成本: 小
+- 修复状态 (2026-12-15): 已摘除 — LifecyclePhase 删除 stopping 成员
+  并在类型注释登记理由 (stop 为阶段边界协作取消, 无独立驻留期)。
+
 
 ### G-10 runs.kind 的 fix / question 两值从未写入
 
@@ -202,6 +211,10 @@ G-05/G-06 成本与 quota 链 > G-15 真实供应商新界面复验 > 其余留�
 - 处置: 随 G-03 裁决联动: 实现 repairing 则 fix 落地; question
   若不打算独立成 kind, 从 CHECK 摘除并在文档注明澄清复用口径。
 - 成本: 小
+- 修复状态 (2026-12-15): 已摘除 — G-03 落地形态为 run 内 repairing
+  状态而非独立 fix run; question 澄清复用普通 run 为现行口径。
+  迁移 0005 将 kind CHECK 收窄为 create/iterate, RunDTO.kind 类型同步。
+
 
 ### G-11 审批 decision 的 revise 值在契约面存在, API 面不存在
 
@@ -218,6 +231,10 @@ G-05/G-06 成本与 quota 链 > G-15 真实供应商新界面复验 > 其余留�
 - 处置: 从两处类型摘除 revise (与现行行为对齐), 或实现同 run 内
   revise 循环 (须先修订状态机表)。建议摘除。
 - 成本: 小 (摘除) / 中 (实现)
+- 修复状态 (2026-12-15): 已摘除 — ApprovalDTO.decision 与
+  ApprovalDecidedData.decision 删除 revise, 与输入 schema 及 decide()
+  的 approve/reject 两值对齐。
+
 
 ### G-12 沙箱资源限额 cpuCores / memoryMb 只登记不消费
 
@@ -231,6 +248,10 @@ G-05/G-06 成本与 quota 链 > G-15 真实供应商新界面复验 > 其余留�
 - 处置: 随 Docker 形态落地时在容器参数消费; 若 Docker 形态裁决
   不做, 两值应从 Settings 摘除以免误导。
 - 成本: 随 G-13
+- 修复状态 (2026-12-15): 已摘除 — Docker 形态不实跑 (G-13 仅静态
+  校验), cpuCores/memoryMb 从 Settings 与 .env.example 删除,
+  STATUS.md 限额登记同步改写。
+
 
 ### G-13 Docker 沙箱形态与 compose 本机未实跑
 
@@ -324,6 +345,9 @@ G-05/G-06 成本与 quota 链 > G-15 真实供应商新界面复验 > 其余留�
 - 处置: 随 G-07 同批迁移清理, 或接线为请求级 trace 贯穿
   (requestId 已在 http 层存在, 落 run 时写入即可)。
 - 成本: 小
+- 修复状态 (2026-12-15): 已摘除 — 随 G-07 同批迁移 0005 删除
+  runs.trace_id 列 (requestId 已在 HTTP 层存在, 无 run 级贯穿需求)。
+
 
 ### G-19 N13 / N14 / N15 (模板文件存储 / 生成应用认证 / 项目缩略图)
 

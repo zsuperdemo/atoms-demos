@@ -82,9 +82,6 @@ export interface Settings {
     projectsDir: string;
     portStart: number;
     portEnd: number;
-    /** 资源限额登记值 (N10): 子进程形态不强制, Docker 形态 (P2) 按此执行 */
-    cpuCores: number;
-    memoryMb: number;
   };
   llm: {
     /** 供应商注册表键 (E1: 走注册表不硬编码): fake | fastcode */
@@ -177,8 +174,6 @@ export function loadSettings(env: NodeJS.ProcessEnv = process.env): Settings {
       projectsDir: env["PROJECTS_DIR"] ?? "/tmp/atoms-projects",
       portStart: intIn(env, "SANDBOX_PORT_START", 19_100, 1_024, 65_535, problems),
       portEnd: intIn(env, "SANDBOX_PORT_END", 19_199, 1_024, 65_535, problems),
-      cpuCores: intIn(env, "SANDBOX_CPU_CORES", 1, 1, 16, problems),
-      memoryMb: intIn(env, "SANDBOX_MEMORY_MB", 512, 64, 32_768, problems),
     },
     llm: {
       provider: env["LLM_PROVIDER"] ?? "fake",
