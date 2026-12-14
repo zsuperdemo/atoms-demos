@@ -243,9 +243,26 @@ li.stage-active .stage-dot { background: var(--accent); border-color: var(--acce
 .mention-popup {
   position: absolute; left: 0; right: 0; bottom: calc(100% + 6px); z-index: 20;
   list-style: none; margin: 0; padding: 4px;
+  /* 玻璃面 (DESIGN glass overlay-only, 全站仅此一处): 兜底为纯色
+     surface-raised; 支持 backdrop-filter 时换 86% 不透明 + blur 14px +
+     saturate 1.35, 亮边 1px 内侧白 55%, 阴影取 float 档 */
   background: var(--surface-raised); border: none; border-radius: var(--radius-2);
-  box-shadow: var(--shadow-overlay); display: flex; flex-direction: column; gap: 2px; color: var(--ink);
+  box-shadow: var(--shadow-float), inset 0 0 0 1px rgba(255, 255, 255, 0.55);
+  display: flex; flex-direction: column; gap: 2px; color: var(--ink);
+  /* 入场 200ms: transform 走 standard、opacity 走 linear (逐属性分曲线),
+     transform-origin 在底边 — 从输入框长出 */
+  transform-origin: 50% 100%;
+  animation: mention-move var(--dur-base) var(--ease), mention-fade var(--dur-base) linear;
 }
+@supports (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)) {
+  .mention-popup {
+    background: color-mix(in srgb, var(--surface-raised) 86%, transparent);
+    backdrop-filter: blur(14px) saturate(1.35);
+    -webkit-backdrop-filter: blur(14px) saturate(1.35);
+  }
+}
+@keyframes mention-move { from { transform: translateY(6px) scale(0.98); } to { transform: none; } }
+@keyframes mention-fade { from { opacity: 0; } to { opacity: 1; } }
 .mention-popup button { display: flex; gap: 6px; align-items: center; width: 100%; text-align: left; background: none; border: none; min-height: 40px; padding: 4px 6px; border-radius: var(--radius-1); color: var(--ink); }
 @media (hover: hover) { .mention-popup button:hover { background: var(--surface-sunken); border: none; } }
 .switch-row { display: flex; gap: var(--space-2); align-items: center; font-size: var(--text-body-sm); cursor: pointer; min-height: 40px; }
