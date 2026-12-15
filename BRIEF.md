@@ -4,6 +4,7 @@
 
 ## 快速核验入口
 
+- **公网在线实测入口（VERIFIED）**：**`http://106.55.197.201`**（免注册直开即用；云主机 Docker Compose 单镜像 `postgres:16` + `atoms-demo-app`，真实接入 `claude-opus-5-5`；已发布团队周报应用实例：`http://106.55.197.201/p/16bce705-4b3eb99bf0e9b937/`）。
 - **免注册打开即用**：严格落实「无需注册功能」要求，浏览器直开即获静默访客会话（`__Host-sid` / `sid` + CSRF 同步令牌/Origin 双检）。
 - **一条命令零配置启动（推荐）**：前置仅需 Node 20+，自带内置 PostgreSQL、主密钥生成、前端构建、数据库迁移与单端口托管（支持 Windows 11 与 macOS Apple Silicon，macOS 外置 ExFAT 卷自动迁库至本机 APFS）：
   ```bash
@@ -16,7 +17,7 @@
   FASTCODE_API_KEY=<从运行环境注入，严禁写入仓库或前端>
   LLM_MODEL=claude-opus-5-5   # 默认覆盖全部五角色，支持 claude-opus-5.5 别名归一化与按角色覆盖
   ```
-- **Docker 单镜像部署**：`cp .env.example .env`（替换 `MASTER_KEY`，按需注入 `FASTCODE_API_KEY` 与 `HOST_PORT`）后执行 `docker compose up --build`（单端口同源提供界面、API 与 `/p/` 预览，含 `restart: unless-stopped`）。
+- **Docker 单镜像部署（云主机实跑 VERIFIED）**：`cp .env.example .env`（替换 `MASTER_KEY`，按需注入 `FASTCODE_API_KEY` 与 `HOST_PORT`）后执行 `docker compose up --build`（单端口同源提供界面、API 与 `/p/` 预览，含 `restart: unless-stopped`；已实跑部署于 `http://106.55.197.201`）。
 - **核心文档索引**：
   - 项目总览与运行指南：[README.md](./README.md)
   - 飞书五维评估逐条对账与全量测试表：[docs/SUBMISSION.md](./docs/SUBMISSION.md)
@@ -58,6 +59,7 @@
 
 | 能力域 | 具体实现内容 | 一手实测证据（VERIFIED） |
 |---|---|---|
+| **公网云端 Docker Compose 部署与全链路实测** | 单镜像 `Dockerfile` + `docker-compose.yml`（`postgres:16` + `atoms-demo-app`）实跑部署于 **`http://106.55.197.201`**，真实接入 `claude-opus-5-5`，兼容纯 HTTP 公网非安全上下文（`randomUuid()` `crypto.getRandomValues` 回退） | 公网独立 Chrome 全链路冒烟 **24/24 ALL GREEN（160.1s）**（`/healthz` & `/readyz` `200 ready+db:true`、公网 SSE 流式生成、Emma 计划卡确认、Bob+Alex+QA `succeeded`、`/p/<slug>/` iframe `POST 201` 入远程 `postgres:16` + 刷新持久化、`SourceInspector` 5/5 文件、发布直开 `http://106.55.197.201/p/16bce705-4b3eb99bf0e9b937/` `200 OK`、顶栏 `¥3.67 / 限额 ¥10.00`、0 console/page/401/403/5xx），日志见 `docs/full-audit-20261215/prod-smoke-106-20261215.log` |
 | **真实付费大模型全链闭环（`claude-opus-5-5`）** | 全 5 角色默认 `claude-opus-5-5`（支持 `claude-opus-5.5` 别名归一化与按角色覆盖），完整 Haiku/Sonnet/Opus 单价表，`max_tokens` 截断守卫、SSE 重试与进度背压 | `pnpm test:fastcode` **2/2 ALL GREEN**（`待办清单` 183.4s / `¥4.31`、`记账本` 135.3s / `¥3.32`，QA 3/3 `pass`，预览 CRUD + 重启持久化 PASS）；`pnpm test:fastcode:ui` 真实 Chrome **38/38 ALL GREEN**（184.5s，自写 CRM 需求全链点击、iframe 内真实增改删查 + 刷新持久化、顶栏实时金额 `¥4.03 / 限额 ¥10.00`、零 console/page/HTTP 报错），日志见 `docs/full-audit-20261215/fastcode-paid-smoke-20261215.log` |
 | **免注册工作台与多智能体协作流** | 静默访客会话、需求路由与短需求澄清、PRD/Spec 双摘要同屏一次确认（人话验收标准、附意见分项驳回、一键「按修改意见重拟」、超时释放名额）、`@Mike/@Emma/@Bob/@Alex` 指定主导、文件上传白名单、自动确认开关 | `e2e` 132 项 + `e2e-p3` 14 项 + `integration` 20 项 + `ui-fullchain2` **104/104** 真实 Chrome 全绿 |
 | **语义合成、确定性 Codegen 与真实数据持久化** | 确定性 Codegen 字节快照 + PostgreSQL 专属 Schema + 增量 DDL；演示模式内置 5 基准 + 16 领域 + CSV 表头语义合成；生成应用内置实时 KPI 统计带、搜索/布尔筛选、行内编辑/勾选与 CSV 导出 | `codegen.snapshot` 11/11、`page.render` 22/22、`wave2.regressions` 25/25；页面刷新、沙箱重启、平台强杀重启后数据持久化均经实测通过 |
@@ -70,7 +72,7 @@
 | 边界项 | 当前状态与诚实口径 | 原因说明 |
 |---|---|---|
 | **应用级沙箱隔离形态** | 当前为本机子进程沙箱（独立工作目录 + 端口账本 + 回环监听 + HMAC 内部数据 API）+ 浏览器侧 `CSP: sandbox` 不透明源隔离，**未实现每应用独立容器/MicroVM 沙箱** | 轻量单机可一条命令零依赖启动；上层已抽象 `SandboxDriver` 端口，后续可无侵入替换为容器驱动 |
-| **Docker 本机实跑** | 已备齐单镜像 `Dockerfile` 与 `docker-compose.yml`（含 `HOST_PORT` 映射与 `restart: unless-stopped`），但当前 macOS 开发机未安装 Docker daemon，镜像与 compose 为静态校验（同构单端口形态已由 `pnpm start` 实测） | 待云主机部署阶段实跑 `docker compose up --build` 验证 |
+| **公网部署协议形态** | Docker Compose 单镜像与云主机公网部署已于 **`http://106.55.197.201`** 实跑验证（VERIFIED），当前为**纯 HTTP 公网 IP 直连形态**（`COOKIE_SECURE=0`），**未绑定自有域名与 HTTPS/TLS 证书** | 评测直连免域名依赖；接入自有域名与 HTTPS 反代后仅需在 `.env` 配置 `PUBLIC_ORIGIN` 与 `COOKIE_SECURE=1` |
 | **评测统计口径** | 全部「全绿/通过」均为带独立验证器的单次通过口径（`pass@1` + 失败时 1 轮修复回路 = 带验证器 `pass@2`），未度量多轮一致性 `pass^k` 与大规模统计单位成功成本 | 严守实事求是口径，不以单次全绿外推统计稳定率 |
 | **明确裁剪范围外项** | 不做登录/注册页（契合原题「无需注册功能」）、增长 4 Agent（Iris/Sarah/Adrian/David）、Race Mode、自定义域名/DNS、公开社区分享/Remix、支付、数据库在线浏览器、GitHub OAuth、离线压测平台 | 聚焦主链质量、安全发布治理与可交付闭环 |
 
@@ -99,8 +101,8 @@
 
 | 评估维度 | 核心关注点 | 实测落地证据（VERIFIED） | 诚实边界 |
 |---|---|---|---|
-| **1. 完成度** | 功能完整性、稳定性、基本工程质量 | 免注册主链 + 澄清 + 双摘要审批/一键重拟 + 迭代/破坏性门 + 回滚 + 任意版只读源码检视与 ZIP 导出 + 发布前 `publishDiff` + 五类四级安全扫描发布门 + `@` 主导全链跑通；**`pnpm test:all` 27/27 门与套件、827 项检查全绿（8m2s）**；**`claude-opus-5-5` 真实付费后端 E2E 2/2 全绿 + 真实 Chrome 全界面点击冒烟 38/38 全绿**（零 console/page/HTTP 报错）；`codespecs` **Villa 5D Grade S+ 100/100（0 HARD / 0 SCORED）** | Docker daemon 本机未装（静态校验）；按单次带验证器 `pass@2` 口径报告 |
+| **1. 完成度** | 功能完整性、稳定性、基本工程质量 | 免注册主链 + 澄清 + 双摘要审批/一键重拟 + 迭代/破坏性门 + 回滚 + 任意版只读源码检视与 ZIP 导出 + 发布前 `publishDiff` + 五类四级安全扫描发布门 + `@` 主导全链跑通；**`pnpm test:all` 27/27 门与套件、827 项检查全绿（8m2s）**；**`claude-opus-5-5` 真实付费后端 E2E 2/2 全绿 + 本地 Chrome 38/38 全绿 + 公网云端 Docker Compose（`http://106.55.197.201`）真实 Chrome 24/24 全绿**（零 console/page/401/403/5xx 报错）；`codespecs` **Villa 5D Grade S+ 100/100（0 HARD / 0 SCORED）** | 公网实例为纯 HTTP IP（未配自有域名 HTTPS）；按单次带验证器 `pass@2` 口径报告 |
 | **2. 工程思维** | 任务拆解、技术选型、复杂度控制、取舍能力 | 严格单向分层（`routes → services → repos/ports`）+ `.codespecs.json` 传递分层策略（`enforce_transitive=true`）+ **12 条 `arch.fitness`** 规则 + ADR 权衡记录；确定性 Codegen 与 LLM 表现层解耦；QA 三态弃权传播不变式；16 态状态机终态可达性证明；`extreme.chaos` **48/48** 并发/SIGKILL/模糊/12/12 变异防线；全仓与 Git 全史 **0 密钥泄露** | 子进程沙箱未升容器（已留 `SandboxDriver` 端口）；严守范围不堆范围外能力 |
 | **3. 用户体验** | 交互清晰度、流程顺畅度、真实可用性 | 100% 免注册打开即用；`calm-workbench` 光学触感工作台 + $C^1$ Hermite 动力学；普通视图零术语、实时团队芯片协作态、真实 LLM 流式字数递增、上滚暂停与「回到最新」、完成态耗时与步数小结；生成应用自带实时 KPI 带、搜索筛选、行内编辑与 CSV 导出；**`ui-fullchain2` 104/104** + **`test:fastcode:ui` 38/38**（真实 iframe 内 POST/PUT/DELETE 与刷新持久化 + 顶栏 `¥4.03 / 限额 ¥10.00`）；`uispecs` 五工具门全 PASS，8 维视觉审评全 **≥ 9.1/10** | 演示模式诚实标明「演示模式」；接真实模型后切为 `当前引擎：claude-opus-5-5` |
 | **4. 创新性** | 亮点设计、独特视角、可扩展潜力 | ① 组织本体化 5 智能体契约 + 独立三态 QA（`abstain` 传播 + 有界 1 轮修复）；② 五类四级发布安全扫描门 + 必选理由放行治理账本 + fail-closed 自动销账 + 模板 SAST；③ 同源 `/p/` 反代 + `CSP: sandbox` 不透明源 + 16–64ms 常驻空白沙箱池；④ 16 领域 + CSV 语义合成工作台 + 任意版只读源码检视 + 光学 $C^1$ 动力学 | 明确标注为架构与验证闭环创新，不夸大未实现的商业云能力 |
-| **5. 可交付性** | 文档清晰度、可运行程度、整体完成质量 | `pnpm install && pnpm start` 一条命令零配置直起（Windows 11 与 macOS ExFAT 自动迁库 APFS 跨重启持久化均实测通过）；单镜像 `Dockerfile` 与 `docker-compose.yml` 就绪；`BRIEF.md`、`README.md`、`docs/SUBMISSION.md`、`docs/STATUS.md`、`docs/HIGHLIGHTS.md`、`docs/state-machine.md` 全口径对齐无矛盾；全部环境变量使用占位符、零敏感信息入仓 | 公网可访问链接将在云主机完成部署后回填提交通道 |
+| **5. 可交付性** | 文档清晰度、可运行程度、整体完成质量 | **公网在线实测入口 `http://106.55.197.201` 已上线并经 Docker Compose + 公网 Chrome 24/24 全链路验通**（已发布实例 `http://106.55.197.201/p/16bce705-4b3eb99bf0e9b937/`）；`pnpm install && pnpm start` 一条命令零配置直起（Windows 11 与 macOS ExFAT 自动迁库 APFS 跨重启持久化均实测通过）；`BRIEF.md`、`README.md`、`docs/SUBMISSION.md`、`docs/STATUS.md`、`docs/HIGHLIGHTS.md`、`docs/state-machine.md` 全口径对齐无矛盾；全部环境变量使用占位符、零敏感信息入仓 | 公网部署为纯 HTTP IP 形态（接入自有域名与 HTTPS 反代后可切 `COOKIE_SECURE=1`） |

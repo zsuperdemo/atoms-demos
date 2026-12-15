@@ -483,5 +483,30 @@ docs/code-audit/GAP-INVENTORY.md):
 - **零密钥安全与卫生审计**：全仓 tracked/untracked 文件、存档日志及 `git log -p --all` 全历史扫描结果为 `0` 真实 API Key（`sk-...`）、`0` 非空 `FASTCODE_API_KEY=`、`0` 服务器口令、`0` `.env` 文件、`0` 私钥块；ExFAT `._*` 侧车文件清理归零。
 
 ### UNOBSERVED（未实测，如实边界）
-- Docker daemon / 容器沙箱隔离：本机未安装 Docker，单镜像 `Dockerfile` 与 `docker-compose.yml` 保持静态校验（单端口同构形态已由 `pnpm start` 实测；待云主机部署阶段实跑验证）。
+- Docker daemon / 容器沙箱隔离：本机未安装 Docker，单镜像 `Dockerfile` 与 `docker-compose.yml` 保持静态校验（**已于下节云主机 Docker Compose 部署与公网验收轮实跑通过并关闭**）。
 - 原生 Windows 与 Linux 上的最新提交复跑（本轮实测于 macOS；基线 `2ef1f72` 已在 Windows 11 实测）。
+
+## 云主机 Docker Compose 部署与公网 Chrome 全链路验收轮 (2026-12-15)
+
+本轮完成云主机单镜像 Docker Compose 正式上线与跨公网独立真实 Chrome 端到端验收，并捕获修复了一处仅在公网纯 HTTP 非安全上下文暴露的前端真实缺陷。
+
+### 核心部署与修复
+1. **云主机单镜像 Docker Compose 部署（`http://106.55.197.201`）**：
+   - 运行形态：`postgres:16`（`atoms-demo-db-1`, `Up (healthy)`）+ `atoms-demo-app`（`atoms-demo-app-1`, `Up (healthy)`, `0.0.0.0:80->8080/tcp`），全量数据库迁移 `0001_init.sql`..`0009_finding_ledger.sql` 自动执行，`LLM_PROVIDER=fastcode`、`LLM_MODEL=claude-opus-5-5`、`SANDBOX_POOL_SIZE=2`；远端 `.env` 严格 `chmod 600`，零凭据进入仓库。
+2. **公网纯 HTTP 实测捕获并修复真实缺陷（commit `abc83ee`）**：
+   - 根因：本地 `localhost`/`127.0.0.1` 被浏览器视为安全上下文（`window.isSecureContext === true`），而公网纯 HTTP IP（`http://106.55.197.201`）下 `window.isSecureContext === false`，Chrome 不暴露 `crypto.randomUUID`，导致首页/工作区建项与发起生成抛 `TypeError: crypto.randomUUID is not a function`；
+   - 修复：在 `apps/web/src/lib/api.ts` 新增 RFC 4122 v4 `randomUuid()` 辅助函数（优先 `crypto.randomUUID()`，非安全上下文回退 `crypto.getRandomValues`），替换 `api.ts`、`useWorkspaceActions.ts`、`ProjectListPage.tsx` 全部 4 处调用并热重建云端容器上线；`arch.fitness` 12/12 与 `codespecs` Villa 5D Grade S+ 100/100 零退化。
+
+### 公网实机验收证据（VERIFIED，2026-12-15）
+- **独立公网 Chrome 全链路端到端冒烟（`http://106.55.197.201`，`claude-opus-5-5`）**：**`PROD LIVE SMOKE ALL GREEN`（24/24 PASS，耗时 160.1s）**，完整日志存档 `docs/full-audit-20261215/prod-smoke-106-20261215.log`：
+  - 公网健康探针：`GET /healthz` `200 {"status":"ok"}`、`GET /readyz` `200 {"status":"ready","db":true}`；
+  - 首页与工作区：公网直开免注册，引擎标识 `当前引擎：claude-opus-5-5`（非演示模式），4 张示例卡可见，输入自定义需求「做一个团队周报收集应用，包含成员姓名、本周产出、阻塞项和是否已完成」跳转工作区 `/projects/16bce705`；
+  - 公网 HTTP 真实 SSE 流式与协作完成：观测到公网 SSE 流式字数递增（`samples=12,18,19,323,463,547,699,724`）→ 到达 Emma 真实计划确认卡 → 点击「确认, 开始搭建」→ Bob + Alex + QA 到达终态 `succeeded`（`做好了`，`总耗时 2 分 32 秒 完成 9 步`）；
+  - 远程预览 iframe CRUD 与 `postgres:16` 持久化：公网预览 iframe `/p/16bce705-4b3eb99bf0e9b937/` 填表提交真实周报记录返回 **`POST 201`**，刷新预览 iframe 后远程 `postgres:16` 持久化记录（`林知夏`）完整保留；
+  - 源码检视与正式发布：`详细记录` `SourceInspector` 完整加载全部 5 个版本文件（`app.json`、`db/schema.sql`、`web/api.d.ts`、`web/index.html`、`server.mjs`）；`版本` 页签点击「发布应用」，`.publish-live` 展示公网地址 **`http://106.55.197.201/p/16bce705-4b3eb99bf0e9b937/`**，公网直开返回 `200 OK` 并干净渲染持久化记录；
+  - 实时用量与零报错：顶栏实时用量显示 **`访客 今天的使用量约 ¥3.67 / 限额 ¥10.00`**（严格 > ¥0.00）；全链路 **0 console / 0 page / 0 HTTP 401/403/5xx 报错**。
+
+### 剩余诚实边界（UNOBSERVED / 明确边界）
+- 公网实例当前为纯 HTTP IP 直连形态（未配置自有域名与 HTTPS/TLS 证书；接入 HTTPS 反代后设置 `PUBLIC_ORIGIN` 与 `COOKIE_SECURE=1` 即可）；
+- 生成应用运行时仍为本机子进程沙箱 + 浏览器 `CSP: sandbox` 隔离，未实现每应用独立容器/MicroVM 沙箱；
+- 原生 Windows 上的最新提交复跑（Linux 云端 Docker Compose 与 macOS 均已实测最新提交；基线 `2ef1f72` 已在 Windows 11 实测）。

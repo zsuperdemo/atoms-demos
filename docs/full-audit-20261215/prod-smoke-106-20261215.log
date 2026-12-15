@@ -1,0 +1,45 @@
+[prod-smoke] Live public-internet Chrome E2E against http://106.55.197.201 (model=claude-opus-5-5)
+
+[1] Public HTTP Health & Readiness Probes
+  PASS GET /healthz returns 200 — 200 {"status":"ok"}
+  PASS GET /readyz returns 200 ready + db:true — 200 {"status":"ready","db":true}
+[prod-smoke] launching Chrome: /Applications/Google Chrome.app/Contents/MacOS/Google Chrome
+
+[2] Home Page & Real claude-opus-5-5 Engine Verification
+  PASS 首页公网加载成功
+  PASS 首页引擎标识显示 claude-opus-5-5 且非演示模式 — 当前引擎：claude-opus-5-5
+  PASS 首页 4 张示例卡可见 — count=4
+  PASS 输入真实自定义团队周报需求 — 做一个团队周报收集应用，包含成员姓名、本周产出、阻塞项和是否已完成
+  PASS 点击开始按钮发起真实 claude-opus-5-5 生成
+  PASS 跳转至工作区路由 — /projects/16bce705
+  PASS 工作区引擎标识显示 claude-opus-5-5 且非演示模式 — 当前引擎：claude-opus-5-5
+
+[3] Public HTTP Real SSE Streaming, Plan Confirmation & Build/QA Completion
+  PASS 公网 SSE 推流到达 Emma 真实计划确认卡 — snapshots=27
+  PASS 点击「确认, 开始搭建」继续 Bob + Alex + QA 搭建
+  PASS 公网 HTTP 观测到真实 LLM 流式字数递增进度 — samples=12,18,19,323,463,547,699,724
+  PASS Bob + Alex + QA (claude-opus-5-5) 到达终态 succeeded (做好了) — 做好了
+  PASS 完成摘要包含总耗时与完成步数 — 总耗时 2 分 32 秒 完成 9 步
+
+[4] Live Remote Preview Iframe CRUD (POST 201) + PostgreSQL Persistence
+  PASS 公网预览 iframe /p/<slug>/ 加载就绪 — /p/16bce705-4b3eb99bf0e9b937/
+  PASS 预览 iframe 表单提交真实周报记录并返回 POST 201 — fields=6 post201=http://106.55.197.201/p/16bce705-4b3eb99bf0e9b937/api/items
+  PASS 刷新预览 iframe 后远端 postgres:16 持久化记录仍在 — member=林知夏
+  INFO desktop workspace screenshot saved -> /Users/apple/.gemini/antigravity-cli/brain/242a4968-66a0-4733-b866-2180ef4bee36/scratch/prod-live-desktop.png
+
+[5] SourceInspector (5 Files) & Version Publish
+  PASS 详细记录 SourceInspector 加载全部 5 个版本源码文件 — app.json, db/schema.sql, web/api.d.ts, web/index.html, server.mjs
+  PASS 版本页签展示第 1 版
+  PASS 点击「发布应用」成功且 .publish-live 展示公网发布 URL — http://106.55.197.201/p/16bce705-4b3eb99bf0e9b937/
+
+[6] Top-Bar Cost Readout (> ¥0.00), Direct Published URL & Mobile Screenshot
+  PASS 顶栏实时用量金额严格大于 ¥0.00 — 访客 今天的使用量约 ¥3.67 / 限额 ¥10.00
+  PASS 公网直开已发布应用 URL 返回 200 OK — 200 http://106.55.197.201/p/16bce705-4b3eb99bf0e9b937/
+  PASS Chrome 直开已发布公网 URL 干净渲染持久化记录 — member=林知夏
+  INFO mobile published app screenshot saved -> /Users/apple/.gemini/antigravity-cli/brain/242a4968-66a0-4733-b866-2180ef4bee36/scratch/prod-live-mobile.png
+  PASS 全链路零 console / page / HTTP 401/403/5xx 报错 — console=0 page=0 http=0
+
+LIVE_PUBLISHED_URL: http://106.55.197.201/p/16bce705-4b3eb99bf0e9b937/
+LIVE_COST_READOUT: 访客 今天的使用量约 ¥3.67 / 限额 ¥10.00
+SUMMARY: 24 passed, 0 failed in 160.1s
+PROD LIVE SMOKE ALL GREEN

@@ -1,6 +1,7 @@
 # Atoms-Demo
 
-> **笔试/评审简要说明文档**：请先阅读根目录 **[BRIEF.md](./BRIEF.md)**（实现思路与关键取舍、当前完成程度与诚实边界、P0–P3 后续扩展优先级、飞书五维评估逐维实测对照）。
+> **笔试/评审简要说明文档**：请先阅读根目录 **[BRIEF.md](./BRIEF.md)**（实现思路与关键取舍、当前完成程度与诚实边界、P0–P3 后续扩展优先级、飞书五维评估逐维实测对照）。  
+> **公网在线实测入口（VERIFIED）**：**`http://106.55.197.201`**（免注册直开即用；云主机 Docker Compose 单镜像 `postgres:16` + `atoms-demo-app`，真实接入 `claude-opus-5-5`；已发布团队周报应用示例：`http://106.55.197.201/p/16bce705-4b3eb99bf0e9b937/`）。
 
 输入一句话需求，五个智能体（Mike 路由 / Emma 产品 / Bob 架构 / Alex 编码 / QA 独立判定）协作生成一个可运行的全栈应用（React + Hono + PostgreSQL），在工作区内实时预览、真实交互，数据持久化保存，支持对话迭代、版本回滚、任意版本源码检视与导出、以及发布前五类四级安全扫描治理。
 
@@ -75,7 +76,7 @@ cp .env.example .env        # MASTER_KEY 必须替换: openssl rand -base64 32
 HOST_PORT=8080 docker compose up --build   # 打开 http://localhost:8080
 ```
 
-单个镜像同源提供界面、API 与 `/p/` 预览，支持 `HOST_PORT` 宿主机端口映射与 `restart: unless-stopped` 守护；挂在自有域名与 HTTPS 反代后方时，在 `.env` 设置对外 `PUBLIC_ORIGIN` 与 `COOKIE_SECURE=1` 即可。注：当前 macOS 开发机未安装 Docker daemon，镜像与 `docker-compose.yml` 已做静态校验（同一套单端口同源形态已由 `pnpm start` 实测走通）。
+单个镜像同源提供界面、API 与 `/p/` 预览，支持 `HOST_PORT` 宿主机端口映射与 `restart: unless-stopped` 守护；已在云主机实跑验证（Docker Compose `postgres:16` + `atoms-demo-app`，公网入口 **`http://106.55.197.201`**，公网 Chrome 24/24 全链路实测通过）。当前公网实例为纯 HTTP IP 形态（前端幂等键已内置 `crypto.getRandomValues` 非安全上下文兼容回退）；挂在自有域名与 HTTPS 反代后方时，在 `.env` 设置对外 `PUBLIC_ORIGIN` 与 `COOKIE_SECURE=1` 即可。
 
 ### 模型供应商与环境变量配置
 
@@ -129,6 +130,7 @@ cd apps/server && node --import tsx tests/<套件>.ts   # 单跑指定套件
 
 ### 最新实测结果总览（2026-12-15，macOS）
 
+- **公网云端 Docker Compose 实时 Chrome 端到端冒烟（`http://106.55.197.201`，`postgres:16` + `atoms-demo-app`，`claude-opus-5-5`）**：**24/24 ALL GREEN（160.1s）— `PROD LIVE SMOKE ALL GREEN`**（`/healthz` & `/readyz` `200 {"status":"ready","db":true}`、公网首页与工作区真实引擎标识 `当前引擎：claude-opus-5-5`、自定义团队周报需求公网 SSE 流式字数递增、Emma 计划卡确认、Bob+Alex+QA `succeeded` `总耗时 2 分 32 秒 完成 9 步`、公网预览 iframe 填表 `POST 201` 写入远程 `postgres:16` 并刷新持久化、`SourceInspector` 5/5 文件加载、发布直开 `http://106.55.197.201/p/16bce705-4b3eb99bf0e9b937/` `200 OK`、顶栏实时金额 `¥3.67 / 限额 ¥10.00`、**0 console / 0 page / 0 HTTP 401/403/5xx 报错**；存档：`docs/full-audit-20261215/prod-smoke-106-20261215.log`）。
 - **全量非付费回归（`pnpm test:all`）**：**27/27 门与套件 PASS，827 项检查，耗时 8m2s — `TEST:ALL ALL GREEN`**（存档：`docs/full-audit-20261215/testall-macos-v3-20261215.log`）。
 - **真实付费后端 E2E（`pnpm test:fastcode`，`claude-opus-5-5`）**：**2/2 ALL GREEN — `FASTCODE E2E ALL GREEN`**（`待办清单` 183.4s / `succeeded` / QA 3/3 `pass` / `calls=3` / `promptTokens=11312` / `completionTokens=22371` / `cachedTokens=5138` / `¥4.31`；`记账本` 135.3s / `succeeded` / QA 3/3 `pass` / `calls=3` / `promptTokens=11925` / `completionTokens=16596` / `cachedTokens=5790` / `¥3.32`；两例预览 `POST 201` + `GET 200` + 沙箱重启持久化全过；存档：`docs/full-audit-20261215/fastcode-paid-smoke-20261215.log`）。
 - **真实付费 Chrome 全界面点击冒烟（`pnpm test:fastcode:ui`，`claude-opus-5-5`）**：**38/38 ALL GREEN（184.5s）— `UI FASTCODE SMOKE ALL GREEN`**（引擎标识 `当前引擎：claude-opus-5-5`、自定义 CRM 需求、Emma 真实计划卡确认、真实 SSE 流式字数递增、上滚暂停与「回到最新」、Bob+Alex+QA 完成 `总耗时 2 分 49 秒 完成 9 步`、预览 iframe 内真实点击新增×2/编辑/删除与刷新持久化、`SourceInspector` 5/5 文件检视与复制、ZIP 下载 `200`/`PK`、发布应用与直开 `200 OK`、顶栏实时金额 `¥4.03 / 限额 ¥10.00`、**0 console / 0 page / 0 401/5xx 报错**；存档同上）。
