@@ -17,6 +17,13 @@ import { requireSession } from "../app.js";
 import { verifyAppToken } from "../../lib/app-token.js";
 import { previewPathFor } from "../../lib/preview-url.js";
 import { sandboxStartOpts } from "../../sandbox/start-opts.js";
+import { computePublishDiff } from "../../services/publish-diff.js";
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const ALLOWED_EXTS = new Set(["png", "jpg", "jpeg", "md", "txt", "csv"]);
+const TEXT_PREVIEW_EXTS = new Set(["md", "txt", "csv"]);
+const MAX_REF_PREVIEW_BYTES = 2048;
+const ANYWAY_REASONS = ["fix-later", "false-positive", "urgent"] as const;
 
 function badSchema(result: { success: boolean; error?: { issues: unknown } }) {
   if (!result.success) {
@@ -32,32 +39,53 @@ function versionNoParam(raw: string): number {
   return no;
 }
 
-export function runRoutes(deps: AppDeps) {
-  const r = new Hono<AppEnv>();
-  const { projects, runner, runs, events, bus, sandboxes, sandboxesRepo, appData, files } = deps;
+/** UUID 路径参数校验 (BE-P1-11): 非法格式直接 404 NOT_FOUND, 不触发 PG 22P02 500。 */
+function uuidParam(raw: string, what: string): string {
+  if (!UUID_RE.test(raw)) throw new AppError("NOT_FOUND", `${what}不存在`);
+  return raw;
+}
+
+async function computeScanAlert(
+  deps: AppDeps,
+  projectId: string,
+  liveVersionNo: number | null,
+  currentVersionNo: number | null,
+  openHashes: Set<string>,
+): Promise<{ versionNo: number; criticalCount: number } | null> {
+  if (liveVersionNo === null || liveVersionNo !== currentVersionNo) return null;
+  const scans = (await deps.appData.listSecurityScans(projectId))
+    .filter((s) => s.versionNo === liveVersionNo);
+  const latest = scans[scans.length - 1];
+  if (!latest || latest.decision !== "blocked" || !Array.isArray(latest.findings)) return null;
+  const untracked = (latest.findings as { severity?: string; hash?: string }[])
+    .filter((f) => f.severity === "critical" && !(f.hash && openHashes.has(f.hash)));
+  return untracked.length > 0 ? { versionNo: liveVersionNo, criticalCount: untracked.length } : null;
+}
+
+function registerDetailRoutes(r: Hono<AppEnv>, deps: AppDeps): void {
+  const { projects, runs, sandboxesRepo, appData } = deps;
 
   r.get("/projects/:id/detail", async (c) => {
     const session = requireSession(c);
     const project = await projects.getOwned(session.user.id, c.req.param("id"));
-    const previewRow = await sandboxesRepo.get(project.id);
-    const activeRun = await runs.getActive(project.id);
-    const lastRunId = await runs.latestRunId(project.id);
-    const latestVersion = await appData.latestVersion(project.id);
-    const versions = await appData.listVersions(project.id);
-    const live = await appData.latestLiveDeployment(project.id);
-    // E-08: 账本先取 — open 清单与 scanAlert 共用 (alert 只算未被清单
-    // 跟踪的 critical, 避免同一发现双面重复提示)。
-    const ledger = await appData.listFindingLedger(project.id);
+    const [previewRow, activeRun, lastRunId, latestVersion, versions, live, ledger] = await Promise.all([
+      sandboxesRepo.get(project.id),
+      runs.getActive(project.id),
+      runs.latestRunId(project.id),
+      appData.latestVersion(project.id),
+      appData.listVersions(project.id),
+      appData.latestLiveDeployment(project.id),
+      appData.listFindingLedger(project.id),
+    ]);
     const openRows = ledger.filter((l) => l.state === "open");
     const openHashes = new Set(openRows.map((l) => l.hash));
-    // 对外预览地址只有一个: 平台反代路径 (由项目 id 派生)。沙箱账本里的
-    // 回环地址与端口是平台内部事实, 不出边界 — 离开本机不可达, 且反代
-    // 会在沙箱不在线时就地唤醒, 故只要项目有版本这个地址就成立, 不随
-    // 账本状态有无。同一时刻只有当前版本在运行, 版本卡的「打开」也只
-    // 挂在当前版本上 (旧版本要看须先回到那一版)。
     const publicUrl = latestVersion ? previewPathFor(deps.settings.storage.masterKey, project.id) : null;
     const publicVersion = <V extends { no: number; previewUrl: string | null }>(v: V): V =>
       ({ ...v, previewUrl: v.no === latestVersion?.no ? publicUrl : null });
+    const [scanAlert, publishDiff] = await Promise.all([
+      computeScanAlert(deps, project.id, live?.versionNo ?? null, project.currentVersionNo, openHashes),
+      computePublishDiff(runs, live?.versionNo ?? null, versions, latestVersion),
+    ]);
     const detail: ProjectDetailDTO = {
       project,
       preview: { status: previewRow?.status ?? "none", url: publicUrl },
@@ -69,27 +97,10 @@ export function runRoutes(deps: AppDeps) {
       publish: live
         ? { versionNo: live.versionNo, url: publicUrl, publishedAt: (live.liveAt ?? live.createdAt).toISOString() }
         : null,
-      // E-08 治理面: 待复扫清单取项目账本 open 项; scanAlert 取 live
-      // 版本最近一次被拦扫描中未被清单跟踪的 critical (发布后复扫新
-      // 命中的呈现面) — 仅当 live 版本仍是当前最新版时成立。
       openFindings: openRows.map(({ file, rule, snippet, severity, category, hash }) =>
         ({ file, rule, snippet, severity, category, hash })),
-      scanAlert: await (async () => {
-        if (!live || live.versionNo !== project.currentVersionNo) return null;
-        // 口径: 只看 live 版本最近一次扫描 (listSecurityScans 为时间升序,
-        // 取末条) — 它代表当前代码面的最新评估; 历史被拦扫描描述的是
-        // 旧代码面, 不据此长期挂提示。最近一次为 blocked 且含未被
-        // 清单跟踪的 critical 时才呈提示。
-        const scans = (await appData.listSecurityScans(project.id))
-          .filter((s) => s.versionNo === live.versionNo);
-        const latest = scans[scans.length - 1];
-        if (!latest || latest.decision !== "blocked" || !Array.isArray(latest.findings)) return null;
-        const untracked = (latest.findings as { severity?: string; hash?: string }[])
-          .filter((f) => f.severity === "critical" && !(f.hash && openHashes.has(f.hash)));
-        return untracked.length > 0
-          ? { versionNo: live.versionNo, criticalCount: untracked.length }
-          : null;
-      })(),
+      scanAlert,
+      publishDiff,
     };
     return c.json({ data: detail });
   });
@@ -100,13 +111,48 @@ export function runRoutes(deps: AppDeps) {
     const items = await runs.listMessages(project.id);
     return c.json({ data: { items } });
   });
+}
+
+async function loadReferenceFilesForRun(
+  deps: AppDeps,
+  projectId: string,
+): Promise<{ name: string; ext: string; sizeBytes: number; preview?: string }[]> {
+  const rows = await deps.files.listWithPathsByProject(projectId, 10);
+  const out: { name: string; ext: string; sizeBytes: number; preview?: string }[] = [];
+  for (const f of rows) {
+    let preview: string | undefined;
+    if (TEXT_PREVIEW_EXTS.has(f.ext.toLowerCase()) && f.sizeBytes > 0) {
+      const raw = await readFile(f.storagePath, "utf8").catch(() => null);
+      if (raw) preview = raw.slice(0, MAX_REF_PREVIEW_BYTES);
+    }
+    out.push(preview !== undefined
+      ? { name: f.name, ext: f.ext, sizeBytes: f.sizeBytes, preview }
+      : { name: f.name, ext: f.ext, sizeBytes: f.sizeBytes });
+  }
+  return out;
+}
+
+function parseAnswerBody(raw: unknown): string | null {
+  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {
+    throw new AppError("VALIDATION_FAILED", "请求体须为 JSON 对象");
+  }
+  const body = raw as { text?: unknown; skip?: unknown };
+  if (body.text !== undefined && body.text !== null && typeof body.text !== "string") {
+    throw new AppError("VALIDATION_FAILED", "text 须为字符串");
+  }
+  if (body.skip !== undefined && typeof body.skip !== "boolean") {
+    throw new AppError("VALIDATION_FAILED", "skip 须为布尔值");
+  }
+  return body.skip ? null : ((body.text as string | null | undefined) ?? null);
+}
+
+function registerRunLifecycleRoutes(r: Hono<AppEnv>, deps: AppDeps): void {
+  const { projects, runner, runs } = deps;
 
   r.post("/projects/:id/runs", zValidator("json", createRunInput, badSchema), async (c) => {
     const session = requireSession(c);
     const project = await projects.getOwned(session.user.id, c.req.param("id"));
-    const referenceFiles = (await files.listByProject(project.id)).map((f) => ({
-      name: f.name, ext: f.ext, sizeBytes: f.sizeBytes,
-    }));
+    const referenceFiles = await loadReferenceFilesForRun(deps, project.id);
     const run = await runner.createRun(project.id, c.req.valid("json"), referenceFiles);
     return c.json({ data: { run } }, 201);
   });
@@ -114,7 +160,8 @@ export function runRoutes(deps: AppDeps) {
   r.get("/projects/:id/runs/:runId", async (c) => {
     const session = requireSession(c);
     const project = await projects.getOwned(session.user.id, c.req.param("id"));
-    const run = await runs.get(c.req.param("runId"));
+    const runId = uuidParam(c.req.param("runId"), "run ");
+    const run = await runs.get(runId);
     if (!run || run.projectId !== project.id) throw new AppError("NOT_FOUND", "run 不存在");
     const [artifacts, approvals] = await Promise.all([
       runs.listArtifacts(run.id),
@@ -129,17 +176,14 @@ export function runRoutes(deps: AppDeps) {
     async (c) => {
       const session = requireSession(c);
       const project = await projects.getOwned(session.user.id, c.req.param("id"));
-      const run = await runs.get(c.req.param("runId"));
+      const runId = uuidParam(c.req.param("runId"), "run ");
+      const approvalId = uuidParam(c.req.param("approvalId"), "审批单");
+      const run = await runs.get(runId);
       if (!run || run.projectId !== project.id) throw new AppError("NOT_FOUND", "run 不存在");
       const input = c.req.valid("json");
-      // 归属先验后执行 (审查 F4-1): 旧实现先执行决策再比对 runId —
-      // 他人项目的审批单可被本项目路径实际操作 (续跑/驳回真实生效),
-      // 事后比对只拦住响应不拦效果。先查单验归属, 不属本 run 直接 404。
-      const existing = await runs.getApproval(c.req.param("approvalId"));
+      const existing = await runs.getApproval(approvalId);
       if (!existing || existing.runId !== run.id) throw new AppError("NOT_FOUND", "审批单不存在");
-      const approval = await runner.decide(
-        c.req.param("approvalId"), input.decision, input.feedback ?? null, input.target,
-      );
+      const approval = await runner.decide(approvalId, input.decision, input.feedback ?? null, input.target);
       return c.json({ data: { approval } });
     },
   );
@@ -147,26 +191,60 @@ export function runRoutes(deps: AppDeps) {
   r.post("/projects/:id/runs/:runId/answer", async (c) => {
     const session = requireSession(c);
     const project = await projects.getOwned(session.user.id, c.req.param("id"));
-    const run = await runs.get(c.req.param("runId"));
+    const runId = uuidParam(c.req.param("runId"), "run ");
+    const run = await runs.get(runId);
     if (!run || run.projectId !== project.id) throw new AppError("NOT_FOUND", "run 不存在");
-    // 请求形状在边界校验 (审查 F4-6): JSON null 体旧实现会在 body.skip
-    // 处抛 TypeError 变 500; text 非字符串同理。形状不合直接 400 类错误。
     const raw: unknown = await c.req.json().catch(() => null);
-    if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {
-      throw new AppError("VALIDATION_FAILED", "请求体须为 JSON 对象");
-    }
-    const body = raw as { text?: unknown; skip?: unknown };
-    if (body.text !== undefined && body.text !== null && typeof body.text !== "string") {
-      throw new AppError("VALIDATION_FAILED", "text 须为字符串");
-    }
-    if (body.skip !== undefined && typeof body.skip !== "boolean") {
-      throw new AppError("VALIDATION_FAILED", "skip 须为布尔值");
-    }
-    const updated = await runner.answer(run.id, body.skip ? null : ((body.text as string | null | undefined) ?? null));
+    const updated = await runner.answer(run.id, parseAnswerBody(raw));
     return c.json({ data: { run: updated } });
   });
 
-  // 版本回滚 (P2/N12): 只动代码面, 数据不动; 回滚落账为 source=restore 新版本行
+  r.post("/projects/:id/runs/:runId/stop", async (c) => {
+    const session = requireSession(c);
+    const project = await projects.getOwned(session.user.id, c.req.param("id"));
+    const runId = uuidParam(c.req.param("runId"), "run ");
+    const run = await runs.get(runId);
+    if (!run || run.projectId !== project.id) throw new AppError("NOT_FOUND", "run 不存在");
+    const stopped = await runner.stop(run.id);
+    return c.json({ data: { run: stopped } });
+  });
+}
+
+function parsePublishBody(raw: unknown): {
+  versionNo?: number;
+  confirmAnyway: boolean;
+  anywayReason?: (typeof ANYWAY_REASONS)[number];
+  anywayNote?: string;
+} {
+  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {
+    throw new AppError("VALIDATION_FAILED", "请求体须为 JSON 对象");
+  }
+  const body = raw as { versionNo?: unknown; confirmAnyway?: unknown; anywayReason?: unknown; anywayNote?: unknown };
+  if (body.versionNo !== undefined
+    && (typeof body.versionNo !== "number" || !Number.isInteger(body.versionNo) || body.versionNo < 1)) {
+    throw new AppError("VALIDATION_FAILED", "versionNo 须为正整数");
+  }
+  if (body.anywayReason !== undefined
+    && (typeof body.anywayReason !== "string" || !(ANYWAY_REASONS as readonly string[]).includes(body.anywayReason))) {
+    throw new AppError("VALIDATION_FAILED", "anywayReason 须为 fix-later / false-positive / urgent 之一");
+  }
+  if (body.anywayNote !== undefined
+    && (typeof body.anywayNote !== "string" || body.anywayNote.length > 500)) {
+    throw new AppError("VALIDATION_FAILED", "anywayNote 须为不超过 500 字的字符串");
+  }
+  return {
+    versionNo: typeof body.versionNo === "number" ? body.versionNo : undefined,
+    confirmAnyway: body.confirmAnyway === true,
+    anywayReason: typeof body.anywayReason === "string"
+      ? (body.anywayReason as (typeof ANYWAY_REASONS)[number])
+      : undefined,
+    anywayNote: typeof body.anywayNote === "string" ? body.anywayNote : undefined,
+  };
+}
+
+function registerVersionAndPublishRoutes(r: Hono<AppEnv>, deps: AppDeps): void {
+  const { projects, runner } = deps;
+
   r.post("/projects/:id/versions/:no/rollback", async (c) => {
     const session = requireSession(c);
     const project = await projects.getOwned(session.user.id, c.req.param("id"));
@@ -174,7 +252,6 @@ export function runRoutes(deps: AppDeps) {
     return c.json({ data: { version } });
   });
 
-  // 导出某一版的应用代码 (zip 下载; 只读, 任何一版都可导)
   r.get("/projects/:id/versions/:no/export", async (c) => {
     const session = requireSession(c);
     const project = await projects.getOwned(session.user.id, c.req.param("id"));
@@ -188,54 +265,19 @@ export function runRoutes(deps: AppDeps) {
     });
   });
 
-  // 基础发布 + 安全扫描门 (P2): 有发现且未显式确认 → 409 blocked (两路出路见 PublishService)
   r.post("/projects/:id/publish", async (c) => {
     const session = requireSession(c);
     const project = await projects.getOwned(session.user.id, c.req.param("id"));
-    // 形状校验 (审查 F4-6): null 体旧实现抛 TypeError 500; versionNo
-    // 1.5 这类非整数旧实现原样下传。形状不合在边界拒绝。
     const raw: unknown = await c.req.json().catch(() => null);
-    if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {
-      throw new AppError("VALIDATION_FAILED", "请求体须为 JSON 对象");
-    }
-    const body = raw as { versionNo?: unknown; confirmAnyway?: unknown; anywayReason?: unknown; anywayNote?: unknown };
-    if (body.versionNo !== undefined
-      && (typeof body.versionNo !== "number" || !Number.isInteger(body.versionNo) || body.versionNo < 1)) {
-      throw new AppError("VALIDATION_FAILED", "versionNo 须为正整数");
-    }
-    // E-08 放行理由形状校验: 枚举外的值与超长补充在边界拒绝 (服务层
-    // 再校验「放行必须带理由」的语义面, 双层口径与 F4-6 同向)。
-    const REASONS = ["fix-later", "false-positive", "urgent"];
-    if (body.anywayReason !== undefined
-      && (typeof body.anywayReason !== "string" || !REASONS.includes(body.anywayReason))) {
-      throw new AppError("VALIDATION_FAILED", "anywayReason 须为 fix-later / false-positive / urgent 之一");
-    }
-    if (body.anywayNote !== undefined
-      && (typeof body.anywayNote !== "string" || body.anywayNote.length > 500)) {
-      throw new AppError("VALIDATION_FAILED", "anywayNote 须为不超过 500 字的字符串");
-    }
-    const result = await deps.publish.publish(project.id, {
-      versionNo: typeof body.versionNo === "number" ? body.versionNo : undefined,
-      confirmAnyway: body.confirmAnyway === true,
-      anywayReason: typeof body.anywayReason === "string"
-        ? body.anywayReason as "fix-later" | "false-positive" | "urgent"
-        : undefined,
-      anywayNote: typeof body.anywayNote === "string" ? body.anywayNote : undefined,
-    });
+    const opts = parsePublishBody(raw);
+    const result = await deps.publish.publish(project.id, opts);
     return c.json({ data: { publish: result } }, result.status === "blocked" ? 409 : 200);
   });
+}
 
-  r.post("/projects/:id/runs/:runId/stop", async (c) => {
-    const session = requireSession(c);
-    const project = await projects.getOwned(session.user.id, c.req.param("id"));
-    const run = await runs.get(c.req.param("runId"));
-    if (!run || run.projectId !== project.id) throw new AppError("NOT_FOUND", "run 不存在");
-    const stopped = await runner.stop(run.id);
-    return c.json({ data: { run: stopped } });
-  });
+function registerFileAndSandboxRoutes(r: Hono<AppEnv>, deps: AppDeps): void {
+  const { projects, files, events, bus, sandboxes, sandboxesRepo } = deps;
 
-  // 参考文件上传 (N07): 类型白名单 + 大小上限在边界一处校验, 不合格直接拒绝不进生成链
-  const ALLOWED_EXTS = new Set(["png", "jpg", "jpeg", "md", "txt", "csv"]);
   r.get("/projects/:id/files", async (c) => {
     const session = requireSession(c);
     const project = await projects.getOwned(session.user.id, c.req.param("id"));
@@ -246,8 +288,6 @@ export function runRoutes(deps: AppDeps) {
   r.post("/projects/:id/files", async (c) => {
     const session = requireSession(c);
     const project = await projects.getOwned(session.user.id, c.req.param("id"));
-    // 大小预检在整包入内存之前 (审查 F4-9): content-length 明显超限
-    // (文件上限 + multipart 包裹余量) 直接拒绝, 不先 parseBody 全量驻留。
     const contentLength = Number(c.req.header("content-length") ?? "0");
     if (Number.isFinite(contentLength) && contentLength > deps.settings.upload.maxFileBytes + 65_536) {
       throw new AppError("VALIDATION_FAILED", `文件超过上限 ${deps.settings.upload.maxFileBytes} 字节`);
@@ -255,8 +295,6 @@ export function runRoutes(deps: AppDeps) {
     const body = await c.req.parseBody();
     const file = body["file"];
     if (!(file instanceof File)) throw new AppError("VALIDATION_FAILED", "缺少 file 字段");
-    // 扩展名须有点号分隔 (审查 F4-9): 无扩展名文件 "png" 旧实现按
-    // split 尾段得到 "png" 被误放行。
     const dotAt = file.name.lastIndexOf(".");
     const ext = dotAt > 0 ? file.name.slice(dotAt + 1).toLowerCase() : "";
     if (!ALLOWED_EXTS.has(ext)) {
@@ -283,7 +321,6 @@ export function runRoutes(deps: AppDeps) {
     return c.json({ data: { file: dto } }, 201);
   });
 
-  // Console 页签数据源 (N05): 沙箱运行时输出 (source=sandbox-app), 取尾部 200 行
   r.get("/projects/:id/sandbox/logs", async (c) => {
     const session = requireSession(c);
     const project = await projects.getOwned(session.user.id, c.req.param("id"));
@@ -305,9 +342,11 @@ export function runRoutes(deps: AppDeps) {
       data: { preview: { status: "ready", url: previewPathFor(deps.settings.storage.masterKey, project.id) } },
     });
   });
+}
 
-  // SSE (D6): 先按 Last-Event-Id / ?after= 从 events 表补发, 再订阅进程内总线;
-  // heartbeat 为独立事件名, 不计入数据事件 (前端只按 seq 消费数据事件)。
+function registerSseRoute(r: Hono<AppEnv>, deps: AppDeps): void {
+  const { projects, events, bus } = deps;
+
   r.get("/projects/:id/events", async (c) => {
     const session = requireSession(c);
     const project = await projects.getOwned(session.user.id, c.req.param("id"));
@@ -315,12 +354,16 @@ export function runRoutes(deps: AppDeps) {
     const after = Number.parseInt(afterRaw, 10) || 0;
     return streamSSE(c, async (stream) => {
       let last = after;
-      // 先订阅后补发 (审查 F4-8): 旧顺序 (先查表补发再订阅) 在查询与
-      // 订阅之间存在窗口, 窗口内发布且已落表的事件两头落空 — 客户端
-      // 永久漏事件且无重发可对。先订阅进缓冲, 补发后按 seq 去重冲刷。
-      const buffered: EventEnvelope[] = [];
       let live = false;
-      const unsubEarly = bus.subscribe(project.id, (e) => {
+      let aborted = false;
+      let hb: ReturnType<typeof setInterval> | null = null;
+      let resolveDone!: () => void;
+      const done = new Promise<void>((res) => { resolveDone = res; });
+      const buffered: EventEnvelope[] = [];
+
+      // BE-P1-08: 立即登记 onAbort 并以 try/finally 兜底退订与清定时器, 杜绝订阅与心跳泄漏
+      const unsub = bus.subscribe(project.id, (e) => {
+        if (aborted) return;
         if (!live) {
           buffered.push(e);
           return;
@@ -329,41 +372,57 @@ export function runRoutes(deps: AppDeps) {
         last = e.seq;
         void stream.writeSSE({ id: String(e.seq), event: e.type, data: JSON.stringify(e) }).catch(() => undefined);
       });
-      // 补发分页循环 (全链路梳理 A-01): listAfter 单页上限 500 条, 长项目
-      // 累计事件超 500 时旧实现只回最旧一页, 第 501 条至连接时刻的存量
-      // 事件两头落空。按 seq 续拉直至不足一页, 补发面才完整。
-      const backlog: EventEnvelope[] = [];
-      for (;;) {
-        const page = await events.listAfter(project.id, backlog.length ? backlog[backlog.length - 1]!.seq : last);
-        backlog.push(...page);
-        if (page.length < 500) break;
-      }
-      for (const e of backlog) {
-        last = e.seq;
-        await stream.writeSSE({ id: String(e.seq), event: e.type, data: JSON.stringify(e) });
-      }
-      for (const e of buffered.sort((a, b) => a.seq - b.seq)) {
-        if (e.seq <= last) continue;
-        last = e.seq;
-        await stream.writeSSE({ id: String(e.seq), event: e.type, data: JSON.stringify(e) });
-      }
-      live = true;
-      await new Promise<void>((resolve) => {
-        let closed = false;
-        const unsub = unsubEarly;
-        const hb = setInterval(() => {
+      stream.onAbort(() => {
+        aborted = true;
+        if (hb) {
+          clearInterval(hb);
+          hb = null;
+        }
+        unsub();
+        resolveDone();
+      });
+
+      try {
+        const backlog: EventEnvelope[] = [];
+        while (!aborted) {
+          const page = await events.listAfter(project.id, backlog.length ? backlog[backlog.length - 1]!.seq : last);
+          backlog.push(...page);
+          if (page.length < 500) break;
+        }
+        for (const e of backlog) {
+          if (aborted) return;
+          last = e.seq;
+          await stream.writeSSE({ id: String(e.seq), event: e.type, data: JSON.stringify(e) });
+        }
+        for (const e of buffered.sort((a, b) => a.seq - b.seq)) {
+          if (aborted) return;
+          if (e.seq <= last) continue;
+          last = e.seq;
+          await stream.writeSSE({ id: String(e.seq), event: e.type, data: JSON.stringify(e) });
+        }
+        if (aborted) return;
+        live = true;
+        hb = setInterval(() => {
+          if (aborted) return;
           void stream.writeSSE({ event: "heartbeat", data: "{}" }).catch(() => undefined);
         }, 15_000);
-        stream.onAbort(() => {
-          closed = true;
-          clearInterval(hb);
-          unsub();
-          resolve();
-        });
-      });
+        await done;
+      } finally {
+        aborted = true;
+        if (hb) clearInterval(hb);
+        unsub();
+      }
     });
   });
+}
 
+export function runRoutes(deps: AppDeps) {
+  const r = new Hono<AppEnv>();
+  registerDetailRoutes(r, deps);
+  registerRunLifecycleRoutes(r, deps);
+  registerVersionAndPublishRoutes(r, deps);
+  registerFileAndSandboxRoutes(r, deps);
+  registerSseRoute(r, deps);
   return r;
 }
 
@@ -387,20 +446,12 @@ export function internalRoutes(deps: AppDeps) {
     return app.entity;
   }
 
-  r.get("/apps/:projectId/data", async (c) => {
-    const projectId = c.req.param("projectId");
-    const entity = await entityOf(projectId);
-    const items = await appData.listRows(projectId, entity);
-    return c.json({ data: { items } });
-  });
-
-  // 内部面形状校验 (审查 F4-6): rowId 非整数 (NaN) 旧实现直达 repo
-  // 触发 PG 类型错误变 500; JSON null 体同理。边界处一律 400 类拒绝。
   function rowIdOf(raw: string): number {
     const n = Number(raw);
     if (!Number.isInteger(n) || n < 1) throw new AppError("VALIDATION_FAILED", "rowId 不合法");
     return n;
   }
+
   async function jsonObjectBody(c: { req: { json: () => Promise<unknown> } }): Promise<Record<string, unknown>> {
     const raw: unknown = await c.req.json().catch(() => null);
     if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {
@@ -408,6 +459,28 @@ export function internalRoutes(deps: AppDeps) {
     }
     return raw as Record<string, unknown>;
   }
+
+  r.get("/apps/:projectId/data", async (c) => {
+    const projectId = c.req.param("projectId");
+    const entity = await entityOf(projectId);
+    const limitQ = c.req.query("limit");
+    const offsetQ = c.req.query("offset");
+    const orderQ = c.req.query("order");
+    const limit = limitQ !== undefined && /^\d+$/.test(limitQ) ? Number(limitQ) : undefined;
+    const offset = offsetQ !== undefined && /^\d+$/.test(offsetQ) ? Number(offsetQ) : undefined;
+    const order = orderQ === "desc" ? "desc" : "asc";
+    const page = await appData.listRowsPage(projectId, entity, { limit, offset, order });
+    return c.json({ data: page });
+  });
+
+  r.get("/apps/:projectId/data/:rowId", async (c) => {
+    const projectId = c.req.param("projectId");
+    const rowId = rowIdOf(c.req.param("rowId"));
+    const entity = await entityOf(projectId);
+    const item = await appData.getRow(projectId, entity, rowId);
+    if (!item) throw new AppError("NOT_FOUND", "记录不存在");
+    return c.json({ data: { item } });
+  });
 
   r.post("/apps/:projectId/data", async (c) => {
     const projectId = c.req.param("projectId");

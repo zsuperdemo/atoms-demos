@@ -48,9 +48,18 @@ export async function probeSmoke(
     if (!created.ok) return fail(`冒烟写入 HTTP ${created.status}`);
     const createdBody = (await created.json()) as { data: { item: { id: number } } };
     rowId = createdBody.data.item.id;
-    const list = await fetchT(`${base}api/items`);
-    const listBody = (await list.json()) as { data: { items: { id: number }[] } };
-    if (!listBody.data.items.some((i) => i.id === rowId)) return fail("冒烟写入后列表未读回样本行", rowId);
+    // BE-P1-10 / BE-P2-08: 查倒序最新一页避免 >200 行时被 asc limit 200 截断, 并用 String 兼容 bigint 线面
+    const list = await fetchT(`${base}api/items?order=desc&limit=50`);
+    const listBody = (await list.json()) as { data: { items: { id: number | string }[] } };
+    let found = listBody.data.items.some((i) => String(i.id) === String(rowId));
+    if (!found) {
+      const single = await fetchT(`${base}api/items/${rowId}`);
+      if (single.ok) {
+        const singleBody = (await single.json().catch(() => null)) as { data?: { item?: { id?: number | string } } } | null;
+        found = singleBody?.data?.item !== undefined && String(singleBody.data.item.id) === String(rowId);
+      }
+    }
+    if (!found) return fail("冒烟写入后列表未读回样本行", rowId);
     return {
       check: { name: "smoke", verdict: "pass", evidence: `首页 200 含应用名; 样本行 #${rowId} 写入并在列表读回` },
       rowId,
@@ -66,6 +75,26 @@ export async function probeSmoke(
   }
 }
 
+function checkRowFields(spec: Spec, row: Record<string, unknown>): string | null {
+  for (const f of spec.core.entity.fields) {
+    if (f.name === "id" || f.name === "created_at" || f.name === "updated_at") continue;
+    if (!(f.name in row)) return `字段 ${f.name} 未在读回行中出现`;
+    const v = row[f.name];
+    if (v === null || v === undefined) {
+      if (f.required) return `必填字段 ${f.name} 读回为 null`;
+      continue;
+    }
+    const okType =
+      f.type === "text" ? typeof v === "string"
+      : f.type === "integer" ? (typeof v === "number" && Number.isInteger(v)) || (typeof v === "string" && /^-?\d+$/.test(v))
+      : f.type === "decimal" ? typeof v === "number" || (typeof v === "string" && /^-?\d+(\.\d+)?$/.test(v))
+      : f.type === "boolean" ? typeof v === "boolean"
+      : typeof v === "string" && /^\d{4}-\d{2}-\d{2}/.test(v);
+    if (!okType) return `字段 ${f.name} 读回类型与 Spec(${f.type}) 不符: ${typeof v}`;
+  }
+  return null;
+}
+
 /** 契约探针: 样本行经数据 API 读回, 校验信封形状与字段类型 (B4 规范形按 Spec 派生期望)。 */
 export async function probeContract(
   spec: Spec, base: string, rowId: number | null,
@@ -74,34 +103,23 @@ export async function probeContract(
     return { name: "contract", verdict: "abstain", evidence: "冒烟未产出样本行, 契约取证前提缺失, 证据不足" };
   }
   try {
-    const list = await fetchT(`${base}api/items`);
+    const list = await fetchT(`${base}api/items?order=desc&limit=50`);
     const body = (await list.json()) as { data?: { items?: Record<string, unknown>[] } };
     const items = body?.data?.items;
     if (!Array.isArray(items)) {
       return { name: "contract", verdict: "fail", evidence: "列表响应信封形状不符 {data:{items:[]}}" };
     }
-    const row = items.find((i) => i["id"] === rowId);
-    if (!row) return { name: "contract", verdict: "fail", evidence: `样本行 #${rowId} 未在契约读回中出现` };
-    for (const f of spec.core.entity.fields) {
-      if (f.name === "id" || f.name === "created_at" || f.name === "updated_at") continue;
-      if (!(f.name in row)) return { name: "contract", verdict: "fail", evidence: `字段 ${f.name} 未在读回行中出现` };
-      const v = row[f.name];
-      if (v === null || v === undefined) {
-        if (f.required) return { name: "contract", verdict: "fail", evidence: `必填字段 ${f.name} 读回为 null` };
-        continue;
-      }
-      // 线面规范形 (B4/E12): node-pg 对 bigint/numeric 列以十进制字符串回读,
-      // 平台数据 API 原样透传 — 期望形按该传输规范形派生, 不按 JS number 臆测。
-      const okType =
-        f.type === "text" ? typeof v === "string"
-        : f.type === "integer" ? (typeof v === "number" && Number.isInteger(v)) || (typeof v === "string" && /^-?\d+$/.test(v))
-        : f.type === "decimal" ? typeof v === "number" || (typeof v === "string" && /^-?\d+(\.\d+)?$/.test(v))
-        : f.type === "boolean" ? typeof v === "boolean"
-        : typeof v === "string" && /^\d{4}-\d{2}-\d{2}/.test(v);
-      if (!okType) {
-        return { name: "contract", verdict: "fail", evidence: `字段 ${f.name} 读回类型与 Spec(${f.type}) 不符: ${typeof v}` };
+    let row = items.find((i) => String(i["id"]) === String(rowId));
+    if (!row) {
+      const single = await fetchT(`${base}api/items/${rowId}`);
+      if (single.ok) {
+        const singleBody = (await single.json().catch(() => null)) as { data?: { item?: Record<string, unknown> } } | null;
+        if (singleBody?.data?.item) row = singleBody.data.item;
       }
     }
+    if (!row) return { name: "contract", verdict: "fail", evidence: `样本行 #${rowId} 未在契约读回中出现` };
+    const fieldErr = checkRowFields(spec, row);
+    if (fieldErr) return { name: "contract", verdict: "fail", evidence: fieldErr };
     return {
       name: "contract", verdict: "pass",
       evidence: `信封 {data:{items}} 形状成立; 样本行 ${spec.core.entity.fields.length} 字段类型与 Spec 一致`,
@@ -131,7 +149,7 @@ export async function probeUi(spec: Spec, base: string): Promise<QaCheckResult> 
   }
   const missing = spec.core.entity.fields
     .filter((f) => !["id", "created_at", "updated_at"].includes(f.name))
-    .filter((f) => !html.includes(`name="${f.name}"`))
+    .filter((f) => !new RegExp(`name=["']${f.name}["']`).test(html))
     .map((f) => f.name);
   if (missing.length > 0) {
     return { name: "ui", verdict: "abstain", evidence: `页面为自定义结构, 字段输入项不可确认: ${missing.join(", ")}` };

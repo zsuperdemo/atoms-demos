@@ -58,5 +58,5 @@ export async function specStage(
   const gate2 = await approvalGate(ctx, run, "spec", artifactId, autoApprove);
   if (gate2 === "waiting") return;
   ctx.checkStop(run.id);
-  await buildStage(ctx, run, spec, base);
+  await buildStage(ctx, run, spec, base, artifactId);
 }

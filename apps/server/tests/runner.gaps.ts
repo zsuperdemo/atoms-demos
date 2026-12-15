@@ -383,10 +383,18 @@ async function startCluster(pgPort: number, dataDir: string, dbName: string): Pr
   const cluster = await startPg({
     port: pgPort, dataDir, logFile: tmpLog(`atoms-gaps-${path.basename(dataDir)}.log`),
   });
-  const admin = new Client({ connectionString: cluster.adminUrl });
-  await admin.connect();
-  await admin.query(`create database ${dbName}`);
-  await admin.end();
+  try {
+    const admin = new Client({ connectionString: cluster.adminUrl });
+    await admin.connect();
+    try {
+      await admin.query(`create database ${dbName}`);
+    } finally {
+      await admin.end().catch(() => undefined);
+    }
+  } catch (e) {
+    await cluster.stop().catch(() => undefined);
+    throw e;
+  }
   return async () => { await cluster.stop().catch(() => undefined); };
 }
 
@@ -394,8 +402,9 @@ async function main(): Promise<void> {
   await rm(PROJECTS_DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   await rm(NET2.projectsDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   const stop1 = await startCluster(PG_PORT, DATA_DIR, "atoms_gaps");
-  const stop2 = await startCluster(55439, scratchPath("pgdata2"), "atoms_gaps2");
+  let stop2: (() => Promise<void>) | null = null;
   try {
+    stop2 = await startCluster(55439, scratchPath("pgdata2"), "atoms_gaps2");
     await scenarioCost();
     await scenarioRepairSuccess();
     await scenarioRepairFail();
@@ -407,8 +416,8 @@ async function main(): Promise<void> {
   } finally {
     await killByCommandLine(PROJECTS_DIR);
     await killByCommandLine(NET2.projectsDir);
+    await stop2?.();
     await stop1();
-    await stop2();
   }
   console.log(failures === 0 ? "\nRUNNER GAPS ALL GREEN" : `\nRUNNER GAPS FAILURES: ${failures}`);
   process.exit(failures === 0 ? 0 : 1);

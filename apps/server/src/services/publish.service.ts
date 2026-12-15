@@ -22,6 +22,7 @@ export interface PublishDeps {
 
 const SKIP_EXTS = new Set([".png", ".jpg", ".jpeg", ".gif", ".ico", ".pdf", ".zip", ".woff", ".woff2"]);
 const SKIP_DIRS = new Set([".git", "node_modules"]);
+const isOsMetadataFile = (name: string): boolean => name.startsWith("._") || name === ".DS_Store";
 const MAX_FILE_BYTES = 512 * 1024;
 const MAX_FILES = 200;
 
@@ -47,6 +48,7 @@ async function collectAppFiles(
       return;
     }
     for (const e of entries) {
+      if (isOsMetadataFile(e.name)) continue;
       const full = path.join(dir, e.name);
       if (e.isDirectory()) {
         if (SKIP_DIRS.has(e.name)) continue;
@@ -76,6 +78,9 @@ async function collectAppFiles(
         // 符号链接显式登记缺口 (全链路梳理 A-06): Dirent 对链接两类皆假,
         // 旧实现无声消失, 与本函数 fail-closed 口径不符 — 不跟随、不静默。
         incomplete.push(`符号链接未扫描: ${path.relative(appDir, full)}`);
+      } else {
+        // 特殊条目 (FIFO/socket/设备等) 同样按 fail-closed 登记缺口 (BE-P1-06)
+        incomplete.push(`特殊文件类型未扫描: ${path.relative(appDir, full)}`);
       }
     }
   }
@@ -155,7 +160,8 @@ export class PublishService {
     const staleOpen = ledger
       .filter((l) => l.state === "open" && !rawHashes.has(l.hash))
       .map((l) => l.hash);
-    if (staleOpen.length > 0) {
+    // BE-P1-06: 仅当扫描取证完整时才自动销账, 取证缺口时绝不静默删除未解决发现 (fail-closed)
+    if (incomplete.length === 0 && staleOpen.length > 0) {
       await this.deps.appData.deleteFindingLedger(projectId, staleOpen);
     }
     const findings = rawFindings.filter((f) => !baselined.has(f.hash));
@@ -225,6 +231,11 @@ export class PublishService {
         scanId, versionNo: version.no,
       });
     }
+    // BE-P1-06: publish_anyway 落账后重算 liveAlert, 使与 ProjectDetailDTO.scanAlert 一致
+    // (false-positive 已进 baseline 不再告警; fix-later/urgent 已登记到 openFindings)
+    const finalLiveAlert = decision === "publish_anyway" && anywayReason === "false-positive"
+      ? null
+      : liveAlert;
     await this.emit(projectId, "publish.scanned", {
       versionNo: version.no, decision, findings: findings.length,
       critical: critical.length, anywayReason,
@@ -236,7 +247,7 @@ export class PublishService {
     await this.emit(projectId, "publish.live", { versionNo: version.no, url, decision });
     return {
       status: "live", versionNo: version.no, url, scanId, findings, decision,
-      openFindings: await openNow(), liveAlert, anywayReason,
+      openFindings: await openNow(), liveAlert: finalLiveAlert, anywayReason,
     };
   }
 }

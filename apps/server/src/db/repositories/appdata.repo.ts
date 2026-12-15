@@ -36,11 +36,47 @@ function assertIdent(name: string, what: string): string {
   return name;
 }
 
-/** 值规范化 (B4): 按 Spec 字段类型把外部输入收敛为入库规范形, 非法即 422。
- * 审查 F2-9: 空白串不许被 Number() 静默收敛为 0; integer 须落 int4 范围;
- * boolean 只认明确真值/假值, 其余报错不静默变 false; date 须为真实日历
- * 日期 (仅格式合法的 2026-02-30 会被 PG 拒为 500); text 剥除 NUL 字节
- * (PG text 不接受 \0, 原样入库同样变 500)。 */
+function coerceInteger(field: Field, value: unknown): number {
+  if (typeof value === "boolean" || Array.isArray(value)) {
+    throw new AppError("VALIDATION_FAILED", `字段 ${field.label} 须为整数`);
+  }
+  if (typeof value === "string" && !/^-?\d+$/.test(value.trim())) {
+    throw new AppError("VALIDATION_FAILED", `字段 ${field.label} 须为整数`);
+  }
+  const n = Number(value);
+  if (!Number.isInteger(n) || n < -2_147_483_648 || n > 2_147_483_647) {
+    throw new AppError("VALIDATION_FAILED", `字段 ${field.label} 须为整数 (int4 范围)`);
+  }
+  return n;
+}
+
+function coerceDecimal(field: Field, value: unknown): number {
+  if (typeof value === "boolean" || Array.isArray(value)) {
+    throw new AppError("VALIDATION_FAILED", `字段 ${field.label} 须为数字`);
+  }
+  const n = Number(value);
+  if (!Number.isFinite(n)) throw new AppError("VALIDATION_FAILED", `字段 ${field.label} 须为数字`);
+  return n;
+}
+
+function coerceBoolean(field: Field, value: unknown): boolean {
+  if (value === true || value === "true" || value === 1) return true;
+  if (value === false || value === "false" || value === 0) return false;
+  throw new AppError("VALIDATION_FAILED", `字段 ${field.label} 须为布尔值`);
+}
+
+function coerceDate(field: Field, value: unknown): string {
+  const s = String(value);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) throw new AppError("VALIDATION_FAILED", `字段 ${field.label} 须为 YYYY-MM-DD`);
+  const [y, m, d] = s.split("-").map(Number) as [number, number, number];
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  if (dt.getUTCFullYear() !== y || dt.getUTCMonth() !== m - 1 || dt.getUTCDate() !== d) {
+    throw new AppError("VALIDATION_FAILED", `字段 ${field.label} 不是真实日历日期`);
+  }
+  return s;
+}
+
+/** 值规范化 (B4): 按 Spec 字段类型把外部输入收敛为入库规范形, 非法即 422。 */
 function coerce(field: Field, value: unknown): unknown {
   if (typeof value === "string" && value.trim() === "") value = "";
   if (value === undefined || value === null || value === "") {
@@ -50,36 +86,14 @@ function coerce(field: Field, value: unknown): unknown {
   switch (field.type) {
     case "text":
       return String(value).replace(/\0/g, "").slice(0, 2000);
-    case "integer": {
-      if (typeof value === "string" && !/^-?\d+$/.test(value.trim())) {
-        throw new AppError("VALIDATION_FAILED", `字段 ${field.label} 须为整数`);
-      }
-      const n = Number(value);
-      if (!Number.isInteger(n) || n < -2_147_483_648 || n > 2_147_483_647) {
-        throw new AppError("VALIDATION_FAILED", `字段 ${field.label} 须为整数 (int4 范围)`);
-      }
-      return n;
-    }
-    case "decimal": {
-      const n = Number(value);
-      if (!Number.isFinite(n)) throw new AppError("VALIDATION_FAILED", `字段 ${field.label} 须为数字`);
-      return n;
-    }
-    case "boolean": {
-      if (value === true || value === "true" || value === 1) return true;
-      if (value === false || value === "false" || value === 0) return false;
-      throw new AppError("VALIDATION_FAILED", `字段 ${field.label} 须为布尔值`);
-    }
-    case "date": {
-      const s = String(value);
-      if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) throw new AppError("VALIDATION_FAILED", `字段 ${field.label} 须为 YYYY-MM-DD`);
-      const [y, m, d] = s.split("-").map(Number) as [number, number, number];
-      const dt = new Date(Date.UTC(y, m - 1, d));
-      if (dt.getUTCFullYear() !== y || dt.getUTCMonth() !== m - 1 || dt.getUTCDate() !== d) {
-        throw new AppError("VALIDATION_FAILED", `字段 ${field.label} 不是真实日历日期`);
-      }
-      return s;
-    }
+    case "integer":
+      return coerceInteger(field, value);
+    case "decimal":
+      return coerceDecimal(field, value);
+    case "boolean":
+      return coerceBoolean(field, value);
+    case "date":
+      return coerceDate(field, value);
   }
 }
 
@@ -297,15 +311,34 @@ export class AppDataRepo {
     );
   }
 
-  async listSecurityScans(projectId: string): Promise<{ id: string; versionNo: number; findings: unknown; decision: string; createdAt: string }[]> {
+  async listSecurityScans(projectId: string): Promise<{
+    id: string;
+    versionNo: number;
+    findings: unknown;
+    decision: string;
+    anywayReason: PublishAnywayReason | null;
+    anywayNote: string | null;
+    createdAt: string;
+  }[]> {
     const { rows } = await this.db.query<{
-      id: string; version_no: number; findings: unknown; decision: string; created_at: Date;
+      id: string;
+      version_no: number;
+      findings: unknown;
+      decision: string;
+      anyway_reason: PublishAnywayReason | null;
+      anyway_note: string | null;
+      created_at: Date;
     }>(
       "select * from security_scans where project_id = $1 order by created_at asc",
       [projectId],
     );
     return rows.map((r) => ({
-      id: r.id, versionNo: r.version_no, findings: r.findings, decision: r.decision,
+      id: r.id,
+      versionNo: r.version_no,
+      findings: r.findings,
+      decision: r.decision,
+      anywayReason: r.anyway_reason ?? null,
+      anywayNote: r.anyway_note ?? null,
       createdAt: r.created_at.toISOString(),
     }));
   }
@@ -318,7 +351,7 @@ export class AppDataRepo {
   }
 
   private tableOf(projectId: string, entity: Entity): string {
-    return `${appSchemaName(projectId)}.${assertIdent(entity.table, "表名")}`;
+    return `"${appSchemaName(projectId)}"."${assertIdent(entity.table, "表名")}"`;
   }
 
   private presentFields(
@@ -338,19 +371,47 @@ export class AppDataRepo {
     return { cols, vals };
   }
 
+  async listRowsPage(
+    projectId: string,
+    entity: Entity,
+    opts: { limit?: number; offset?: number; order?: "asc" | "desc" } = {},
+  ): Promise<{ items: Record<string, unknown>[]; total: number; truncated: boolean }> {
+    const limit = Math.min(1000, Math.max(1, Math.trunc(opts.limit ?? 200)));
+    const offset = Math.max(0, Math.trunc(opts.offset ?? 0));
+    const dir = opts.order === "desc" ? "desc" : "asc";
+    const table = this.tableOf(projectId, entity);
+    const [{ rows }, { rows: countRows }] = await Promise.all([
+      this.db.query(`select * from ${table} order by id ${dir} limit $1 offset $2`, [limit, offset]),
+      this.db.query<{ cnt: string }>(`select count(*)::text as cnt from ${table}`),
+    ]);
+    const total = Number(countRows[0]?.cnt ?? 0);
+    return {
+      items: rows as Record<string, unknown>[],
+      total,
+      truncated: offset + rows.length < total,
+    };
+  }
+
   async listRows(projectId: string, entity: Entity): Promise<Record<string, unknown>[]> {
+    const page = await this.listRowsPage(projectId, entity);
+    return page.items;
+  }
+
+  async getRow(projectId: string, entity: Entity, id: number): Promise<Record<string, unknown> | null> {
     const { rows } = await this.db.query(
-      `select * from ${this.tableOf(projectId, entity)} order by id asc limit 200`,
+      `select * from ${this.tableOf(projectId, entity)} where id = $1`,
+      [id],
     );
-    return rows as Record<string, unknown>[];
+    return (rows[0] as Record<string, unknown>) ?? null;
   }
 
   async insertRow(projectId: string, entity: Entity, data: Record<string, unknown>): Promise<Record<string, unknown>> {
     const { cols, vals } = this.presentFields(entity, data);
     if (cols.length === 0) throw new AppError("VALIDATION_FAILED", "没有可保存的字段");
     const placeholders = vals.map((_, i) => `$${i + 1}`).join(", ");
+    const quotedCols = cols.map((c) => `"${c}"`).join(", ");
     const { rows } = await this.db.query(
-      `insert into ${this.tableOf(projectId, entity)} (${cols.join(", ")}) values (${placeholders}) returning *`,
+      `insert into ${this.tableOf(projectId, entity)} (${quotedCols}) values (${placeholders}) returning *`,
       vals,
     );
     return rows[0] as Record<string, unknown>;
@@ -364,7 +425,7 @@ export class AppDataRepo {
   ): Promise<Record<string, unknown> | null> {
     const { cols, vals } = this.presentFields(entity, data, true);
     if (cols.length === 0) throw new AppError("VALIDATION_FAILED", "没有可更新的字段");
-    const sets = cols.map((c, i) => `${c} = $${i + 1}`).join(", ");
+    const sets = cols.map((c, i) => `"${c}" = $${i + 1}`).join(", ");
     const { rows } = await this.db.query(
       `update ${this.tableOf(projectId, entity)} set ${sets}, updated_at = now() where id = $${vals.length + 1} returning *`,
       [...vals, id],

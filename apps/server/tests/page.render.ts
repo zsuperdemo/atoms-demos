@@ -42,5 +42,28 @@ if (start >= 0 && end > start) {
   check("formatDate 空值返回空串", fns.formatDate(null) === "");
 }
 
+// UI-16 + BE-P2-07: HTML 转义、零 alert、内联反馈、触控布局、200 行提示与主色 AA 对比度自保
+{
+  check("UI-16 无阻塞 alert() 弹窗", !page.includes("alert("));
+  check("UI-16 含内联 feedback 与 errBox 反馈区", page.includes('id="feedback"') && page.includes('id="errBox"'));
+  check("UI-16 含初始加载态、tabular-nums 与 200 行截断提示",
+    page.includes("正在加载…") && page.includes("tabular-nums") && page.includes('id="truncBanner"'));
+  check("UI-16 含 form-actions 与 ops 布局及删除危险 hover",
+    page.includes('class="form-actions"') && page.includes('ops.className = "ops"') && page.includes("secondary danger"));
+
+  const xssSpec: Spec = structuredClone(spec);
+  xssSpec.core.appName = '记账<script>alert(1)</script>"&';
+  xssSpec.core.design.primaryColor = "#FACC15"; // 浅黄主色: 与白字对比度 < 4.5:1
+  xssSpec.core.entity.fields = [
+    { name: "title", label: "标题<img src=x>", type: "text", required: true },
+    { name: "done", label: "完成", type: "boolean", required: false },
+  ];
+  const xssPage = (await provider.draftAppPage(xssSpec)).value.content;
+  check("BE-P2-07 应用名与字段标签经 HTML 转义不注入脚本",
+    !xssPage.includes("<script>alert(1)</script>") && xssPage.includes("&lt;script&gt;") && xssPage.includes("&lt;img src=x&gt;"));
+  check("UI-16 浅色主色自动切换深字 #1C2422 保证 AA 对比度",
+    xssPage.includes("background: #FACC15; color: #1C2422;") && xssPage.includes('class="check-field"'));
+}
+
 console.log(failures === 0 ? "\nPAGE RENDER ALL GREEN" : `\nPAGE RENDER FAILURES: ${failures}`);
 process.exit(failures === 0 ? 0 : 1);

@@ -41,6 +41,10 @@ export interface LLMProviderPort {
   draftIterationPrd(base: Prd, requirement: string, onProgress?: DraftProgress): Promise<ProviderDraft<unknown>>;
   /** Bob 的输入面: PRD → Spec 原始产物 */
   draftSpec(prd: Prd, onProgress?: DraftProgress): Promise<ProviderDraft<unknown>>;
-  /** Alex 的输入面: Spec → 应用页面文件 (简单核单文件页) */
-  draftAppPage(spec: Spec, onProgress?: DraftProgress): Promise<ProviderDraft<GeneratedFile>>;
+  /** Alex 的输入面: Spec → 应用页面文件 (简单核单文件页); 修复回合传入 QA 失败证据 */
+  draftAppPage(
+    spec: Spec,
+    onProgress?: DraftProgress,
+    repairContext?: { problems: string },
+  ): Promise<ProviderDraft<GeneratedFile>>;
 }

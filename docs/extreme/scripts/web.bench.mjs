@@ -52,7 +52,7 @@ const webServer = createServer(async (req, res) => {
 class Cdp {
   constructor(ws) { this.ws = ws; this.id = 0; this.pending = new Map(); ws.onmessage = (m) => { const msg = JSON.parse(m.data); if (msg.id && this.pending.has(msg.id)) { const { resolve, reject } = this.pending.get(msg.id); this.pending.delete(msg.id); msg.error ? reject(new Error(JSON.stringify(msg.error))) : resolve(msg.result); } }; }
   send(method, params = {}) { const id = ++this.id; return new Promise((resolve, reject) => { this.pending.set(id, { resolve, reject }); this.ws.send(JSON.stringify({ id, method, params })); }); }
-  async eval(expr) { const r = await this.send("Runtime.evaluate", { expression: expr, returnByValue: true, awaitPromise: true }); return r.result?.value; }
+  async evaluate(expr) { const r = await this.send("Runtime.evaluate", { expression: expr, returnByValue: true, awaitPromise: true }); return r.result?.value; }
 }
 
 async function main() {
@@ -71,7 +71,7 @@ async function main() {
   const migDir = path.join(ROOT, "apps/server/migrations");
   const mc = new pgPkg.Client(`postgres://postgres@127.0.0.1:${PG_PORT}/atoms_webbench`);
   await mc.connect();
-  for (const f of (await readdir(migDir)).filter((x) => x.endsWith(".sql")).sort()) {
+  for (const f of (await readdir(migDir)).filter((x) => !x.startsWith(".") && x.endsWith(".sql")).sort()) {
     await mc.query(await readFile(path.join(migDir, f), "utf8"));
   }
   await mc.end();
@@ -84,7 +84,7 @@ async function main() {
   const chrome = spawn(CHROME, ["--remote-debugging-port=" + CDP_PORT, "--remote-debugging-address=127.0.0.1", "--no-sandbox", "--disable-gpu", "--window-size=1440,900", `--user-data-dir=/tmp/atoms-webbench-chrome`, "about:blank"], { cwd: "/tmp" });
   try {
     let healthy = false;
-    for (let i = 0; i < 60 && !healthy; i++) { try { healthy = (await fetch(`${BASE}/healthz`)).ok; } catch {} if (!healthy) await sleep(500); }
+    for (let i = 0; i < 60 && !healthy; i++) { try { healthy = (await fetch(`${BASE}/healthz`)).ok; } catch { /* wait for server boot */ } if (!healthy) await sleep(500); }
     if (!healthy) throw new Error("server not healthy");
     // 造一个已完成项目供工作区测量
     const g = await fetch(`${BASE}/api/auth/guest`, { method: "POST" });
@@ -119,8 +119,8 @@ async function main() {
         await page.send("Page.navigate", { url: `http://127.0.0.1:${WEB_PORT}${urlPath}` });
         const t0 = Date.now();
         let readyMs = -1;
-        for (let k = 0; k < 100; k++) { const ok = await page.eval(readyExpr).catch(() => false); if (ok) { readyMs = Date.now() - t0; break; } await sleep(100); }
-        const timing = await page.eval(`(() => { const n = performance.getEntriesByType('navigation')[0]; const fcp = performance.getEntriesByName('first-contentful-paint')[0]; return n ? { domContentLoaded: Math.round(n.domContentLoadedEventEnd), load: Math.round(n.loadEventEnd), responseEnd: Math.round(n.responseEnd), fcp: fcp ? Math.round(fcp.startTime) : -1 } : null; })()`);
+        for (let k = 0; k < 100; k++) { const ok = await page.evaluate(readyExpr).catch(() => false); if (ok) { readyMs = Date.now() - t0; break; } await sleep(100); }
+        const timing = await page.evaluate(`(() => { const n = performance.getEntriesByType('navigation')[0]; const fcp = performance.getEntriesByName('first-contentful-paint')[0]; return n ? { domContentLoaded: Math.round(n.domContentLoadedEventEnd), load: Math.round(n.loadEventEnd), responseEnd: Math.round(n.responseEnd), fcp: fcp ? Math.round(fcp.startTime) : -1 } : null; })()`);
         rows.push({ readyMs, ...timing });
       }
       return rows;
@@ -128,7 +128,7 @@ async function main() {
     // 先种 cookie (guest) 到浏览器: 经页面 fetch 同源代理
     await page.send("Page.navigate", { url: `http://127.0.0.1:${WEB_PORT}/` });
     await sleep(1500);
-    await page.eval(`fetch('/api/auth/guest', { method: 'POST' }).then(r => r.text())`);
+    await page.evaluate(`fetch('/api/auth/guest', { method: 'POST' }).then(r => r.text())`);
     await sleep(500);
     const list = await measure("/", `document.body && document.body.innerText.includes('说一句话')`);
     const ws2 = await measure(`/projects/${pid}`, `document.body && (document.body.innerText.includes('待办') || document.body.innerText.includes('做'))`);

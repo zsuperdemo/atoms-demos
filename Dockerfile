@@ -30,5 +30,7 @@ ENV HOST=0.0.0.0 \
     PROJECTS_DIR=/data/projects
 EXPOSE 8080
 WORKDIR /repo/apps/server
+HEALTHCHECK --interval=10s --timeout=3s --start-period=15s --retries=3 \
+  CMD node -e "fetch('http://127.0.0.1:8080/readyz').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"
 # 先迁移后启动; exec 让 node 成为 1 号进程, 直接收到停止信号以清理沙箱子进程
 CMD ["sh", "-c", "node --import tsx src/db/migrate.ts && exec node --import tsx src/index.ts"]

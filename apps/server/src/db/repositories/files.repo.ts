@@ -8,6 +8,7 @@ interface FileRow {
   ext: string;
   size_bytes: string;
   sha256: string;
+  storage_path: string;
   created_at: Date;
 }
 
@@ -47,5 +48,17 @@ export class FilesRepo {
       [projectId, limit],
     );
     return rows.map(toDTO);
+  }
+
+  /** 带落盘路径的参考文件列表 (BE-P1-02): 供 createRun 读取文本类参考文件的受限预览。 */
+  async listWithPathsByProject(
+    projectId: string,
+    limit = 10,
+  ): Promise<(FileDTO & { storagePath: string })[]> {
+    const { rows } = await this.db.query<FileRow>(
+      "select * from files where project_id = $1 order by created_at desc limit $2",
+      [projectId, limit],
+    );
+    return rows.map((r) => ({ ...toDTO(r), storagePath: r.storage_path }));
   }
 }

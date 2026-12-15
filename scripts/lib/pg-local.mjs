@@ -97,9 +97,9 @@ export async function startPgCluster({ port, dataDir, logFile, reset }) {
   if (!existsSync(path.join(dataDir, "PG_VERSION"))) {
     await mkdir(dataDir, { recursive: true });
     if (AS_PG_USER) await execFileP("chown", ["-R", `${PG_USER}:${PG_USER}`, dataDir]);
-    const initArgs = ["-D", dataDir, "-U", "postgres", "--auth=trust", "--no-instructions"];
-    // Windows 默认按系统区域取编码 (中文系统为 GBK, 非合法服务端编码), 显式钉 UTF8/C。
-    if (IS_WIN) initArgs.push("-E", "UTF8", "--locale=C");
+    const initArgs = ["-D", dataDir, "-U", "postgres", "--auth=trust", "--no-instructions", "-E", "UTF8"];
+    // Windows 默认按系统区域取编码 (中文系统为 GBK, 非合法服务端编码), 显式钉 C 区域。
+    if (IS_WIN) initArgs.push("--locale=C");
     const initCode = await pg("initdb", initArgs);
     if (initCode !== 0) throw new Error(`initdb 失败 (exit ${initCode}): ${dataDir}`);
   }

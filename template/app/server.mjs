@@ -19,15 +19,53 @@ let PROJECT_ID = process.env.PROJECT_ID ?? "";
 let APP_TOKEN = process.env.APP_TOKEN ?? "";
 let PLATFORM = process.env.PLATFORM_INTERNAL_URL ?? "";
 
-async function proxy(req, res, idPart) {
-  const chunks = [];
-  for await (const ch of req) chunks.push(ch);
-  const body = chunks.length ? Buffer.concat(chunks).toString("utf8") : undefined;
+const MAX_BODY_BYTES = 1024 * 1024;
+const UPSTREAM_TIMEOUT_MS = 15_000;
+
+function isSafeIdPart(idPart) {
+  if (idPart === "") return true;
+  if (!idPart.startsWith("/")) return false;
+  const seg = idPart.slice(1);
+  if (seg.includes("/") || seg.includes("\\") || seg.includes("..")) return false;
   try {
-    const upstream = await fetch(`${PLATFORM}/internal/apps/${PROJECT_ID}/data${idPart}`, {
+    const decoded = decodeURIComponent(seg);
+    if (decoded.includes("/") || decoded.includes("\\") || decoded.includes("..")) return false;
+  } catch {
+    return false;
+  }
+  return true;
+}
+
+async function readBoundedBody(req) {
+  const chunks = [];
+  let total = 0;
+  for await (const ch of req) {
+    total += ch.length;
+    if (total > MAX_BODY_BYTES) return { tooLarge: true, body: undefined };
+    chunks.push(ch);
+  }
+  const body = chunks.length ? Buffer.concat(chunks).toString("utf8") : undefined;
+  return { tooLarge: false, body };
+}
+
+async function proxy(req, res, idPart, search) {
+  if (!isSafeIdPart(idPart)) {
+    res.writeHead(400, { "content-type": "application/json" });
+    res.end(JSON.stringify({ error: { code: "VALIDATION_FAILED", message: "非法的记录路径" } }));
+    return;
+  }
+  const { tooLarge, body } = await readBoundedBody(req);
+  if (tooLarge) {
+    res.writeHead(413, { "content-type": "application/json" });
+    res.end(JSON.stringify({ error: { code: "PAYLOAD_TOO_LARGE", message: "请求体超过 1MB 上限" } }));
+    return;
+  }
+  try {
+    const upstream = await fetch(`${PLATFORM}/internal/apps/${PROJECT_ID}/data${idPart}${search}`, {
       method: req.method,
       headers: { "content-type": "application/json", "x-app-token": APP_TOKEN },
       body: body === "" ? undefined : body,
+      signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
     });
     const text = await upstream.text();
     res.writeHead(upstream.status, { "content-type": "application/json" });
@@ -94,7 +132,7 @@ const server = createServer(async (req, res) => {
       return;
     }
     const idPart = url.pathname.slice("/api/items".length);
-    await proxy(req, res, idPart);
+    await proxy(req, res, idPart, url.search);
     return;
   }
   if (url.pathname === "/" && req.method === "GET") {

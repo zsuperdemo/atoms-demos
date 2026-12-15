@@ -19,7 +19,9 @@ export async function runMigrations(db: Db, migrationsDir?: string): Promise<str
         name text primary key,
         applied_at timestamptz not null default now()
       )`);
-    const files = (await readdir(dir)).filter((f) => f.endsWith(".sql")).sort();
+    const files = (await readdir(dir))
+      .filter((f) => !f.startsWith(".") && f.endsWith(".sql"))
+      .sort();
     const applied: string[] = [];
     for (const file of files) {
       const { rowCount } = await db.query("select 1 from schema_migrations where name = $1", [file]);

@@ -91,6 +91,7 @@ export class AuthService {
       this.projects.countActiveRuns(ctx.user.id),
       this.projects.sumCostToday(ctx.user.id),
     ]);
+    const demoMode = this.settings.llm.provider === "fake";
     return {
       user: toUserDTO(ctx.user),
       csrfToken: this.csrfTokenFor(ctx.sessionIdHash),
@@ -99,7 +100,10 @@ export class AuthService {
         usedCny,
         activeRuns,
       },
-      platform: { demoMode: this.settings.llm.provider === "fake" },
+      platform: {
+        demoMode,
+        engineLabel: demoMode ? "内置示例生成器" : this.settings.llm.model,
+      },
     };
   }
 }

@@ -67,9 +67,7 @@ async function withStub(
   }
 }
 
-async function main(): Promise<void> {
-  console.log("[contract] FastCodeProvider vs local stub");
-
+async function testBasicAndErrors(): Promise<void> {
   await withStub(
     () => ({
       status: 200,
@@ -125,7 +123,9 @@ async function main(): Promise<void> {
       check("请求超时翻译为 LLM_UPSTREAM", code === "LLM_UPSTREAM", code);
     },
   );
+}
 
+async function testRoleModelsAndTimeouts(): Promise<void> {
   // 按角色分模型 (P2): draftPrd→emma / draftSpec→bob / draftAppPage→alex, 各用角色配置
   await withStub(
     () => ({
@@ -150,7 +150,7 @@ async function main(): Promise<void> {
   await withStub(
     () => ({
       status: 200,
-      body: { choices: [{ message: { content: "<html><body>ok</body></html>" } }], usage: {} },
+      body: { choices: [{ message: { content: "```html\n<html><body>ok ```inner```</body></html>\n```" } }], usage: {} },
     }),
     async (baseUrl, captured) => {
       const provider = new FastCodeProvider({
@@ -167,15 +167,21 @@ async function main(): Promise<void> {
         filePlan: [], deps: { packages: [] },
       };
       const page = await provider.draftAppPage(spec as never);
+      const repaired = await provider.draftAppPage(spec as never, undefined, { problems: "smoke: 首页未包含应用名" });
       check("draftAppPage 使用 alex 角色模型", captured[0]?.body["model"] === "model-alex",
         String(captured[0]?.body["model"]));
       check("draftAppPage usage.model 记实际模型", page.usage?.model === "model-alex",
         JSON.stringify(page.usage));
+      check("BE-P2-05 仅剥外层围栏不误删正文反引号", page.value.content.includes("```inner```"), page.value.content);
+      const msgs0 = captured[0]?.body["messages"] as { role: string; content: string }[];
+      const msgs1 = captured[1]?.body["messages"] as { role: string; content: string }[];
+      check("BE-P1-03 修复上下文只进 user 消息且 PAGE_SYSTEM 字节稳定",
+        Boolean(msgs0[0]?.content && msgs0[0]?.content === msgs1[0]?.content
+          && msgs1[1]?.content.includes("smoke: 首页未包含应用名") && repaired.value.content.includes("<html>")));
     },
   );
 
-  // B1 按段超时: spec 段单独标定 60ms 时 draftSpec 撞顶失败, 同一 stub 下
-  // prd 段 (5000ms) 正常 — 证明超时按段消费而非全局单值。
+  // B1 按段超时: spec 段单独标定 60ms 时 draftSpec 撞顶失败, 同一 stub 下 prd 段 (5000ms) 正常
   await withStub(
     () => ({
       status: 200,
@@ -198,6 +204,9 @@ async function main(): Promise<void> {
       check("按段超时: spec 段单独撞顶 → LLM_UPSTREAM", code === "LLM_UPSTREAM", code);
     },
   );
+}
+
+async function testStreamingAndCache(): Promise<void> {
 
   // B4 流式: SSE 分片拼装 + 末尾 usage + 进度回调单调递增
   {
@@ -305,6 +314,9 @@ async function main(): Promise<void> {
   );
 
   // 注册表: fastcode 无 key 拒绝构造; fake 为默认
+}
+
+async function testRegistryAndSettings(): Promise<void> {
   const baseEnv = {
     DATABASE_URL: "postgres://u:p@127.0.0.1:1/db",
     MASTER_KEY: Buffer.alloc(32, 1).toString("base64"),
@@ -330,7 +342,14 @@ async function main(): Promise<void> {
     JSON.stringify(roleSettings.llm.roleModels));
   check("modelForRole 回落默认模型", modelForRole(roleSettings, "alex") === "model-base"
     && modelForRole(roleSettings, "emma") === "model-emma-x");
+}
 
+async function main(): Promise<void> {
+  console.log("[contract] FastCodeProvider vs local stub");
+  await testBasicAndErrors();
+  await testRoleModelsAndTimeouts();
+  await testStreamingAndCache();
+  await testRegistryAndSettings();
   console.log(failures === 0 ? "\nCONTRACT ALL GREEN" : `\nCONTRACT FAILURES: ${failures}`);
   process.exit(failures === 0 ? 0 : 1);
 }

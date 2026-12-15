@@ -61,4 +61,6 @@ export interface StageContext {
   failRun(runId: string, e: unknown): Promise<void>;
   /** 用量落账冲刷 (run 终局前调用, 与 failRun/收尾同口径)。 */
   flushUsage(runId: string): Promise<void>;
+  /** 停泊点用量快照落账 (BE-P2-02): 审批/澄清等待前落盘, 防止进程重启丢用量。 */
+  flushUsageCheckpoint?(runId: string): Promise<void>;
 }

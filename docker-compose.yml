@@ -16,6 +16,9 @@ services:
       retries: 20
   app:
     build: .
+    env_file:
+      - path: .env
+        required: false
     environment:
       DATABASE_URL: postgres://atoms:atoms@db:5432/atoms_platform
       MASTER_KEY: ${MASTER_KEY:?MASTER_KEY required, see .env.example}
@@ -25,11 +28,33 @@ services:
       # Origin 同源校验拒绝 (见 docs/HIGHLIGHTS.md 难点 3)。
       PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:-}
       COOKIE_SECURE: ${COOKIE_SECURE:-0}
+      SESSION_COOKIE_NAME: ${SESSION_COOKIE_NAME:-}
+      SESSION_TTL_DAYS: ${SESSION_TTL_DAYS:-30}
+      GUEST_TTL_DAYS: ${GUEST_TTL_DAYS:-7}
+      AUTO_APPROVE: ${AUTO_APPROVE:-0}
+      APPROVAL_TIMEOUT_MS: ${APPROVAL_TIMEOUT_MS:-600000}
+      APPROVAL_SWEEP_MS: ${APPROVAL_SWEEP_MS:-1000}
+      PIPELINE_MAX_STEPS_PER_RUN: ${PIPELINE_MAX_STEPS_PER_RUN:-64}
+      RUN_BUDGET_CNY: ${RUN_BUDGET_CNY:-10}
+      SANDBOX_POOL_SIZE: ${SANDBOX_POOL_SIZE:-2}
+      SANDBOX_IDLE_STOP_MS: ${SANDBOX_IDLE_STOP_MS:-900000}
+      SCAN_ENTROPY_THRESHOLD: ${SCAN_ENTROPY_THRESHOLD:-4.5}
+      UPLOAD_MAX_FILE_BYTES: ${UPLOAD_MAX_FILE_BYTES:-5242880}
       # 默认 fake (内置确定性示例生成, 零费用); 接真实模型见 .env.example
       LLM_PROVIDER: ${LLM_PROVIDER:-fake}
       FASTCODE_BASE_URL: ${FASTCODE_BASE_URL:-}
       FASTCODE_API_KEY: ${FASTCODE_API_KEY:-}
       LLM_MODEL: ${LLM_MODEL:-}
+      LLM_MODEL_EMMA: ${LLM_MODEL_EMMA:-}
+      LLM_MODEL_BOB: ${LLM_MODEL_BOB:-}
+      LLM_MODEL_ALEX: ${LLM_MODEL_ALEX:-}
+      LLM_MODEL_MIKE: ${LLM_MODEL_MIKE:-}
+      LLM_MODEL_QA: ${LLM_MODEL_QA:-}
+      LLM_TIMEOUT_PRD_MS: ${LLM_TIMEOUT_PRD_MS:-120000}
+      LLM_TIMEOUT_SPEC_MS: ${LLM_TIMEOUT_SPEC_MS:-180000}
+      LLM_TIMEOUT_BUILD_MS: ${LLM_TIMEOUT_BUILD_MS:-300000}
+      LLM_TIMEOUT_ITERATION_MS: ${LLM_TIMEOUT_ITERATION_MS:-120000}
+      LLM_MODEL_PRICES: ${LLM_MODEL_PRICES:-}
     depends_on:
       db:
         condition: service_healthy

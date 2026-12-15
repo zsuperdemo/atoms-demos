@@ -3,9 +3,11 @@
  * 身份以 -c 注入, 不改全局配置。
  */
 import { execFile } from "node:child_process";
-import { readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { readdir, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
+
+const isOsMetadataFile = (name: string): boolean => name.startsWith("._") || name === ".DS_Store";
 
 const execFileP = promisify(execFile);
 
@@ -64,6 +66,7 @@ export async function gitCheckoutPaths(workdir: string, sha: string, paths: stri
         return;
       }
       for (const e of entries) {
+        if (isOsMetadataFile(e.name)) continue;
         const full = path.join(dir, e.name);
         if (e.isDirectory()) await walk(full);
         else present.push(path.relative(workdir, full).split(path.sep).join("/"));
@@ -105,17 +108,19 @@ async function clearStaleIndexLock(workdir: string): Promise<void> {
   } catch { /* 无锁或刚消失: 正常路径 */ }
 }
 
-/** 沙箱运行日志不入版本 (审查 F3-16): sandbox.log 写在 workdir 根,
- * 不排除会被 git add -A 一起提交, 且日志持续追加使「无变更」判据永假。 */
+/** 沙箱运行日志与 OS 元数据不入版本 (审查 F3-16 / BE-P0-01):
+ * sandbox.log、._* (macOS ExFAT AppleDouble) 与 .DS_Store 不入提交与导出包。 */
 async function ensureGitignore(workdir: string): Promise<void> {
   const file = path.join(workdir, ".gitignore");
   let current = "";
   try {
     current = await readFile(file, "utf8");
   } catch { /* 尚无 .gitignore */ }
-  const lines = current.split("\n").map((s) => s.trim());
-  if (!lines.includes("sandbox.log")) {
-    await writeFile(file, `${current}${current && !current.endsWith("\n") ? "\n" : ""}sandbox.log\n`, "utf8");
+  const lines = new Set(current.split("\n").map((s) => s.trim()));
+  const missing = ["sandbox.log", "._*", ".DS_Store"].filter((entry) => !lines.has(entry));
+  if (missing.length > 0) {
+    const prefix = current && !current.endsWith("\n") ? `${current}\n` : current;
+    await writeFile(file, `${prefix}${missing.join("\n")}\n`, "utf8");
   }
 }
 
@@ -135,7 +140,9 @@ export async function gitCommitAll(workdir: string, message: string): Promise<st
     // 不把项目文件提交进无关的上级仓库。
     const top = await gitRaw(["-C", workdir, "rev-parse", "--show-toplevel"]).catch(() => null);
     const topPath = top?.stdout.trim();
-    if (!topPath || path.resolve(topPath) !== path.resolve(workdir)) {
+    const resolvedTop = topPath ? await realpath(topPath).catch(() => path.resolve(topPath)) : null;
+    const resolvedWorkdir = await realpath(workdir).catch(() => path.resolve(workdir));
+    if (!resolvedTop || resolvedTop !== resolvedWorkdir) {
       await gitRaw(["-C", workdir, "init", "-q"]);
     }
   } else {

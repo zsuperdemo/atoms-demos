@@ -1,10 +1,13 @@
 import { Hono } from "hono";
+import { isIP } from "node:net";
 import type { AppContext, AppDeps, AppEnv } from "../app.js";
 import { clearSessionCookie, requireSession, setSessionCookie } from "../app.js";
 
 function meta(c: AppContext) {
+  const rawIp = c.req.header("x-forwarded-for")?.split(",")[0]?.trim() ?? "";
   return {
-    ip: c.req.header("x-forwarded-for")?.split(",")[0]?.trim() ?? null,
+    // BE-P1-11: 校验合法 IPv4/IPv6 后再入 PG inet 列, 防畸形头触发 22P02 500
+    ip: rawIp && isIP(rawIp) !== 0 ? rawIp : null,
     userAgent: c.req.header("user-agent") ?? null,
   };
 }

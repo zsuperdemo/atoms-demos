@@ -32,20 +32,30 @@ export class SandboxesRepo {
     // 端口唯一键对「port 非空」的全部行生效, 而端口分配只把 ready 行计作
     // 占用 (已停止/出错的行留着端口只为重启时优先复用)。别的项目分到
     // 这样一个端口时, 先让旧行让出登记, 否则本次登记撞唯一键、启动失败。
-    await this.db.query(
-      `update sandboxes set pid = null, port = null, preview_url = null, updated_at = now()
-        where port = $2 and project_id <> $1 and status <> 'ready'`,
-      [input.projectId, input.port],
-    );
-    await this.db.query(
-      `insert into sandboxes (project_id, status, pid, port, workdir, preview_url, last_active_at, updated_at)
-       values ($1, $2, $3, $4, $5, $6, now(), now())
-       on conflict (project_id) do update
-         set status = excluded.status, pid = excluded.pid, port = excluded.port,
-             workdir = excluded.workdir, preview_url = excluded.preview_url,
-             last_active_at = now(), updated_at = now()`,
-      [input.projectId, input.status, input.pid, input.port, input.workdir, input.previewUrl],
-    );
+    const client = await this.db.connect();
+    try {
+      await client.query("begin");
+      await client.query(
+        `update sandboxes set pid = null, port = null, preview_url = null, updated_at = now()
+          where port = $2 and project_id <> $1 and status <> 'ready'`,
+        [input.projectId, input.port],
+      );
+      await client.query(
+        `insert into sandboxes (project_id, status, pid, port, workdir, preview_url, last_active_at, updated_at)
+         values ($1, $2, $3, $4, $5, $6, now(), now())
+         on conflict (project_id) do update
+           set status = excluded.status, pid = excluded.pid, port = excluded.port,
+               workdir = excluded.workdir, preview_url = excluded.preview_url,
+               last_active_at = now(), updated_at = now()`,
+        [input.projectId, input.status, input.pid, input.port, input.workdir, input.previewUrl],
+      );
+      await client.query("commit");
+    } catch (e) {
+      await client.query("rollback").catch(() => undefined);
+      throw e;
+    } finally {
+      client.release();
+    }
   }
 
   async get(projectId: string): Promise<SandboxLedgerRow | null> {
@@ -81,7 +91,7 @@ export class SandboxesRepo {
    * 返回改记行数。 */
   async markAllStopped(): Promise<number> {
     const r = await this.db.query(
-      "update sandboxes set status = 'stopped', pid = null, updated_at = now() where status = 'ready'",
+      "update sandboxes set status = 'stopped', pid = null, updated_at = now() where status in ('ready', 'starting', 'creating')",
     );
     return r.rowCount ?? 0;
   }

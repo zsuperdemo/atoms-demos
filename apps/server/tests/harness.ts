@@ -189,14 +189,25 @@ export async function bootSuite(cfg: SuiteConfig): Promise<SuiteHandle> {
   await rm(cfg.projectsDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   const cluster = await startPg({ port: cfg.pgPort, dataDir: cfg.dataDir, logFile: cfg.pgLogFile });
   const dbUrl = cluster.urlFor(cfg.dbName);
-  const admin = new Client({ connectionString: cluster.adminUrl });
-  await admin.connect();
-  await admin.query(`create database ${cfg.dbName}`);
-  await admin.end();
-  const pool = createPool(dbUrl);
-  const applied = await runMigrations(pool);
-  console.log(`migrations applied: ${applied.join(", ") || "(none)"}`);
-  await pool.end();
+  try {
+    const admin = new Client({ connectionString: cluster.adminUrl });
+    await admin.connect();
+    try {
+      await admin.query(`create database ${cfg.dbName}`);
+    } finally {
+      await admin.end().catch(() => undefined);
+    }
+    const pool = createPool(dbUrl);
+    try {
+      const applied = await runMigrations(pool);
+      console.log(`migrations applied: ${applied.join(", ") || "(none)"}`);
+    } finally {
+      await pool.end().catch(() => undefined);
+    }
+  } catch (e) {
+    await cluster.stop().catch(() => undefined);
+    throw e;
+  }
 
   // 服务子进程的起法只此一处: 首次引导与重启走同一套 env, 重启后才是"同一个平台"
   const startServer = async (): Promise<ChildProcess> => {

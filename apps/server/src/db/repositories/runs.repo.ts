@@ -21,6 +21,7 @@ interface RunRow {
   slot_released: boolean;
   error: unknown;
   state: Record<string, unknown> | null;
+  step_count?: number | string | null;
   created_at: Date;
   started_at: Date | null;
   ended_at: Date | null;
@@ -34,6 +35,15 @@ const leadOf = (state: Record<string, unknown> | null): LeadAgent => {
     : "mike";
 };
 
+const RUN_SELECT = `select r.*, (select count(*)::int from run_steps s where s.run_id = r.id and s.status = 'completed') as step_count from runs r`;
+
+const stepCountOf = (r: RunRow): number => {
+  if (typeof r.step_count === "number" && Number.isFinite(r.step_count)) return r.step_count;
+  if (typeof r.step_count === "string" && /^\d+$/.test(r.step_count)) return Number(r.step_count);
+  const raw = r.state?.["stepCount"];
+  return typeof raw === "number" && Number.isFinite(raw) ? raw : 0;
+};
+
 const toRunDTO = (r: RunRow): RunDTO => ({
   id: r.id,
   projectId: r.project_id,
@@ -45,6 +55,7 @@ const toRunDTO = (r: RunRow): RunDTO => ({
     : null,
   requirement: r.requirement,
   slotReleased: r.slot_released,
+  stepCount: stepCountOf(r),
   error: r.error ?? null,
   createdAt: r.created_at.toISOString(),
   startedAt: r.started_at?.toISOString() ?? null,
@@ -108,22 +119,22 @@ export class RunsRepo {
 
   async findByClientId(projectId: string, clientId: string): Promise<RunDTO | null> {
     const { rows } = await this.db.query<RunRow>(
-      "select * from runs where project_id = $1 and client_id = $2",
+      `${RUN_SELECT} where r.project_id = $1 and r.client_id = $2`,
       [projectId, clientId],
     );
     return rows[0] ? toRunDTO(rows[0]) : null;
   }
 
   async get(id: string): Promise<RunDTO | null> {
-    const { rows } = await this.db.query<RunRow>("select * from runs where id = $1", [id]);
+    const { rows } = await this.db.query<RunRow>(`${RUN_SELECT} where r.id = $1`, [id]);
     return rows[0] ? toRunDTO(rows[0]) : null;
   }
 
   async getActive(projectId: string): Promise<RunDTO | null> {
     const { rows } = await this.db.query<RunRow>(
-      `select * from runs where project_id = $1 and not slot_released
-         and status not in ('succeeded','succeeded_with_issues','failed','cancelled')
-       order by created_at desc limit 1`,
+      `${RUN_SELECT} where r.project_id = $1 and not r.slot_released
+         and r.status not in ('succeeded','succeeded_with_issues','failed','cancelled')
+       order by r.created_at desc limit 1`,
       [projectId],
     );
     return rows[0] ? toRunDTO(rows[0]) : null;
@@ -156,9 +167,9 @@ export class RunsRepo {
   /** 全部非终态 run (启动回收面, 审查 F1-13): 归属筛选由调用方按状态集做。 */
   async listNonTerminal(): Promise<RunDTO[]> {
     const { rows } = await this.db.query<RunRow>(
-      `select * from runs
-       where status not in ('succeeded','succeeded_with_issues','failed','cancelled')
-       order by created_at asc`,
+      `${RUN_SELECT}
+       where r.status not in ('succeeded','succeeded_with_issues','failed','cancelled')
+       order by r.created_at asc`,
     );
     return rows.map(toRunDTO);
   }
@@ -180,13 +191,26 @@ export class RunsRepo {
     await this.db.query("update runs set state = $2::jsonb where id = $1", [id, JSON.stringify(state)]);
   }
 
+  /** 增量合并 run state (C-存疑-3): 避免多路径并发写回 state 时互相覆盖。 */
+  async patchState(id: string, patch: Record<string, unknown>): Promise<void> {
+    await this.db.query(
+      "update runs set state = coalesce(state, '{}'::jsonb) || $2::jsonb where id = $1",
+      [id, JSON.stringify(patch)],
+    );
+  }
+
   /** 记账金额落账 (G-05): usage 折算后累加进 runs.cost_cny, 供 sumCostToday 汇总。 */
   async addCostCny(id: string, amount: number): Promise<void> {
     await this.db.query("update runs set cost_cny = cost_cny + $2 where id = $1", [id, amount]);
   }
 
-  async markSlotReleased(id: string): Promise<void> {
-    await this.db.query("update runs set slot_released = true where id = $1", [id]);
+  /** 原子释放名额 (BE-P1-13): 仅首次从 false -> true 返回 true, 防重叠 sweep 重复发事件。 */
+  async markSlotReleased(id: string): Promise<boolean> {
+    const { rows } = await this.db.query<{ id: string }>(
+      "update runs set slot_released = true where id = $1 and not slot_released returning id",
+      [id],
+    );
+    return rows.length > 0;
   }
 
   // ---- messages ----

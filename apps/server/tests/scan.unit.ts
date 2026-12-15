@@ -5,6 +5,9 @@
  * 编码变体复扫、令牌前缀、熵检出真假样本校准、数据访问规则、指纹稳定性。
  * 注: 夹具密钥串以拼接构造, 避免以明文字面量形态出现在源码中。
  */
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { findingHash, scanAppFiles } from "../src/security/scan.js";
 
 let failures = 0;
@@ -129,7 +132,7 @@ check("env 引用与占位值不误报", clean.length === 0, JSON.stringify(clea
     { path: "srv2.js", content: `const q2 = "select * from projects where id = 1";` },
     { path: "srv3.js", content: `import pg from "pg"; const pool = new Pool({});` },
     { path: "srv4.js", content: `const url = "postgres://db.internal:5432/appdb";` },
-    { path: "srv5.js", content: `const url2 = "postgres://user:p4ssw0rd@db.internal/appdb";` },
+    { path: "srv5.js", content: `const url2 = "${"postgres://user:" + "p4ss" + "w0rd@db.internal/appdb"}";` },
   ], ctx);
   const cross = hits.find((f) => f.rule === "cross-schema-access");
   check("自家数据区不报, 跨区命中 critical/data-access",
@@ -153,6 +156,40 @@ check("env 引用与占位值不误报", clean.length === 0, JSON.stringify(clea
   const once = scanAppFiles([{ path: "x.js", content: `const k = "${SK}"; const k2 = "${SK}";` }]);
   check("同文件同值重复出现只记一条", once.filter((f) => f.rule === "sk-key-literal").length === 1,
     JSON.stringify(once.map((h) => h.rule)));
+}
+
+// BE-P1-07 编码预算与 base64url + 令牌前缀 + 扩展平台表回归
+{
+  const noise = Array.from({ length: 80 }, (_, i) => `const veryLongNormalIdentifierName_${String(i).padStart(4, "0")} = ${i};`).join("\n");
+  const uriSecret = `sk%2D${SK.slice(3)}`;
+  const b64urlPayload = Buffer.from(`token=${"AIza" + "SyAbCdEfGhIjKlMnOpQrStUvWxYz123"}`, "utf8").toString("base64url");
+  const tailB64 = Buffer.from(SK, "utf8").toString("base64");
+  const hits = scanAppFiles([
+    { path: "big.js", content: `${noise}\nconst u = "${uriSecret}";\nconst p = "${b64urlPayload}";\nconst t = "${tailB64}";` },
+    { path: "sql.js", content: `const q = "select * from scan_finding_ledger join artifacts on true";` },
+  ], { projectId: "abcd1234" });
+  check("BE-P1-07 80+ 常规标识不饿死 URI 编码密钥",
+    hits.some((f) => f.file === "big.js" && f.rule === "encoded-secret" && f.snippet.includes("URI")),
+    JSON.stringify(hits.map((h) => `${h.rule}:${h.snippet}`)));
+  check("BE-P1-07 80+ 常规标识不饿死文件尾部 Base64 密钥",
+    hits.some((f) => f.file === "big.js" && f.rule === "encoded-secret" && f.severity === "critical" && f.snippet.includes("Base64")),
+    JSON.stringify(hits.map((h) => `${h.rule}:${h.snippet}`)));
+  check("BE-P1-07 Base64url 内的令牌前缀被检出",
+    hits.some((f) => f.file === "big.js" && f.rule === "encoded-secret" && f.snippet.includes("token-prefix-literal")),
+    JSON.stringify(hits.map((h) => `${h.rule}:${h.snippet}`)));
+  check("BE-P1-07 扩展平台表 scan_finding_ledger/artifacts 命中",
+    hits.filter((f) => f.file === "sql.js" && f.rule === "platform-table-access").length >= 2,
+    JSON.stringify(hits.filter((f) => f.file === "sql.js")));
+}
+
+// E-09 (B9) 模板 SAST 门禁: template/app/server.mjs 自身不得含任何 critical/high 发现
+{
+  const tplPath = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../template/app/server.mjs");
+  const tplContent = readFileSync(tplPath, "utf8");
+  const tplHits = scanAppFiles([{ path: "server.mjs", content: tplContent }], { projectId: "abcd1234" });
+  const severe = tplHits.filter((f) => f.severity === "critical" || f.severity === "high");
+  check("E-09 (B9) template/app/server.mjs 通过 SAST 零 critical/high 发现", severe.length === 0,
+    JSON.stringify(severe));
 }
 
 console.log(failures === 0 ? "\nSCAN UNIT ALL GREEN" : `\nSCAN UNIT FAILURES: ${failures}`);

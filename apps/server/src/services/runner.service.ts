@@ -21,7 +21,7 @@ import {
 import { costCnyFor, type Settings } from "../config/settings.js";
 import type { EventBusPort } from "../events/bus.js";
 import type { DraftProgress } from "../agents/ports.js";
-import { routeRequirement } from "../agents/mike.js";
+import { parseLeadMention, routeRequirement, stripLeadMention } from "../agents/mike.js";
 import { stripDestructiveChanges } from "../codegen/codegen.js";
 import { previewPathFor } from "../lib/preview-url.js";
 import { sandboxStartOpts } from "../sandbox/start-opts.js";
@@ -34,22 +34,12 @@ import { buildStage } from "./runner/build.stage.js";
 import { gitArchiveZip, gitBranch, gitCheckoutPaths, commitWithRetry, gitCommitAll } from "./runner/git.js";
 
 export type { RunnerDeps };
-export { gitBranch, gitCheckoutPaths, commitWithRetry, gitCommitAll };
+export { gitBranch, gitCheckoutPaths, commitWithRetry, gitCommitAll, parseLeadMention, stripLeadMention };
 
-/**
- * @ 指定解析 (N11): 需求文本开头的 @Mike/@Emma/@Bob/@Alex (大小写不敏感,
- * 后接空白/标点/结尾) 指定本轮主导智能体; 显式 leadAgent 字段优先于文本解析。
- * 解析只认开头位置, 正文中间出现的 @ 不触发 (避免误指定)。
- */
-const LEAD_MENTION_RE = /^@(mike|emma|bob|alex)(?=[\s,，。、:：;；]|$)/i;
-export function parseLeadMention(requirement: string): LeadAgent | null {
-  const m = LEAD_MENTION_RE.exec(requirement.trim());
-  return m ? (m[1]!.toLowerCase() as LeadAgent) : null;
-}
-
-/** Mike 澄清回合 (N01): 路由后、PRD 前; 确定性规则给出 0-1 个问题 (真实供应商后扩 0-3)。 */
+/** Mike 澄清回合 (N01): 路由后、PRD 前; 确定性规则给出 0-1 个问题 (真实供应商后扩 0-3)。
+ * BE-P2-01: 先剥离前导 @mention 再计长度, 避免 "@Emma 记账" 被误判为足够长。 */
 export function clarifyQuestions(requirement: string): string[] {
-  const t = requirement.trim();
+  const t = stripLeadMention(requirement);
   if (t.length >= 8) return [];
   return ["这个应用主要记录哪些字段? 可直接回复字段名, 或跳过使用默认字段。"];
 }
@@ -70,6 +60,24 @@ export function phaseOf(status: RunStatus): LifecyclePhase {
   }
 }
 
+interface ModelUsageBucket {
+  calls: number;
+  promptTokens: number;
+  completionTokens: number;
+  cachedTokens: number;
+  costCny: number;
+}
+
+interface RunUsageAcc {
+  calls: number;
+  promptTokens: number;
+  completionTokens: number;
+  cachedTokens: number;
+  model: string;
+  costCny: number;
+  byModel: Record<string, ModelUsageBucket>;
+}
+
 /**
  * 生成管线编排 (简单核): queued → routing → planning_prd → awaiting_prd →
  * planning_spec → awaiting_spec → building → verifying → delivering → succeeded。
@@ -78,13 +86,14 @@ export function phaseOf(status: RunStatus): LifecyclePhase {
  */
 export class RunnerService {
   private sweepTimer: NodeJS.Timeout | null = null;
+  private sweeping = false;
   /** 项目级写锁 (审查 F1-11): 回滚全程持有, createRun 遇锁拒绝; 与单活跃
    * run 的 DB 约束互补 — 约束管 run 之间, 本锁管回滚与 run 之间。 */
   private readonly projectBusy = new Set<string>();
   private readonly executing = new Set<string>();
   private readonly stopRequested = new Set<string>();
   private readonly stepCounts = new Map<string, number>();
-  private readonly usageByRun = new Map<string, { calls: number; promptTokens: number; completionTokens: number; cachedTokens: number; model: string }>();
+  private readonly usageByRun = new Map<string, RunUsageAcc>();
 
   /** 阶段上下文 (B7): 阶段函数经 ctx 回调用编排原语, 状态仍归本类持有。 */
   private readonly ctx: StageContext;
@@ -101,6 +110,7 @@ export class RunnerService {
       checkStop: (runId) => this.checkStop(runId),
       failRun: (runId, e) => this.failRun(runId, e),
       flushUsage: (runId) => this.flushUsage(runId),
+      flushUsageCheckpoint: (runId) => this.flushUsageCheckpoint(runId),
     };
   }
 
@@ -147,7 +157,7 @@ export class RunnerService {
   async createRun(
     projectId: string,
     input: CreateRunInput,
-    referenceFiles: { name: string; ext: string; sizeBytes: number }[] = [],
+    referenceFiles: { name: string; ext: string; sizeBytes: number; preview?: string }[] = [],
   ): Promise<RunDTO> {
     // 审查 F1-11: 项目回滚进行中拒绝新建 (回滚与建 run 共用项目锁, 防写面交错)。
     if (this.projectBusy.has(projectId)) {
@@ -190,6 +200,59 @@ export class RunnerService {
     return (await this.deps.runs.get(run.id)) ?? run;
   }
 
+  private async routeAndClarify(
+    run: RunDTO,
+    lead: LeadAgent,
+    leadSpecified: boolean,
+    autoApprove: boolean,
+  ): Promise<"continue" | "parked"> {
+    await this.setStatus(run, "routing");
+    const decision = await this.step(run, "mike.route", lead, "llm", async () =>
+      routeRequirement(run.requirement ?? "", run.kind === "iterate"),
+    );
+    this.checkStop(run.id);
+    if (leadSpecified) {
+      await this.deps.runs.appendMessage({
+        projectId: run.projectId, runId: run.id, role: "agent", agent: lead,
+        content: `本轮由 ${LEAD_AGENT_NAMES[lead]} 主导路由与解说, 其余环节由团队按分工协作。`,
+      });
+      await this.emit(run.projectId, run.id, "message.created", lead, { role: "agent" });
+    }
+    if (decision.outcome === "abstain") {
+      await this.setStatus(run, "answering");
+      await this.deps.runs.appendMessage({
+        projectId: run.projectId, runId: run.id, role: "agent", agent: lead,
+        content: `需要更多信息: ${decision.reason}。请补充描述你想做的应用 (例如: 做一个待办事项应用)。`,
+      });
+      await this.emit(run.projectId, run.id, "message.created", lead, { role: "agent" });
+      await this.setStatus(run, "succeeded");
+      await this.emit(run.projectId, run.id, "run.completed", null, { status: "succeeded", phase: "stopped" });
+      await this.flushUsage(run.id);
+      return "parked";
+    }
+    const questions = clarifyQuestions(run.requirement ?? "");
+    if (questions.length > 0 && !autoApprove) {
+      const state = await this.deps.runs.getState(run.id);
+      await this.deps.runs.updateState(run.id, { ...state, pendingClarify: questions });
+      await this.flushUsageCheckpoint(run.id);
+      await this.setStatus(run, "answering");
+      await this.deps.runs.appendMessage({
+        projectId: run.projectId, runId: run.id, role: "agent", agent: lead,
+        content: `澄清一下: ${questions.join(" ")}`,
+      });
+      await this.emit(run.projectId, run.id, "message.created", lead, { role: "agent" });
+      return "parked";
+    }
+    if (questions.length > 0 && autoApprove) {
+      await this.deps.runs.appendMessage({
+        projectId: run.projectId, runId: run.id, role: "system", agent: null,
+        content: "澄清回合已按自动模式跳过, 使用默认字段继续。",
+      });
+      await this.emit(run.projectId, run.id, "message.created", null, { role: "system" });
+    }
+    return "continue";
+  }
+
   // ---------- 主链 ----------
   private async execute(runId: string, autoApprove: boolean): Promise<void> {
     if (this.executing.has(runId)) return;
@@ -197,57 +260,11 @@ export class RunnerService {
     try {
       const run = await this.deps.runs.get(runId);
       if (!run || run.status !== "queued") return;
-      // 本轮主导 (N11): @ 指定者担任路由与解说; 路由规则本身不变, 只是执行与署名归属主导者
       const lead: LeadAgent = run.leadAgent;
       const leadState = await this.deps.runs.getState(run.id);
       const leadSpecified = leadState["leadSpecified"] === true;
-      await this.setStatus(run, "routing");
-      const decision = await this.step(run, "mike.route", lead, "llm", async () =>
-        routeRequirement(run.requirement ?? "", run.kind === "iterate"),
-      );
-      this.checkStop(run.id);
-      if (leadSpecified) {
-        await this.deps.runs.appendMessage({
-          projectId: run.projectId, runId: run.id, role: "agent", agent: lead,
-          content: `本轮由 ${LEAD_AGENT_NAMES[lead]} 主导路由与解说, 其余环节由团队按分工协作。`,
-        });
-        await this.emit(run.projectId, run.id, "message.created", lead, { role: "agent" });
-      }
-      if (decision.outcome === "route") {
-        const questions = clarifyQuestions(run.requirement ?? "");
-        if (questions.length > 0 && !autoApprove) {
-          // 澄清回合 (N01): 停 answering 等待回答/跳过; 自动模式直接跳过并留痕
-          const state = await this.deps.runs.getState(run.id);
-          await this.deps.runs.updateState(run.id, { ...state, pendingClarify: questions });
-          await this.setStatus(run, "answering");
-          await this.deps.runs.appendMessage({
-            projectId: run.projectId, runId: run.id, role: "agent", agent: lead,
-            content: `澄清一下: ${questions.join(" ")}`,
-          });
-          await this.emit(run.projectId, run.id, "message.created", lead, { role: "agent" });
-          return;
-        }
-        if (questions.length > 0 && autoApprove) {
-          await this.deps.runs.appendMessage({
-            projectId: run.projectId, runId: run.id, role: "system", agent: null,
-            content: "澄清回合已按自动模式跳过, 使用默认字段继续。",
-          });
-          await this.emit(run.projectId, run.id, "message.created", null, { role: "system" });
-        }
-      }
-      if (decision.outcome === "abstain") {
-        await this.setStatus(run, "answering");
-        await this.deps.runs.appendMessage({
-          projectId: run.projectId, runId: run.id, role: "agent", agent: lead,
-          content: `需要更多信息: ${decision.reason}。请补充描述你想做的应用 (例如: 做一个待办事项应用)。`,
-        });
-        await this.emit(run.projectId, run.id, "message.created", lead, { role: "agent" });
-        await this.setStatus(run, "succeeded");
-        await this.emit(run.projectId, run.id, "run.completed", null, { status: "succeeded", phase: "stopped" });
-        // 审查 F1-8: 路由弃权直达终态的路径同样冲刷用量与内存表, 不残留。
-        await this.flushUsage(run.id);
-        return;
-      }
+      const routed = await this.routeAndClarify(run, lead, leadSpecified, autoApprove);
+      if (routed === "parked") return;
 
       this.checkStop(run.id);
       const base = run.kind === "iterate" ? await this.baseContext(run.projectId) : null;
@@ -269,13 +286,15 @@ export class RunnerService {
     }
   }
 
-  /** 迭代基线: 当前版本 (回滚以新行落账, 故最新版本即当前版本) 对应 run 的 PRD/Spec 工件。 */
+  /** 迭代基线: 当前版本 (回滚以新行落账, 故最新版本即当前版本) 对应 run 的最新 PRD/Spec 工件。
+   * BE-P1-04: listArtifacts 按 created_at asc 排序, 破坏性驳回后会追加剔除版 Spec,
+   * 必须取 .at(-1) 而非 .find(), 否则会复活已驳回的破坏性 Spec。 */
   private async baseContext(projectId: string): Promise<{ prd: Prd; spec: Spec; versionNo: number } | null> {
     const version = await this.deps.appData.latestVersion(projectId);
     if (!version?.runId) return null;
     const artifacts = await this.deps.runs.listArtifacts(version.runId);
-    const prdArt = artifacts.find((a) => a.kind === "prd");
-    const specArt = artifacts.find((a) => a.kind === "spec");
+    const prdArt = artifacts.filter((a) => a.kind === "prd").at(-1);
+    const specArt = artifacts.filter((a) => a.kind === "spec").at(-1);
     if (!prdArt || !specArt) return null;
     const prd = prdSchema.safeParse(prdArt.content);
     const spec = specSchema.safeParse(specArt.content);
@@ -324,37 +343,76 @@ export class RunnerService {
     }
   }
 
-  /** 用量记账 (只记不拦): 累加到内存, run 终局时落 state; 记账失败不拦截生成。
-   * cachedTokens (B5) 同点累加落 state.usage, 供前缀缓存效果对账。 */
+  /** 用量记账 (只记不拦): 按每次调用实际模型即时折算增量 costCny (BE-P2-02),
+   * 修复多角色不同模型共用末次模型单价造成的 3x 计费偏差。 */
   private noteUsage(runId: string, usage?: { model: string; promptTokens: number | null; completionTokens: number | null; cachedTokens?: number | null }): void {
     if (!usage) return;
-    const cur = this.usageByRun.get(runId) ?? { calls: 0, promptTokens: 0, completionTokens: 0, cachedTokens: 0, model: usage.model };
+    const prompt = usage.promptTokens ?? 0;
+    const completion = usage.completionTokens ?? 0;
+    const cached = usage.cachedTokens ?? 0;
+    const callCost = costCnyFor(this.settings, usage.model, prompt, completion);
+    const cur = this.usageByRun.get(runId) ?? {
+      calls: 0, promptTokens: 0, completionTokens: 0, cachedTokens: 0,
+      model: usage.model, costCny: 0, byModel: {},
+    };
     cur.calls += 1;
-    cur.promptTokens += usage.promptTokens ?? 0;
-    cur.completionTokens += usage.completionTokens ?? 0;
-    cur.cachedTokens += usage.cachedTokens ?? 0;
+    cur.promptTokens += prompt;
+    cur.completionTokens += completion;
+    cur.cachedTokens += cached;
     cur.model = usage.model;
+    cur.costCny = Number((cur.costCny + callCost).toFixed(6));
+    const bucket = cur.byModel[usage.model] ?? { calls: 0, promptTokens: 0, completionTokens: 0, cachedTokens: 0, costCny: 0 };
+    bucket.calls += 1;
+    bucket.promptTokens += prompt;
+    bucket.completionTokens += completion;
+    bucket.cachedTokens += cached;
+    bucket.costCny = Number((bucket.costCny + callCost).toFixed(6));
+    cur.byModel[usage.model] = bucket;
     this.usageByRun.set(runId, cur);
   }
 
-  private async flushUsage(runId: string): Promise<void> {
-    const usage = this.usageByRun.get(runId);
+  /** 增量冲刷已发生用量到 runs.state.usage 与 runs.cost_cny (BE-P2-02):
+   * 停泊点 (awaiting_* / answering) 与终局复用本原语, 不丢失重启前已发生的用量。 */
+  private async flushUsageCheckpoint(runId: string): Promise<void> {
+    const delta = this.usageByRun.get(runId);
     this.usageByRun.delete(runId);
+    if (!delta) return;
+    try {
+      const state = await this.deps.runs.getState(runId);
+      const prev = (state["usage"] as Partial<RunUsageAcc> | undefined) ?? {};
+      const mergedByModel: Record<string, ModelUsageBucket> = { ...(prev.byModel ?? {}) };
+      for (const [m, b] of Object.entries(delta.byModel)) {
+        const old = mergedByModel[m] ?? { calls: 0, promptTokens: 0, completionTokens: 0, cachedTokens: 0, costCny: 0 };
+        mergedByModel[m] = {
+          calls: old.calls + b.calls,
+          promptTokens: old.promptTokens + b.promptTokens,
+          completionTokens: old.completionTokens + b.completionTokens,
+          cachedTokens: old.cachedTokens + b.cachedTokens,
+          costCny: Number((old.costCny + b.costCny).toFixed(6)),
+        };
+      }
+      const merged: RunUsageAcc = {
+        calls: (prev.calls ?? 0) + delta.calls,
+        promptTokens: (prev.promptTokens ?? 0) + delta.promptTokens,
+        completionTokens: (prev.completionTokens ?? 0) + delta.completionTokens,
+        cachedTokens: (prev.cachedTokens ?? 0) + delta.cachedTokens,
+        model: delta.model,
+        costCny: Number(((prev.costCny ?? 0) + delta.costCny).toFixed(6)),
+        byModel: mergedByModel,
+      };
+      await this.deps.runs.updateState(runId, { ...state, usage: merged });
+      if (delta.costCny > 0) await this.deps.runs.addCostCny(runId, delta.costCny);
+    } catch {
+      // 记账失败不拦截生成 (用户 22:31 令): 静默放弃本次落账
+    }
+  }
+
+  private async flushUsage(runId: string): Promise<void> {
     this.stepCounts.delete(runId);
     // 终局清理 (审查 F1-2): stop 标记随任一终局路径 (成功/失败/取消) 一并
     // 清理, 不留在内存表中 (旧实现只在 finalizeCancelled 删, 成功路径泄漏)。
     this.stopRequested.delete(runId);
-    if (!usage) return;
-    // G-05: 按 Settings 单价表折算记账金额, 与 token 用量同点落账
-    // (state.usage.costCny 明细 + runs.cost_cny 汇总列, sumCostToday 消费后者)
-    const costCny = costCnyFor(this.settings, usage.model, usage.promptTokens, usage.completionTokens);
-    try {
-      const state = await this.deps.runs.getState(runId);
-      await this.deps.runs.updateState(runId, { ...state, usage: { ...usage, costCny } });
-      if (costCny > 0) await this.deps.runs.addCostCny(runId, costCny);
-    } catch {
-      // 记账失败不拦截生成 (用户 22:31 令): 静默放弃本次落账
-    }
+    await this.flushUsageCheckpoint(runId);
   }
 
   private checkStop(runId: string): void {
@@ -421,7 +479,8 @@ export class RunnerService {
         content: text ?? "(跳过澄清, 使用默认字段)",
       });
       await this.emit(run.projectId, run.id, "message.created", null, { role: "user" });
-      await this.deps.runs.updateState(runId, { ...state, pendingClarify: [] });
+      // BE-P1-01: 持久化澄清回答到 runs.state, 供 producePrd 传入 Emma
+      await this.deps.runs.updateState(runId, { ...state, pendingClarify: [], clarifyAnswer: text ?? null });
     } catch (e) {
       this.executing.delete(runId);
       throw e;
@@ -457,13 +516,54 @@ export class RunnerService {
     if (this.executing.has(runId)) {
       this.stopRequested.add(runId);
     } else {
-      await this.finalizeCancelled(runId, "USER_STOPPED");
+      // BE-P2-08: 先写消息并发 message.created, 再终结发 run.completed, SSE 前端可即时呈现
       await this.deps.runs.appendMessage({
         projectId: run.projectId, runId: run.id, role: "system", agent: null,
         content: "已按用户要求停止本次生成。",
       });
+      await this.emit(run.projectId, run.id, "message.created", null, { role: "system" });
+      await this.finalizeCancelled(runId, "USER_STOPPED");
     }
     return (await this.deps.runs.get(runId))!;
+  }
+
+  private async finalizeApprovalReject(
+    run: RunDTO, decided: ApprovalDTO, feedback: string | null, target?: "prd" | "spec",
+  ): Promise<ApprovalDTO> {
+    await this.flushUsage(run.id);
+    await this.deps.runs.setStatus(run.id, "cancelled", {
+      class: "APPROVAL_REJECTED", stage: target ?? decided.kind, feedback,
+    });
+    run.status = "cancelled";
+    await this.emit(run.projectId, run.id, "run.status", null, { status: "cancelled", phase: "stopped" });
+    await this.deps.runs.appendMessage({
+      projectId: run.projectId, runId: run.id, role: "system", agent: null,
+      content: `${(target ?? decided.kind) === "prd" ? "PRD" : "Spec"} 已被拒绝${feedback ? `: ${feedback}` : ""}。可修改需求后重新提交。`,
+    });
+    await this.emit(run.projectId, run.id, "message.created", null, { role: "system" });
+    await this.emit(run.projectId, run.id, "run.completed", null, { status: "cancelled", phase: "stopped" });
+    return decided;
+  }
+
+  private async resumeApprovedStage(run: RunDTO, decided: ApprovalDTO): Promise<void> {
+    const state = await this.deps.runs.getState(run.id);
+    const autoApprove = state["autoApprove"] === true;
+    const base = run.kind === "iterate" ? await this.baseContext(run.projectId) : null;
+    if (run.kind === "iterate" && !base) {
+      await this.failRun(run.id, new AppError("INTERNAL", "迭代基线缺失: 项目有版本但基线 PRD/Spec 工件不可读"));
+      return;
+    }
+    if (decided.kind === "prd") {
+      const art = decided.artifactId
+        ? (await this.deps.runs.getArtifact(decided.artifactId)) ?? (await this.deps.runs.latestArtifact(run.projectId, "prd"))
+        : await this.deps.runs.latestArtifact(run.projectId, "prd");
+      await specStage(this.ctx, run, prdSchema.parse(art?.content), autoApprove, base);
+      return;
+    }
+    const art = decided.artifactId
+      ? (await this.deps.runs.getArtifact(decided.artifactId)) ?? (await this.deps.runs.latestArtifact(run.projectId, "spec"))
+      : await this.deps.runs.latestArtifact(run.projectId, "spec");
+    await buildStage(this.ctx, run, specSchema.parse(art?.content), base, art?.id ?? decided.artifactId ?? null);
   }
 
   // ---------- 审批决策 (路线调用) ----------
@@ -475,95 +575,49 @@ export class RunnerService {
   ): Promise<ApprovalDTO> {
     const before = await this.deps.runs.getApproval(approvalId);
     if (!before) throw new AppError("NOT_FOUND", "审批单不存在");
-    // 审查 F1-3: run 已终结时审批单不可再决策 — 在 decideApproval 落库前
-    // 拦截, 不让遗留待决单复活已 cancelled/failed 的 run。
     const runBefore = await this.deps.runs.get(before.runId);
     if (!runBefore) throw new AppError("NOT_FOUND", "run 不存在");
     if (RUN_TERMINAL_STATUSES.includes(runBefore.status)) {
       throw new AppError("CONFLICT_VERSION", "run 已终结, 审批单不可再决策");
     }
+    if (decision === "approve" && this.projectBusy.has(runBefore.projectId)) {
+      throw new AppError("RUN_ACTIVE", "项目正在回滚, 请稍后再审批");
+    }
     const decided = await this.deps.runs.decideApproval(approvalId, decision, feedback, false);
     if (!decided) throw new AppError("CONFLICT_VERSION", "审批单已决策, 不可重复决策");
-    const run = runBefore;
-    // 审查 F1-9b: decideApproval 落库后的任一步抛错都先把 run 收口 failed
-    // 再上抛, 不留「审批已决、run 永停 awaiting_*」的悬挂。
+    // BE-P1-13: decideApproval 落库后重读 run, 获取最新 slotReleased 状态, 防 sweepTimeouts 竞态
+    const run = (await this.deps.runs.get(before.runId)) ?? runBefore;
     try {
       await this.emit(run.projectId, run.id, "approval.decided", null, {
         approvalId, decision, auto: false,
       });
-
       if (decided.kind === "destructive_migration") {
-        // G-04: 破坏性确认不走通用 reject 收口 — approve 照新 Spec 继续,
-        // reject 剔除破坏性增量后继续, 两路 run 都不终结。
         return await this.decideDestructive(run, decided, decision);
       }
-
       if (decision === "reject") {
-        // reject 转移 (定案 4.3 落地形态, 见 docs/state-machine.md 注):
-        // run 以 cancelled 终态收口并记原因, 项目回可再次提交态。
-        // 审查 F1-8: 终局前先冲刷已发生用量, 不留内存表残留。
-        await this.flushUsage(run.id);
-        await this.deps.runs.setStatus(run.id, "cancelled", {
-          class: "APPROVAL_REJECTED", stage: target ?? decided.kind, feedback,
-        });
-        run.status = "cancelled";
-        await this.emit(run.projectId, run.id, "run.status", null, { status: "cancelled", phase: "stopped" });
-        await this.deps.runs.appendMessage({
-          projectId: run.projectId, runId: run.id, role: "system", agent: null,
-          content: `${(target ?? decided.kind) === "prd" ? "PRD" : "Spec"} 已被拒绝${feedback ? `: ${feedback}` : ""}。可修改需求后重新提交。`,
-        });
-        await this.emit(run.projectId, run.id, "run.completed", null, { status: "cancelled", phase: "stopped" });
-        return decided;
+        return await this.finalizeApprovalReject(run, decided, feedback, target);
       }
-
-      // approve: 若名额曾因超时释放, 先复查并尝试收回 (G1 迟到批准规则)
       if (run.slotReleased) {
         const reacquired = await this.reacquireSlot(run, decided.kind);
         if (!reacquired) return decided;
       }
     } catch (e) {
-      // 已有管线在跑时 (如破坏性续跑占位冲突) 不许把健康 run 误杀。
       if (!this.executing.has(run.id)) {
         await this.failRun(run.id, e).catch(() => undefined);
       }
       throw e;
     }
 
-    // 审查 F1-1/F1-6: 续跑段先占位登记, 已有管线在跑时拒绝重复启动。
     if (!this.claimContinuation(run.id)) {
       throw new AppError("CONFLICT_VERSION", "本 run 正在执行中, 请勿重复决策");
     }
-    void this.runContinuation(run, async () => {
-      const state = await this.deps.runs.getState(run.id);
-      const autoApprove = state["autoApprove"] === true;
-      const base = run.kind === "iterate" ? await this.baseContext(run.projectId) : null;
-      // 审查 F1-7: 迭代基线缺失与 execute 同口径终局。
-      if (run.kind === "iterate" && !base) {
-        await this.failRun(run.id, new AppError("INTERNAL", "迭代基线缺失: 项目有版本但基线 PRD/Spec 工件不可读"));
-        return;
-      }
-      if (decided.kind === "prd") {
-        // 审查 F1-5: 只消费审批单绑定的工件; 绑定缺失才回落项目最新。
-        const art = decided.artifactId
-          ? (await this.deps.runs.getArtifact(decided.artifactId)) ?? (await this.deps.runs.latestArtifact(run.projectId, "prd"))
-          : await this.deps.runs.latestArtifact(run.projectId, "prd");
-        const prd = prdSchema.parse(art?.content);
-        await specStage(this.ctx, run, prd, autoApprove, base);
-      } else {
-        const art = decided.artifactId
-          ? (await this.deps.runs.getArtifact(decided.artifactId)) ?? (await this.deps.runs.latestArtifact(run.projectId, "spec"))
-          : await this.deps.runs.latestArtifact(run.projectId, "spec");
-        const spec = specSchema.parse(art?.content);
-        await buildStage(this.ctx, run, spec, base);
-      }
-    });
+    void this.runContinuation(run, () => this.resumeApprovedStage(run, decided));
     return decided;
   }
 
   /** 迟到批准的名额复查 (G1): 名额已被新 run 占用 → 本 run 以 SLOT_LOST 收口, 返回 false。 */
   private async reacquireSlot(run: RunDTO, stage: string): Promise<boolean> {
     const lost = async (reason: string): Promise<false> => {
-      // 审查 F1-8: SLOT_LOST 终局前先冲刷已发生用量。
       await this.flushUsage(run.id);
       await this.deps.runs.setStatus(run.id, "cancelled", { class: "SLOT_LOST", stage, reason });
       await this.emit(run.projectId, run.id, "run.status", null, { status: "cancelled", phase: "stopped" });
@@ -576,8 +630,12 @@ export class RunnerService {
     }
     try {
       await this.deps.runs.markSlotAcquired(run.id);
-    } catch {
-      return lost("收回名额时发现已被其他 run 占用, 本 run 关闭");
+    } catch (e) {
+      // BE-P1-13: 仅 PG 唯一约束冲突 (23505) 视作名额被抢占; 其余瞬态 DB 错误上抛
+      if ((e as { code?: string })?.code === "23505") {
+        return lost("收回名额时发现已被其他 run 占用, 本 run 关闭");
+      }
+      throw e;
     }
     return true;
   }
@@ -592,33 +650,30 @@ export class RunnerService {
       const reacquired = await this.reacquireSlot(run, decided.kind);
       if (!reacquired) return decided;
     }
-    // 审查 F1-1: 续跑段先占位登记 (与 decide/answer 同口径)。占位失败时
-    // 不动 executing (登记属于在跑的那条管线), 直接拒绝。
     const claimed = this.claimContinuation(run.id);
     if (!claimed) {
       throw new AppError("CONFLICT_VERSION", "本 run 正在执行中, 请勿重复决策");
     }
-    // 审查 F1-9c: 续跑前段 (取工件/派生新工件/写状态) 任一步抛错都先把
-    // run 收口 failed 再上抛, 不留「审批已决、run 永停 awaiting_destructive」。
     try {
       const state = await this.deps.runs.getState(run.id);
       const base = run.kind === "iterate" ? await this.baseContext(run.projectId) : null;
-      // 审查 F1-7: 迭代基线缺失与 execute 同口径终局。
       if (run.kind === "iterate" && !base) {
         await this.failRun(run.id, new AppError("INTERNAL", "迭代基线缺失: 项目有版本但基线 PRD/Spec 工件不可读"));
         this.executing.delete(run.id);
         return decided;
       }
-      // 审查 F1-5: 只消费审批单绑定的 Spec 工件; 绑定缺失才回落项目最新。
-      const art = decided.artifactId
-        ? (await this.deps.runs.getArtifact(decided.artifactId)) ?? (await this.deps.runs.latestArtifact(run.projectId, "spec"))
-        : await this.deps.runs.latestArtifact(run.projectId, "spec");
+      // BE-P1-05: 优先按审批单 artifactId 消费 -> 本 run 最新 spec -> 项目最新 spec
+      const runSpecs = await this.deps.runs.listArtifacts(run.id);
+      const runLatestSpec = runSpecs.filter((a) => a.kind === "spec").at(-1);
+      const art = (decided.artifactId ? await this.deps.runs.getArtifact(decided.artifactId) : null)
+        ?? runLatestSpec
+        ?? (await this.deps.runs.latestArtifact(run.projectId, "spec"));
       const spec = specSchema.parse(art?.content);
       if (decision === "approve") {
         await this.deps.runs.updateState(run.id, {
           ...state, pendingDestructive: null, destructiveResolution: "approved",
         });
-        void this.runContinuation(run, async () => { await buildStage(this.ctx, run, spec, base); });
+        void this.runContinuation(run, async () => { await buildStage(this.ctx, run, spec, base, art?.id ?? null); });
         return decided;
       }
       const clean = base ? stripDestructiveChanges(base.spec, spec) : spec;
@@ -634,7 +689,7 @@ export class RunnerService {
         content: "已按你的选择保留原来的内容, 其余改动继续进行。",
       });
       await this.emit(run.projectId, run.id, "message.created", null, { role: "system" });
-      void this.runContinuation(run, async () => { await buildStage(this.ctx, run, clean, base); });
+      void this.runContinuation(run, async () => { await buildStage(this.ctx, run, clean, base, newArt.id); });
       return decided;
     } catch (e) {
       if (claimed) {
@@ -711,16 +766,19 @@ export class RunnerService {
     }
     this.projectBusy.add(projectId);
     let checkedOut = false;
+    let prevSettings: Record<string, unknown> | null = null;
     try {
       const workdir = this.deps.sandbox.workdirFor(projectId);
       await gitCheckoutPaths(workdir, target.commitSha, ["app"]);
       checkedOut = true;
       if (target.runId) {
         const artifacts = await this.deps.runs.listArtifacts(target.runId);
-        const specArt = artifacts.find((a) => a.kind === "spec");
+        // BE-P1-04: 取该 run 最末一份 spec (含破坏性驳回后的剔除版)
+        const specArt = artifacts.filter((a) => a.kind === "spec").at(-1);
         const parsed = specArt ? specSchema.safeParse(specArt.content) : null;
         if (parsed?.success) {
           const settings = (await this.deps.appData.getProjectSettings(projectId)) ?? {};
+          prevSettings = settings;
           await this.deps.appData.updateProjectSettings(projectId, {
             ...settings,
             app: { appName: parsed.data.core.appName, entity: parsed.data.core.entity },
@@ -752,12 +810,14 @@ export class RunnerService {
       const created = await this.deps.appData.getVersion(projectId, no);
       return created!;
     } catch (e) {
-      // 审查 F1-11: checkout 已生效而后续失败时补偿恢复 — 代码面与预览
-      // 回到回滚前最新版本, 不留「指针旧版、代码目标版」的撕裂态。
+      // 审查 F1-11 / BE-P2-06: checkout 与 settings 已生效而后续失败时一并补偿恢复
       if (checkedOut && latest) {
         try {
           const workdir = this.deps.sandbox.workdirFor(projectId);
           await gitCheckoutPaths(workdir, latest.commitSha, ["app"]);
+          if (prevSettings !== null) {
+            await this.deps.appData.updateProjectSettings(projectId, prevSettings);
+          }
           await this.deps.sandbox.restart(projectId, sandboxStartOpts(this.settings, projectId));
         } catch (e2) {
           logError("runner", `rollback compensation ${projectId} failed`, e2);
@@ -804,23 +864,37 @@ export class RunnerService {
     this.sweepTimer.unref?.();
   }
 
+  stopSweeper(): void {
+    if (!this.sweepTimer) return;
+    clearInterval(this.sweepTimer);
+    this.sweepTimer = null;
+  }
+
   async sweepTimeouts(): Promise<number> {
-    const timedOut = await this.deps.runs.findTimedOutApprovals();
-    let released = 0;
-    for (const approval of timedOut) {
-      const run = await this.deps.runs.get(approval.runId);
-      if (!run || run.slotReleased) continue;
-      await this.deps.runs.markSlotReleased(run.id);
-      released++;
-      await this.emit(run.projectId, run.id, "approval.timeout", null, {
-        approvalId: approval.id, kind: approval.kind,
-      });
-      await this.deps.runs.appendMessage({
-        projectId: run.projectId, runId: run.id, role: "system", agent: null,
-        content: "审批等待超时, 已释放本项目的生成名额 (本 run 仍可继续审批, 或提交新需求)。",
-      });
-      await this.emit(run.projectId, run.id, "message.created", null, { role: "system" });
+    if (this.sweeping) return 0;
+    this.sweeping = true;
+    try {
+      const timedOut = await this.deps.runs.findTimedOutApprovals();
+      let released = 0;
+      for (const approval of timedOut) {
+        const run = await this.deps.runs.get(approval.runId);
+        if (!run || run.slotReleased) continue;
+        // BE-P1-13: 仅原子抢占释放成功时才发超时事件与消息 (兼容旧 stub 返回 undefined)
+        const didRelease = await this.deps.runs.markSlotReleased(run.id);
+        if (didRelease === false) continue;
+        released++;
+        await this.emit(run.projectId, run.id, "approval.timeout", null, {
+          approvalId: approval.id, kind: approval.kind,
+        });
+        await this.deps.runs.appendMessage({
+          projectId: run.projectId, runId: run.id, role: "system", agent: null,
+          content: "审批等待超时, 已释放本项目的生成名额 (本 run 仍可继续审批, 或提交新需求)。",
+        });
+        await this.emit(run.projectId, run.id, "message.created", null, { role: "system" });
+      }
+      return released;
+    } finally {
+      this.sweeping = false;
     }
-    return released;
   }
 }

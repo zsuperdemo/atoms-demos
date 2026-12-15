@@ -14,6 +14,7 @@ import type { StageContext } from "./stage-context.js";
 export async function buildStage(
   ctx: StageContext, run: RunDTO, spec: Spec,
   base: { prd: Prd; spec: Spec; versionNo: number } | null,
+  specArtifactId: string | null = null,
 ): Promise<void> {
   if (base) {
     // G-04: 破坏性增量未处置时先过确认门 (decide 续跑时 state 已有处置结论, 不重复开门)
@@ -21,17 +22,17 @@ export async function buildStage(
     if (changes.length > 0) {
       const state = await ctx.deps.runs.getState(run.id);
       if (state["destructiveResolution"] === undefined) {
-        const proceeded = await destructiveGate(ctx, run, changes, state["autoApprove"] === true);
+        const proceeded = await destructiveGate(ctx, run, changes, state["autoApprove"] === true, specArtifactId);
         if (!proceeded) return;
       }
     }
   }
-  // 审查 F1-12: 迭代构建在写代码面之后失败时, 把代码面/设置/预览恢复到
-  // 基线版本再上抛 — 不留「指针旧版、代码新版、预览新版」的撕裂态。
+  // 审查 F1-12 / BE-P2-06: 仅在写过磁盘代码面之后失败才恢复基线代码面与预览。
+  let mutated = false;
   try {
-    await buildStageBody(ctx, run, spec, base);
+    await buildStageBody(ctx, run, spec, base, () => { mutated = true; });
   } catch (e) {
-    if (base) {
+    if (base && mutated) {
       await restoreCodeFace(ctx, run, base).catch((e2) =>
         logError("runner", `build failure restore ${run.id} failed`, e2));
     }
@@ -57,64 +58,20 @@ async function restoreCodeFace(
   await ctx.deps.sandbox.restart(projectId, sandboxStartOpts(ctx.settings, projectId));
 }
 
-async function buildStageBody(
-  ctx: StageContext, run: RunDTO, spec: Spec,
+async function deliverVersion(
+  ctx: StageContext,
+  run: RunDTO,
+  spec: Spec,
   base: { prd: Prd; spec: Spec; versionNo: number } | null,
+  qaReport: QaReport,
+  publicUrl: string,
 ): Promise<void> {
-  await ctx.setStatus(run, "building");
   const projectId = run.projectId;
-  const generated = await ctx.step(run, "alex.build", "alex", "tool", async () => {
-    const cg = runCodegen(projectId, spec);
-    const pageDraft = await ctx.deps.provider.draftAppPage(spec, ctx.progressSink(run, "alex.build", "alex"));
-    ctx.noteUsage(run.id, pageDraft.usage);
-    const files = [...cg.files, pageDraft.value];
-    const appDir = await ctx.deps.sandbox.writeAppFiles(projectId, files);
-    await ctx.deps.appData.applySchemaSql(cg.schemaSql);
-    if (base) {
-      // 迭代增量: 只补新字段列, 既有数据行原样保留 (数据面不动口径)
-      const mig = codegenAddedColumnsSql(projectId, base.spec, spec);
-      if (mig) await ctx.deps.appData.applySchemaSql(mig);
-    }
-    const settings = (await ctx.deps.appData.getProjectSettings(projectId)) ?? {};
-    await ctx.deps.appData.updateProjectSettings(projectId, {
-      ...settings,
-      app: { appName: spec.core.appName, entity: spec.core.entity },
-    });
-    await ctx.deps.appData.setProjectStatus(projectId, "building");
-    const started = await ctx.deps.sandbox.start(projectId, sandboxStartOpts(ctx.settings, projectId));
-    await ctx.emit(projectId, run.id, "sandbox.status", "alex", { status: "ready", port: started.port });
-    return { appDir, files: files.map((f) => f.path), port: started.port, probeUrl: started.previewUrl };
-  });
-
-  // 审查 F1-2: 构建段协作取消检查点 (生成期可达数十秒, 此前整段无检查)。
-  ctx.checkStop(run.id);
-  await ctx.setStatus(run, "verifying");
-  // 两个地址两种用途: probeUrl 是沙箱的本机回环地址, 只供平台自己的 QA
-  // 探针直连取证; 对外 (事件 / 版本卡 / 发布链接) 一律给平台反代路径 —
-  // 回环地址离开本机即不可达, 且会把内部端口暴露给浏览器。
-  const publicUrl = previewPathFor(ctx.settings.storage.masterKey, projectId);
-  let qaReport = await verifyStage(ctx, run, spec, generated.probeUrl);
-  await ctx.emit(run.projectId, run.id, "preview.ready", "qa", { url: publicUrl });
-  if (qaReport.status === "fail") {
-    // G-03 修复回路: Alex 按 QA 问题清单重生成页面并复检一次; 复检仍 fail
-    // 才以 QA_FAILED 终局 (问题清单已在 repairStage 呈现给用户)。
-    const repaired = await repairStage(ctx, run, spec);
-    qaReport = repaired.report;
-  }
-  if (qaReport.status === "fail") {
-    // G2: fail 一票否决 — 判定证据已落 qa_report 工件, run 以 QA_FAILED 终局
-    const failed = qaReport.checks.filter((ch) => ch.verdict === "fail").map((ch) => `${ch.name}: ${ch.evidence}`).join("; ");
-    throw new AppError("QA_FAILED", `QA 判定 fail — ${failed}`);
-  }
-
-  // 审查 F1-2: 交付前最后协作取消检查点 — stop 后不产出新版本。
-  ctx.checkStop(run.id);
   await ctx.setStatus(run, "delivering");
   const versionNo = await ctx.step(run, "alex.deliver", "alex", "tool", async () => {
     const workdir = ctx.deps.sandbox.workdirFor(projectId);
     const sha = await commitWithRetry(() => gitCommitAll(workdir, `feat: generate ${spec.core.appName} (run ${run.id})`));
     const branch = await gitBranch(workdir);
-    // 版本卡测试结果 (N03/G2): QA 三态原样落账, abstain 单列 unknownCount, 不压成 pass/fail
     const verdictOf = (name: string) => qaReport.checks.find((ch) => ch.name === name)?.verdict ?? "abstain";
     const testResult = {
       status: qaReport.status,
@@ -131,7 +88,6 @@ async function buildStageBody(
     return no;
   });
   await ctx.emit(run.projectId, run.id, "version.created", "alex", { versionNo });
-  // abstain 合成 → 带未决项交付 (succeeded_with_issues): 未决计数在版本卡与 QA 工件可查
   const finalStatus = qaReport.status === "abstain" ? "succeeded_with_issues" : "succeeded";
   await ctx.setStatus(run, finalStatus);
   const doneMsg = await ctx.deps.runs.appendMessage({
@@ -144,6 +100,53 @@ async function buildStageBody(
   await ctx.emit(run.projectId, run.id, "message.created", "alex", { role: "agent" });
   await ctx.flushUsage(run.id);
   await ctx.emit(run.projectId, run.id, "run.completed", null, { status: finalStatus, phase: "stopped" });
+}
+
+async function buildStageBody(
+  ctx: StageContext, run: RunDTO, spec: Spec,
+  base: { prd: Prd; spec: Spec; versionNo: number } | null,
+  markMutated: () => void,
+): Promise<void> {
+  await ctx.setStatus(run, "building");
+  const projectId = run.projectId;
+  const generated = await ctx.step(run, "alex.build", "alex", "tool", async () => {
+    const cg = runCodegen(projectId, spec);
+    const pageDraft = await ctx.deps.provider.draftAppPage(spec, ctx.progressSink(run, "alex.build", "alex"));
+    ctx.noteUsage(run.id, pageDraft.usage);
+    const files = [...cg.files, pageDraft.value];
+    markMutated();
+    const appDir = await ctx.deps.sandbox.writeAppFiles(projectId, files);
+    await ctx.deps.appData.applySchemaSql(cg.schemaSql);
+    if (base) {
+      const mig = codegenAddedColumnsSql(projectId, base.spec, spec);
+      if (mig) await ctx.deps.appData.applySchemaSql(mig);
+    }
+    const settings = (await ctx.deps.appData.getProjectSettings(projectId)) ?? {};
+    await ctx.deps.appData.updateProjectSettings(projectId, {
+      ...settings,
+      app: { appName: spec.core.appName, entity: spec.core.entity },
+    });
+    await ctx.deps.appData.setProjectStatus(projectId, "building");
+    const started = await ctx.deps.sandbox.start(projectId, sandboxStartOpts(ctx.settings, projectId));
+    await ctx.emit(projectId, run.id, "sandbox.status", "alex", { status: "ready", port: started.port });
+    return { appDir, files: files.map((f) => f.path), port: started.port, probeUrl: started.previewUrl };
+  });
+
+  ctx.checkStop(run.id);
+  await ctx.setStatus(run, "verifying");
+  const publicUrl = previewPathFor(ctx.settings.storage.masterKey, projectId);
+  let qaReport = await verifyStage(ctx, run, spec, generated.probeUrl);
+  await ctx.emit(run.projectId, run.id, "preview.ready", "qa", { url: publicUrl });
+  if (qaReport.status === "fail") {
+    const repaired = await repairStage(ctx, run, spec);
+    qaReport = repaired.report;
+  }
+  if (qaReport.status === "fail") {
+    const failed = qaReport.checks.filter((ch) => ch.verdict === "fail").map((ch) => `${ch.name}: ${ch.evidence}`).join("; ");
+    throw new AppError("QA_FAILED", `QA 判定 fail — ${failed}`);
+  }
+  ctx.checkStop(run.id);
+  await deliverVersion(ctx, run, spec, base, qaReport, publicUrl);
 }
 
 // ---------- QA 验证段 (P2 三态): 探针取证 → 判定端口合成 → 工件落账 ----------
@@ -190,13 +193,18 @@ export async function repairStage(
   const artifacts = await ctx.deps.runs.listArtifacts(run.id);
   const qaArt = artifacts.filter((a) => a.kind === "qa_report").at(-1);
   const firstReport = qaArt?.content as QaReport | undefined;
+  const firstProblems = firstReport ? problemsOf(firstReport) : "";
   await ctx.deps.runs.appendMessage({
     projectId: run.projectId, runId: run.id, role: "agent", agent: "alex",
-    content: `检查发现问题${firstReport ? `: ${problemsOf(firstReport)}` : ""}。我来修一次, 修好后再检查一遍。`,
+    content: `检查发现问题${firstProblems ? `: ${firstProblems}` : ""}。我来修一次, 修好后再检查一遍。`,
   });
   await ctx.emit(run.projectId, run.id, "message.created", "alex", { role: "agent" });
   const restarted = await ctx.step(run, "alex.repair", "alex", "llm", async () => {
-    const pageDraft = await ctx.deps.provider.draftAppPage(spec, ctx.progressSink(run, "alex.repair", "alex"));
+    const pageDraft = await ctx.deps.provider.draftAppPage(
+      spec,
+      ctx.progressSink(run, "alex.repair", "alex"),
+      firstProblems ? { problems: firstProblems } : undefined,
+    );
     ctx.noteUsage(run.id, pageDraft.usage);
     await ctx.deps.sandbox.writeAppFiles(run.projectId, [pageDraft.value]);
     const started = await ctx.deps.sandbox.restart(run.projectId, sandboxStartOpts(ctx.settings, run.projectId));

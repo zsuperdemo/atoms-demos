@@ -42,6 +42,8 @@ export function previewBridgeSource(base: string): string {
     `return f.call(this,i,o)}}` +
     `var X=window.XMLHttpRequest;if(X){var op=X.prototype.open;X.prototype.open=function(){` +
     `arguments[1]=fix(arguments[1]);return op.apply(this,arguments)}}` +
+    `var N=typeof navigator!=="undefined"?navigator:null;if(N&&typeof N.sendBeacon==="function"){` +
+    `var sb=N.sendBeacon;N.sendBeacon=function(u,d){return sb.call(this,fix(u),d)}}` +
     `})();`;
 }
 
@@ -88,6 +90,54 @@ function unavailable(state: Exclude<UpstreamState, { kind: "ready" }>): Response
     : notice(503, "应用暂时打不开", "稍后刷新再试一次。");
 }
 
+function rewriteLocation(location: string, base: string): string {
+  if (location.startsWith("/") && !location.startsWith("//")) {
+    const pathPart = location.split(/[?#]/)[0] ?? "";
+    if (pathPart === base || pathPart.startsWith(`${base}/`)) return location;
+    return `${base}${location}`;
+  }
+  return location;
+}
+
+async function readProxyBody(
+  method: string,
+  req: { header: (name: string) => string | undefined; arrayBuffer: () => Promise<ArrayBuffer> },
+): Promise<{ body?: ArrayBuffer; tooLarge?: boolean }> {
+  if (method === "GET" || method === "HEAD") return {};
+  const declared = Number(req.header("content-length") ?? "0");
+  if (Number.isFinite(declared) && declared > MAX_BODY_BYTES) return { tooLarge: true };
+  const body = await req.arrayBuffer();
+  if (body.byteLength > MAX_BODY_BYTES) return { tooLarge: true };
+  return { body };
+}
+
+async function fetchUpstreamWithWake(
+  preview: PreviewService,
+  id: string,
+  method: string,
+  send: (port: number) => Promise<Response>,
+): Promise<{ ok: true; upstream: Response } | { ok: false; response: Response }> {
+  let state = await preview.resolve(id);
+  if (state.kind !== "ready") return { ok: false, response: unavailable(state) };
+  try {
+    return { ok: true, upstream: await send(state.port) };
+  } catch (e) {
+    const code = (e as { cause?: { code?: string } }).cause?.code;
+    const neverArrived = code === "ECONNREFUSED";
+    const safeToRepeat = code === "ECONNRESET" && (method === "GET" || method === "HEAD");
+    if (!neverArrived && !safeToRepeat) {
+      return { ok: false, response: notice(504, "应用没有及时回应", "稍后刷新再试一次。") };
+    }
+    state = await preview.wake(id);
+    if (state.kind !== "ready") return { ok: false, response: unavailable(state) };
+    try {
+      return { ok: true, upstream: await send(state.port) };
+    } catch {
+      return { ok: false, response: unavailable({ kind: "unavailable", reason: "wake-failed" }) };
+    }
+  }
+}
+
 export function previewRoutes(preview: PreviewService, masterKey: Buffer) {
   const r = new Hono();
 
@@ -113,55 +163,29 @@ export function previewRoutes(preview: PreviewService, masterKey: Buffer) {
     const base = `${PREVIEW_PREFIX}/${slug}`;
     const url = new URL(c.req.url);
     const rest = url.pathname.slice(base.length) || "/";
+    const parsedBody = await readProxyBody(method, c.req);
+    if (parsedBody.tooLarge) return notice(413, "内容太大了", "一次提交的内容超过了上限。");
 
-    let body: ArrayBuffer | undefined;
-    if (method !== "GET" && method !== "HEAD") {
-      const declared = Number(c.req.header("content-length") ?? "0");
-      if (Number.isFinite(declared) && declared > MAX_BODY_BYTES) {
-        return notice(413, "内容太大了", "一次提交的内容超过了上限。");
-      }
-      body = await c.req.arrayBuffer();
-      if (body.byteLength > MAX_BODY_BYTES) return notice(413, "内容太大了", "一次提交的内容超过了上限。");
-    }
     const forward = new Headers();
     for (const name of ["content-type", "accept"]) {
       const v = c.req.header(name);
       if (v) forward.set(name, v);
     }
-
     const send = (port: number): Promise<Response> =>
       fetch(`http://127.0.0.1:${port}${rest}${url.search}`, {
-        method, headers: forward, body, redirect: "manual",
+        method, headers: forward, body: parsedBody.body, redirect: "manual",
         signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
       });
 
-    let state = await preview.resolve(id);
-    if (state.kind !== "ready") return unavailable(state);
-    let upstream: Response;
-    try {
-      upstream = await send(state.port);
-    } catch (e) {
-      // 账本显示在线但连不上 = 账本陈旧 (沙箱已不在): 唤醒后重发一次。
-      // 连接被拒意味着请求从未到达应用, 写请求重发也不会重复生效;
-      // 连接中途被重置时请求可能已被处理, 只对读请求重发; 超时不重发。
-      const code = (e as { cause?: { code?: string } }).cause?.code;
-      const neverArrived = code === "ECONNREFUSED";
-      const safeToRepeat = code === "ECONNRESET" && (method === "GET" || method === "HEAD");
-      if (!neverArrived && !safeToRepeat) {
-        return notice(504, "应用没有及时回应", "稍后刷新再试一次。");
-      }
-      state = await preview.wake(id);
-      if (state.kind !== "ready") return unavailable(state);
-      try {
-        upstream = await send(state.port);
-      } catch {
-        return unavailable({ kind: "unavailable", reason: "wake-failed" });
-      }
-    }
+    const fetched = await fetchUpstreamWithWake(preview, id, method, send);
+    if (!fetched.ok) return fetched.response;
+    const { upstream } = fetched;
 
     const headers = baseHeaders();
     const ctype = upstream.headers.get("content-type");
     if (ctype) headers.set("content-type", ctype);
+    const loc = upstream.headers.get("location");
+    if (loc) headers.set("location", rewriteLocation(loc, base));
     if (method === "HEAD" || upstream.status === 204 || upstream.status === 304) {
       return new Response(null, { status: upstream.status, headers });
     }

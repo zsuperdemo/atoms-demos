@@ -1,10 +1,13 @@
-import { spawn, type ChildProcess } from "node:child_process";
+import { execFile, execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { createConnection } from "node:net";
 import { mkdir, writeFile, copyFile, readFile, appendFile } from "node:fs/promises";
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
+
+const execFileP = promisify(execFile);
 import { AppError } from "@atoms/shared";
 import type { Settings } from "../config/settings.js";
 import type { SandboxesRepo } from "../db/repositories/sandboxes.repo.js";
@@ -30,14 +33,37 @@ function portFree(port: number): Promise<boolean> {
   // 以"能否连通"这一结论面为准, 不以 bind 形式面为准)。
   return new Promise((resolve) => {
     const sock = createConnection({ port, host: "127.0.0.1" });
+    let settled = false;
     const done = (free: boolean) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
       sock.destroy();
       resolve(free);
     };
+    const timer = setTimeout(() => done(false), 500);
     sock.once("connect", () => done(false));
     sock.once("error", () => done(true));
-    setTimeout(() => done(false), 500);
   });
+}
+
+async function readProcessCommand(pid: number): Promise<string | null> {
+  if (process.platform === "linux") {
+    try {
+      return await readFile(`/proc/${pid}/cmdline`, "utf8");
+    } catch {
+      return null;
+    }
+  }
+  if (process.platform === "darwin") {
+    try {
+      const { stdout } = await execFileP("ps", ["-p", String(pid), "-o", "command="], { timeout: 2_000 });
+      return stdout.trim() || null;
+    } catch {
+      return null;
+    }
+  }
+  return null;
 }
 
 /** 只认本驱动登记并仍匹配工作目录的进程 (D3: 非本线亲手启动的进程禁止处置)。
@@ -45,14 +71,35 @@ function portFree(port: number): Promise<boolean> {
  * appDir — 归属判定须同时认池运行时路径, 否则平台重启后已绑定的池进程
  * 永远判为「非我方进程」, stop 不处置、成孤儿。 */
 async function isOurProcess(pid: number, appDir: string, poolRuntimePath?: string): Promise<boolean> {
-  try {
-    const cmdline = await readFile(`/proc/${pid}/cmdline`, "utf8");
-    if (cmdline.includes(appDir)) return true;
-    if (poolRuntimePath && cmdline.includes(poolRuntimePath)) return true;
-    return false;
-  } catch {
-    return false;
+  const cmdline = await readProcessCommand(pid);
+  if (!cmdline) return false;
+  if (cmdline.includes(appDir)) return true;
+  if (poolRuntimePath && cmdline.includes(poolRuntimePath)) return true;
+  return false;
+}
+
+function listSystemProcesses(): { pid: number; cmdline: string }[] {
+  if (process.platform === "linux") {
+    const out: { pid: number; cmdline: string }[] = [];
+    for (const name of readdirSync("/proc")) {
+      if (!/^\d+$/.test(name)) continue;
+      const pid = Number(name);
+      try {
+        out.push({ pid, cmdline: readFileSync(`/proc/${pid}/cmdline`, "utf8") });
+      } catch { /* process exited */ }
+    }
+    return out;
   }
+  if (process.platform === "darwin") {
+    const raw = execFileSync("ps", ["-axo", "pid=,command="], { encoding: "utf8", timeout: 2_000 });
+    const out: { pid: number; cmdline: string }[] = [];
+    for (const line of raw.split("\n")) {
+      const m = line.match(/^\s*(\d+)\s+(.*)$/);
+      if (m) out.push({ pid: Number(m[1]), cmdline: m[2]! });
+    }
+    return out;
+  }
+  return [];
 }
 
 /**
@@ -105,16 +152,8 @@ export class SubprocessSandboxDriver implements SandboxDriverPort {
     try {
       const base = this.settings.sandbox.projectsDir;
       const needles = [path.join(base, ".pool", "server.mjs"), `${base}${path.sep}`];
-      for (const name of readdirSync("/proc")) {
-        if (!/^\d+$/.test(name)) continue;
-        const pid = Number(name);
+      for (const { pid, cmdline } of listSystemProcesses()) {
         if (pid === process.pid) continue;
-        let cmdline = "";
-        try {
-          cmdline = readFileSync(`/proc/${pid}/cmdline`, "utf8");
-        } catch {
-          continue;
-        }
         if (!cmdline.includes("server.mjs")) continue;
         if (!needles.some((n) => cmdline.includes(n))) continue;
         try {
@@ -122,7 +161,7 @@ export class SubprocessSandboxDriver implements SandboxDriverPort {
           logError("sandbox", `reaped orphan sandbox process pid=${pid}`, new Error("orphan"));
         } catch { /* already gone */ }
       }
-    } catch { /* /proc 不可用时跳过对账, 不阻塞启动 */ }
+    } catch { /* 进程列表不可用时跳过对账, 不阻塞启动 */ }
   }
 
   private poolRuntimePath(): string {
@@ -335,6 +374,8 @@ export class SubprocessSandboxDriver implements SandboxDriverPort {
     });
     if (!ok) {
       this.pool.delete(entry.child);
+      const owner = this.portOwners.get(entry.port);
+      if (owner === `pool:${entry.port}` || owner === projectId) this.portOwners.delete(entry.port);
       entry.child.kill("SIGKILL");
       this.refillPool();
       return null;
@@ -492,6 +533,35 @@ export class SubprocessSandboxDriver implements SandboxDriverPort {
     return this.withProjectLock(projectId, () => this.stopLocked(projectId));
   }
 
+  private async isChildAlive(
+    pid: number, ownedInMemory: boolean, child: ChildProcess | undefined, appDir: string,
+  ): Promise<boolean> {
+    if (!ownedInMemory) return isOurProcess(pid, appDir, this.poolRuntimePath());
+    if (child!.exitCode !== null || child!.signalCode !== null) return false;
+    if (process.platform !== "linux") return true;
+    try {
+      const stat = await readFile(`/proc/${pid}/stat`, "utf8");
+      const state = stat.slice(stat.lastIndexOf(")") + 2).split(" ")[0];
+      return state !== "Z" && state !== "X";
+    } catch {
+      return false;
+    }
+  }
+
+  private async terminatePid(
+    pid: number, ownedInMemory: boolean, child: ChildProcess | undefined, appDir: string,
+  ): Promise<void> {
+    if (!ownedInMemory && !(await isOurProcess(pid, appDir, this.poolRuntimePath()))) return;
+    try { process.kill(pid, "SIGTERM"); } catch { /* already gone */ }
+    for (let i = 0; i < 20; i++) {
+      if (!(await this.isChildAlive(pid, ownedInMemory, child, appDir))) break;
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    if (await this.isChildAlive(pid, ownedInMemory, child, appDir)) {
+      try { process.kill(pid, "SIGKILL"); } catch { /* already gone */ }
+    }
+  }
+
   private async stopLocked(projectId: string): Promise<void> {
     const row = await this.sandboxes.get(projectId);
     const child = this.children.get(projectId);
@@ -499,49 +569,15 @@ export class SubprocessSandboxDriver implements SandboxDriverPort {
       if (row) await this.sandboxes.releaseClaim(projectId);
       return;
     }
-    // 审查 F3-2: 处置对象以内存登记的 child 为准 — 账本 pid 可能是上代
-    // 进程的陈旧值 (重启后账本未及更新), 仅凭账本 pid 发信号会杀错对象
-    // 或漏杀当前进程; 账本 pid 只在内存无登记 (平台重启后) 时作归属线索。
-    // 审查 F3-6: 内存 child 已退出 (exitCode/signalCode 已定) 时不再对
-    // 其 pid 发信号 — 该 pid 可能已被系统复用给无关进程。
+    // 先于 SIGTERM 从 children 摘除 (BE-P1-09): 避免主动停止触发 child.on("exit")
+    // 异步回写 status = "error", 与下方的 stopped 或紧接的 restart ready 竞态。
+    if (child) this.children.delete(projectId);
     const childAlive = child !== undefined && child.exitCode === null && child.signalCode === null;
     const pid = childAlive ? child!.pid ?? null : (child ? null : row?.pid ?? null);
     if (pid) {
-      const appDir = this.appDirFor(projectId);
-      // 内存中登记的 child 身份即归属证据 (池进程命令行是池运行时路径,
-      // 不含项目 appDir); 账本 pid (平台重启后内存丢失) 才走 cmdline 核验,
-      // 核验面含池运行时路径 (审查 F3-1)。
       const ownedInMemory = child !== undefined && child.pid === pid;
-      // 存活判定以 /proc 状态为结论面: 子进程退出后 exitCode 依赖父进程
-      // 事件循环回收, 繁忙时可迟滞秒级 (实测僵尸态下 exitCode 仍为 null,
-      // 纯内存判定白等满 2 秒); /proc 中进程不存在或为 Z (僵尸) 即已退出
-      // (僵尸的监听套接字已由内核关闭, 端口即刻可用)。
-      const alive = async (): Promise<boolean> => {
-        if (!ownedInMemory) return isOurProcess(pid, appDir, this.poolRuntimePath());
-        if (child!.exitCode !== null || child!.signalCode !== null) return false;
-        // 非 Linux 没有 /proc: 以内存中的退出状态为准 (上一行已判), 仍在则
-        // 继续等到升级 SIGKILL — 不能把「读不到 /proc」当成「已退出」。
-        if (process.platform !== "linux") return true;
-        try {
-          const stat = await readFile(`/proc/${pid}/stat`, "utf8");
-          const state = stat.slice(stat.lastIndexOf(")") + 2).split(" ")[0];
-          return state !== "Z" && state !== "X";
-        } catch {
-          return false;
-        }
-      };
-      if (ownedInMemory || await isOurProcess(pid, appDir, this.poolRuntimePath())) {
-        try { process.kill(pid, "SIGTERM"); } catch { /* already gone */ }
-        for (let i = 0; i < 20; i++) {
-          if (!(await alive())) break;
-          await new Promise((r) => setTimeout(r, 100));
-        }
-        if (await alive()) {
-          try { process.kill(pid, "SIGKILL"); } catch { /* already gone */ }
-        }
-      }
+      await this.terminatePid(pid, ownedInMemory, child, this.appDirFor(projectId));
     }
-    this.children.delete(projectId);
     if (row?.port && this.portOwners.get(row.port) === projectId) this.portOwners.delete(row.port);
     if (row) await this.sandboxes.setStatus(projectId, "stopped");
     this.refillPool();

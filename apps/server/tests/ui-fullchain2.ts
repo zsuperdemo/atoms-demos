@@ -355,8 +355,7 @@ async function scenarioHomeBasics(): Promise<void> {
 
 // ---------------- 场景 B: 一句话主链 + 审批全流程 + 生成应用 ----------------
 let appS: string | null = null;
-async function scenarioMainChain(): Promise<void> {
-  console.log("\n[场景 B] 一句话主链/审批/生成应用");
+async function runMainApprovalFlow(): Promise<boolean> {
   await goHome();
   await setField("textarea[aria-label='描述你想做的应用']", "做一个待办清单应用, 可以添加、完成和删除待办事项");
   await clickText("开始做");
@@ -368,40 +367,28 @@ async function scenarioMainChain(): Promise<void> {
     return !!c && c.innerText.includes('产品计划') && c.innerText.includes('搭建方案') && c.innerText.includes('确认, 开始搭建') && c.innerText.includes('这份不对, 重写');
   })()`);
   await record("M02", card, "计划确认面双摘要同屏 (计划+方案子块)/确认主按钮/驳回次级", await shot("B-approval-prd"));
-  const projName = await cdp.ev<string>("document.querySelector('.rail-title')?.innerText ?? ''");
   const rail = await cdp.ev<boolean>(`(() => {
     const chips = [...document.querySelectorAll('.agent-chip')];
     return chips.length === 5 && chips.some((c) => c.innerText.includes('检查员')) && chips.some((c) => c.innerText.includes('带头'));
   })()`);
   await record("L02", rail, "团队 chips 五名全呈现 (含检查员, 角色集 shared 单点) 且带头标记在 Mike");
-  // 驳回语义 (定案 4.3 落地形态, runner.service decide): reject -> run 以 cancelled
-  // 终态收口 + 系统消息说明可改需求重新提交; 名额释放后可立即再发起。
   const resubmit = async (): Promise<boolean> => {
     await setField("textarea[aria-label='说出你想做的应用']", "做一个待办清单应用, 可以添加、完成和删除待办事项");
     await clickTextRetry("开始生成");
     return waitApprovalCard(90000);
   };
-  // M04 分项驳回 PRD -> cancelled + 说明消息 (人话映射后文案为「产品计划没有通过」)
   await clickTextRetry("这份不对, 重写");
   const rejPrd = await waitHeadline("已经停下来了", 60000);
   const rejPrdMsg = await waitText("产品计划没有通过", 20000);
   await record("M04", rejPrd && rejPrdMsg, "驳回计划后本轮收口, 呈现没有通过与可重新提交说明", await shot("B-reject-prd"));
   const rePrd = await resubmit();
-  if (!rePrd) { await record("M03", false, "驳回后重新提交未再达计划确认面"); return; }
-  // M03 (F-UI-01 合并确认口径): 一次确认后方案门按同一授权自动通过,
-  // 不再出现第二次确认面, 构建直接推进至完成。
+  if (!rePrd) { await record("M03", false, "驳回后重新提交未再达计划确认面"); return false; }
   await clickTextRetry("确认, 开始搭建");
   const doneMerged = await waitHeadline("做好了", 240000);
   await record("M03", doneMerged, "一次确认后方案门自动通过, 全程无第二次确认直达完成", await shot("B-approval-merged"));
-  // M05/M06 的方案面分项驳回在「离开重进」路径上验证: 合并授权只存于
-  // 做出确认的页面内存, 重新进入工作区时方案审批卡照常呈现并可分项驳回
-  // (服务端两道顺序门与判定面不变)。
   const reenter = async (): Promise<boolean> => {
     await clickText("全部应用");
     await waitText("我的应用", 20000);
-    // 项目卡名超长时列表以省略号截断呈现 — 直接按卡片元素前缀匹配
-    // 点击并校验已进入工作区 (clickText 的文本匹配在截断名上两轮实测
-    // 未命中, 改走元素面并带落点校验)。
     for (let attempt = 0; attempt < 2; attempt++) {
       const clicked = await cdp.ev<boolean>(`(() => {
         const cards = [...document.querySelectorAll('.project-card')];
@@ -420,7 +407,6 @@ async function scenarioMainChain(): Promise<void> {
   await clickTextRetry("确认, 开始搭建");
   const specFace = await reenter();
   await record("M05a", specFace, "重新进入后方案确认面呈现 (合并授权不跨页面存续)", await shot("B-approval-spec"));
-  // M05 驳回 Spec -> cancelled + 方案没有通过消息
   await clickTextRetry("这份不对, 重写");
   const rejSpec = await waitHeadline("已经停下来了", 60000);
   const rejSpecMsg = await waitText("搭建方案没有通过", 20000);
@@ -428,7 +414,6 @@ async function scenarioMainChain(): Promise<void> {
   await resubmit();
   await clickTextRetry("确认, 开始搭建");
   await reenter();
-  // M06 计划也要改 (target=prd) -> cancelled + 计划没有通过消息
   await clickTextRetry("计划也要改");
   const rejBack = await waitHeadline("已经停下来了", 60000);
   const rejBackMsg = await waitText("产品计划没有通过", 20000);
@@ -438,6 +423,10 @@ async function scenarioMainChain(): Promise<void> {
   const building = await waitHeadline("动手搭建", 60000).catch(() => false);
   const done = await waitHeadline("做好了", 240000);
   await record("M07", done, `确认方案后构建推进至完成 (途经动手搭建=${building})`);
+  return done;
+}
+
+async function runMainRightPanelChecks(done: boolean): Promise<void> {
   const planKept = await cdp.ev<boolean>(`(() => {
     const p = document.querySelector('.plan-card');
     return !!p && p.innerText.includes('产品计划') && p.innerText.includes('搭建方案');
@@ -458,14 +447,11 @@ async function scenarioMainChain(): Promise<void> {
     return msgs.some((m) => m.innerText.includes('做一个待办清单应用')) && msgs.some((m) => m.innerText.includes('Emma'));
   })()`);
   await record("L04", convo, "对话流含用户需求与智能体署名消息");
-  // 右栏页签/设备/记录
   await clickText("详细记录");
   const rec = await waitText("原始事件", 15000);
   const recCodes = await cdp.ev<boolean>("document.body.innerText.includes('run.created') || document.body.innerText.includes('step.')");
   await record("R04", rec && recCodes, "详细记录页签呈现原始事件码与运行输出");
   await clickText("版本");
-  // 预览地址指向的永远是当前运行的那一版: 只有最新版给「打开这一版」,
-  // 旧版给「回到这一版」(曾经每张卡都带链接, 点旧版打开的其实是最新版)
   const vcard = await cdp.ev<boolean>(`(() => {
     const cards = [...document.querySelectorAll('.version-card')];
     const latest = cards.filter((c) => c.classList.contains('latest'));
@@ -477,7 +463,6 @@ async function scenarioMainChain(): Promise<void> {
   })()`);
   await record("R05", vcard, "版本卡含版本号/摘要/检查词; 仅最新版可直接打开, 旧版给「回到这一版」", await shot("B-version-tab"));
   await record("R01", rec && vcard, "预览/版本/详细记录三页签可切换");
-  // 每一版都能下载代码 (含旧版): 链接齐全, 且点下去拿到的确实是 zip
   const dl = await cdp.ev<{ links: number; cards: number; status: number; type: string; magic: string }>(`(async () => {
     const cards = [...document.querySelectorAll('.version-card')];
     const links = cards.map((c) => [...c.querySelectorAll('a')].find((a) => a.innerText.includes('下载代码'))).filter(Boolean);
@@ -489,8 +474,6 @@ async function scenarioMainChain(): Promise<void> {
   })()`);
   await record("R15", dl.cards >= 1 && dl.links === dl.cards && dl.status === 200 && dl.type === "application/zip" && dl.magic === "PK",
     `每张版本卡都有「下载代码」(${dl.links}/${dl.cards}), 下载得到 zip (${dl.status} ${dl.type})`);
-  // K01 页签键盘漫游: 焦点放在当前页签上, 只用键盘走一圈 — 每按一次,
-  // 选中态与焦点一起移动, 且当前页签与它的面板互相指认
   await cdp.ev<boolean>("(document.querySelector('#tab-version').focus(), true)");
   const tabState = () => cdp.ev<string>(`(() => {
     const sel = [...document.querySelectorAll('[role=tab]')].filter((t) => t.getAttribute('aria-selected') === 'true');
@@ -531,75 +514,77 @@ async function scenarioMainChain(): Promise<void> {
     await record("R02", false, `设备切换段异常: ${e instanceof Error ? e.message : String(e)}`);
     await clickTextRetry("预览").catch(() => undefined);
   }
-  // 生成应用内操作 (iframe)
+}
+
+async function runGeneratedAppCrudChecks(): Promise<void> {
   appS = await waitAppSession(60000);
   await record("A01", !!appS && (await bodyText(appS ?? undefined)).includes("还没有记录"), "预览 iframe 内应用呈现标题带/表单/空状态");
-  if (appS) {
-    const s = appS;
-    await setField("input[name='title']", "买牛奶", s);
-    await clickText("新增任务", s);
-    const added = await waitText("买牛奶", 20000, s);
-    await record("A02", added, "新增记录后表格出现新行", await shot("B-app-added"));
-    // A03 必填校验: 清空标题直接提交
-    await setField("input[name='title']", "", s);
-    await clickText("新增任务", s);
-    await sleep(800);
-    const rowsAfterInvalid = await cdp.ev<number>("document.querySelectorAll('#rows tr').length", s);
-    const validity = await cdp.ev<boolean>("!document.querySelector(\"input[name='title']\").checkValidity()", s);
-    await record("A03", validity && rowsAfterInvalid === 1, "必填为空被浏览器校验拦截, 未新增行");
-    // A08 布尔徽记: 勾选已完成再新增一条
-    await setField("input[name='title']", "已完成的事项", s);
-    await cdp.ev<boolean>("(() => { const c = document.querySelector(\"input[name='done']\"); if (!c.checked) c.click(); return c.checked; })()", s);
-    await clickText("新增任务", s);
-    const badge = await waitText("已完成的事项", 20000, s);
-    const badgeOk = badge && await cdp.ev<boolean>(`[...document.querySelectorAll('#rows tr')].some((tr) => tr.innerText.includes('已完成的事项') && tr.querySelector('.badge'))`, s);
-    await record("A08", !!badgeOk, "布尔字段以徽记呈现");
-    // A04 编辑 (预期可能失败: 模板无编辑入口)
-    const hasEdit = await cdp.ev<boolean>("[...document.querySelectorAll('button')].some((b) => b.innerText.includes('编辑'))", s);
-    if (!hasEdit) {
-      await record("A04", false, "生成应用行内无「编辑」按钮, 与计划承诺的新增/查看/编辑/删除不符 (editingId 为未接线死代码)");
-    } else {
-      await clickText("编辑", s);
-      await sleep(400);
-      const btnAfterEdit = await cdp.ev<string>("document.querySelector('form button[type=submit]')?.innerText ?? ''", s);
-      await setField("input[name='title']", "买牛奶和鸡蛋", s);
-      await clickText("保存", s).catch(() => clickText("新增任务", s));
-      const edited = await waitText("买牛奶和鸡蛋", 20000, s);
-      const btnAfterSave = await cdp.ev<string>("document.querySelector('form button[type=submit]')?.innerText ?? ''", s);
-      await record("A04", edited, `编辑回填保存后行内容更新 (点编辑后按钮=${btnAfterEdit}, 保存后按钮=${btnAfterSave})`);
-    }
-    // A06 长值
-    const longVal = "超长待办事项标题".repeat(12);
-    await setField("input[name='title']", longVal, s);
-    await clickText("新增任务", s);
-    const longOk = await waitText(longVal.slice(0, 20), 20000, s);
-    const noOverflow = await cdp.ev<boolean>("document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1", s);
-    await record("A06", longOk && noOverflow, "超长值单元格换行, 应用页无横向溢出", await shot("B-app-long"));
-    // A05 删除
-    const before = await cdp.ev<number>("document.querySelectorAll('#rows tr').length", s);
-    await cdp.ev<boolean>(`(() => {
-      const tr = [...document.querySelectorAll('#rows tr')].find((r) => r.innerText.includes('已完成的事项'));
-      const b = tr && [...tr.querySelectorAll('button')].find((x) => x.innerText.includes('删除'));
-      if (b) { b.click(); return true; } return false;
-    })()`, s);
-    await sleep(1200);
-    const after = await cdp.ev<number>("document.querySelectorAll('#rows tr').length", s);
-    const goneRow = !(await bodyText(s)).includes("已完成的事项");
-    await record("A05", goneRow && after === before - 1, "删除后该行消失");
-    // X04 特殊字符记录
-    const xss = "<script>alert(1)</script>测试";
-    await setField("input[name='title']", xss, s);
-    await clickText("新增任务", s);
-    const xssShown = await waitText("测试", 20000, s);
-    await record("X04", xssShown && cdp.dialogs.length === 0, "特殊字符记录以纯文本呈现, 未触发脚本弹窗");
-    // A07 刷新后仍在 (平台面点重新打开预览 -> iframe 重载)
-    await clickText("重新打开预览");
-    await sleep(2500);
-    appS = await waitAppSession(60000);
-    const persisted = appS ? (await bodyText(appS)).includes("买牛奶") : false;
-    await record("A07", persisted, "重新打开预览后此前记录仍在");
-    await record("R03", !!appS, "重新打开预览后应用可交互, 状态呈现");
+  if (!appS) return;
+  const s = appS;
+  await setField("input[name='title']", "买牛奶", s);
+  await clickText("新增任务", s);
+  const added = await waitText("买牛奶", 20000, s);
+  await record("A02", added, "新增记录后表格出现新行", await shot("B-app-added"));
+  await setField("input[name='title']", "", s);
+  await clickText("新增任务", s);
+  await sleep(800);
+  const rowsAfterInvalid = await cdp.ev<number>("document.querySelectorAll('#rows tr').length", s);
+  const validity = await cdp.ev<boolean>("!document.querySelector(\"input[name='title']\").checkValidity()", s);
+  await record("A03", validity && rowsAfterInvalid === 1, "必填为空被浏览器校验拦截, 未新增行");
+  await setField("input[name='title']", "已完成的事项", s);
+  await cdp.ev<boolean>("(() => { const c = document.querySelector(\"input[name='done']\"); if (!c.checked) c.click(); return c.checked; })()", s);
+  await clickText("新增任务", s);
+  const badge = await waitText("已完成的事项", 20000, s);
+  const badgeOk = badge && await cdp.ev<boolean>(`[...document.querySelectorAll('#rows tr')].some((tr) => tr.innerText.includes('已完成的事项') && tr.querySelector('.badge'))`, s);
+  await record("A08", !!badgeOk, "布尔字段以徽记呈现");
+  const hasEdit = await cdp.ev<boolean>("[...document.querySelectorAll('button')].some((b) => b.innerText.includes('编辑'))", s);
+  if (!hasEdit) {
+    await record("A04", false, "生成应用行内无「编辑」按钮, 与计划承诺的新增/查看/编辑/删除不符 (editingId 为未接线死代码)");
+  } else {
+    await clickText("编辑", s);
+    await sleep(400);
+    const btnAfterEdit = await cdp.ev<string>("document.querySelector('form button[type=submit]')?.innerText ?? ''", s);
+    await setField("input[name='title']", "买牛奶和鸡蛋", s);
+    await clickText("保存", s).catch(() => clickText("新增任务", s));
+    const edited = await waitText("买牛奶和鸡蛋", 20000, s);
+    const btnAfterSave = await cdp.ev<string>("document.querySelector('form button[type=submit]')?.innerText ?? ''", s);
+    await record("A04", edited, `编辑回填保存后行内容更新 (点编辑后按钮=${btnAfterEdit}, 保存后按钮=${btnAfterSave})`);
   }
+  const longVal = "超长待办事项标题".repeat(12);
+  await setField("input[name='title']", longVal, s);
+  await clickText("新增任务", s);
+  const longOk = await waitText(longVal.slice(0, 20), 20000, s);
+  const noOverflow = await cdp.ev<boolean>("document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1", s);
+  await record("A06", longOk && noOverflow, "超长值单元格换行, 应用页无横向溢出", await shot("B-app-long"));
+  const before = await cdp.ev<number>("document.querySelectorAll('#rows tr').length", s);
+  await cdp.ev<boolean>(`(() => {
+    const tr = [...document.querySelectorAll('#rows tr')].find((r) => r.innerText.includes('已完成的事项'));
+    const b = tr && [...tr.querySelectorAll('button')].find((x) => x.innerText.includes('删除'));
+    if (b) { b.click(); return true; } return false;
+  })()`, s);
+  await sleep(1200);
+  const after = await cdp.ev<number>("document.querySelectorAll('#rows tr').length", s);
+  const goneRow = !(await bodyText(s)).includes("已完成的事项");
+  await record("A05", goneRow && after === before - 1, "删除后该行消失");
+  const xss = "<script>alert(1)</script>测试";
+  await setField("input[name='title']", xss, s);
+  await clickText("新增任务", s);
+  const xssShown = await waitText("测试", 20000, s);
+  await record("X04", xssShown && cdp.dialogs.length === 0, "特殊字符记录以纯文本呈现, 未触发脚本弹窗");
+  await clickText("重新打开预览");
+  await sleep(2500);
+  appS = await waitAppSession(60000);
+  const persisted = appS ? (await bodyText(appS)).includes("买牛奶") : false;
+  await record("A07", persisted, "重新打开预览后此前记录仍在");
+  await record("R03", !!appS, "重新打开预览后应用可交互, 状态呈现");
+}
+
+async function scenarioMainChain(): Promise<void> {
+  console.log("\n[场景 B] 一句话主链/审批/生成应用");
+  const done = await runMainApprovalFlow();
+  if (!done) return;
+  await runMainRightPanelChecks(done);
+  await runGeneratedAppCrudChecks();
 }
 
 // ---------------- 场景 C: 迭代/回滚/@ 指定 (承场景 B 工作区) ----------------
@@ -1364,14 +1349,6 @@ async function main(): Promise<void> {
   await writeFile(path.join(FIXTURES, "sample.csv"), "name,amount\n午餐,25\n");
   await writeFile(path.join(FIXTURES, "evil.exe"), "MZ-fake-executable-for-ui-test");
   const cluster = await startPg({ port: PG_PORT, dataDir: DATA_DIR, logFile: PG_LOG });
-  const admin = new Client({ connectionString: cluster.adminUrl });
-  await admin.connect();
-  await admin.query(`create database ${IS_SIM ? "atoms_ui2_sim" : "atoms_ui2"}`);
-  await admin.end();
-  const pool = createPool(DB_URL);
-  await runMigrations(pool);
-  await pool.end();
-
   const procs: ChildProcess[] = [];
   const spawnBg = (cmd: string, args: string[], cwd: string, env: Record<string, string>, tag: string) => {
     const p = spawn(cmd, args, { cwd, env: { ...process.env, ...env } });
@@ -1381,6 +1358,19 @@ async function main(): Promise<void> {
     return p;
   };
   try {
+    const admin = new Client({ connectionString: cluster.adminUrl });
+    await admin.connect();
+    try {
+      await admin.query(`create database ${IS_SIM ? "atoms_ui2_sim" : "atoms_ui2"}`);
+    } finally {
+      await admin.end().catch(() => undefined);
+    }
+    const pool = createPool(DB_URL);
+    try {
+      await runMigrations(pool);
+    } finally {
+      await pool.end().catch(() => undefined);
+    }
     spawnBg(process.execPath, ["--import", "tsx", SERVER_ENTRY], SERVER_DIR, {
       DATABASE_URL: DB_URL,
       MASTER_KEY: Buffer.alloc(32, 7).toString("base64"),

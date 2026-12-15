@@ -55,14 +55,14 @@ const runner = new RunnerService({
   sandbox: sandboxDriver,
   qa: new DeterministicQaJudge(),
 });
-runner.startSweeper();
-// 启动回收 (审查 F1-13): 上一进程遗留的执行态 run 在此收口/重拉,
-// 不依赖人工清理; 停泊态 run 不动。
-void runner.recoverInterrupted().then((n) => {
+// 启动回收先于开始接请求 (BE-P2-04 / 审查 F1-13): 上一进程遗留的执行态 run
+// 收口后再对外服务, 避免启动瞬间命中假 RUN_ACTIVE; 停泊态 run 不动。
+await runner.recoverInterrupted().then((n) => {
   if (n > 0) logInfo("server", `recovered ${n} interrupted run(s) as failed`);
 }).catch((e) => {
   logError("server", "recoverInterrupted failed", e);
 });
+runner.startSweeper();
 
 const publish = new PublishService({
   appData: appDataRepo, events: eventsRepo, bus, sandbox: sandboxDriver,
@@ -98,16 +98,27 @@ const app = createApp({
   sandboxesRepo, sandboxes: sandboxDriver, runner, publish, preview,
 });
 
-serve({ fetch: app.fetch, hostname: settings.server.host, port: settings.server.port }, (info) => {
+const server = serve({ fetch: app.fetch, hostname: settings.server.host, port: settings.server.port }, (info) => {
   logInfo("server", `listening on http://${info.address}:${info.port}`);
 });
 
-// 退出处置 (审查 F3-1): 收到终止信号先杀全部沙箱子进程再退出,
-// 不留孤儿进程继续占端口/服务旧数据 (账本面由下次启动回收)。
+// 优雅关停 (BE-P2-04 / 审查 F3-1): 停清扫器 -> 停接新连接 -> 杀沙箱子进程 -> 排空 PG 连接池。
+let shuttingDown = false;
 for (const sig of ["SIGTERM", "SIGINT"] as const) {
   process.on(sig, () => {
-    void sandboxDriver.shutdown()
-      .catch(() => undefined)
-      .finally(() => process.exit(0));
+    if (shuttingDown) return;
+    shuttingDown = true;
+    const forceTimer = setTimeout(() => process.exit(0), 5_000);
+    forceTimer.unref?.();
+    runner.stopSweeper();
+    preview.stopIdleSweeper();
+    void (async () => {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+      await sandboxDriver.shutdown().catch(() => undefined);
+      await db.end().catch(() => undefined);
+    })().finally(() => {
+      clearTimeout(forceTimer);
+      process.exit(0);
+    });
   });
 }

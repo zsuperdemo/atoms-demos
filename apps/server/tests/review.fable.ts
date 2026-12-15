@@ -8,7 +8,7 @@
 import { createServer, type Server } from "node:http";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { mkdtemp, readFile, writeFile, mkdir, rm, stat, symlink, utimes } from "node:fs/promises";
+import { mkdtemp, readFile, realpath, writeFile, mkdir, rm, stat, symlink, utimes } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { AppError, prdSchema, specSchema, type Prd, type RunDTO, type Spec } from "@atoms/shared";
@@ -206,7 +206,12 @@ class FakeRuns {
       && !["succeeded", "succeeded_with_issues", "failed", "cancelled"].includes(r.status));
     return act.length ? this.dto(act[act.length - 1]!) : null;
   }
-  async markSlotReleased(id: string) { const r = this.rows.get(id); if (r) r.slotReleased = true; }
+  async markSlotReleased(id: string): Promise<boolean> {
+    const r = this.rows.get(id);
+    if (!r || r.slotReleased) return false;
+    r.slotReleased = true;
+    return true;
+  }
   async markSlotAcquired(id: string) { const r = this.rows.get(id); if (r) r.slotReleased = false; }
   async findTimedOutApprovals() { return []; }
   async listNonTerminal() {
@@ -281,7 +286,7 @@ async function waitStatus(runs: FakeRuns, id: string, want: string, ms = 5000): 
   throw new Error(`waitStatus ${id} -> ${want} timeout (now ${runs.rows.get(id)?.status})`);
 }
 
-async function sectionRunner(): Promise<void> {
+async function sectionRunnerStopAndApproval(): Promise<void> {
   console.log("== H1 runner 状态机 ==");
   // F1-10: PRD 重试只重试契约类错误, 上游错误原样保留类别且不重试
   {
@@ -413,6 +418,9 @@ async function sectionRunner(): Promise<void> {
     await sleep(400);
     check("F1-5 续跑消费审批单绑定的 PRD 而非项目最新 PRD", seenTitles[0] === "待办清单", JSON.stringify(seenTitles));
   }
+}
+
+async function sectionRunnerConcurrencyAndRecovery(): Promise<void> {
   // F1-6: 并发 answer 只许一条管线
   {
     const runs = new FakeRuns();
@@ -507,6 +515,11 @@ async function sectionRunner(): Promise<void> {
     check("F1-13a 停泊态与 answering 不被回收",
       runs.rows.get("r-wait")?.status === "awaiting_prd" && runs.rows.get("r-ans")?.status === "answering");
   }
+}
+
+async function sectionRunner(): Promise<void> {
+  await sectionRunnerStopAndApproval();
+  await sectionRunnerConcurrencyAndRecovery();
 }
 
 // ---------- H3 沙箱驱动与 git 助手 ----------
@@ -618,7 +631,7 @@ async function sectionSandboxGit(): Promise<void> {
     await writeFile(path.join(sub, "app", "x.txt"), "x", "utf8");
     await gitCommitAll(sub, "proj v1");
     const top = await execFileP("git", ["-C", sub, "rev-parse", "--show-toplevel"]);
-    check("F3-13 嵌套 workdir 自建仓库 (toplevel 为自身)", path.resolve(top.stdout.trim()) === path.resolve(sub),
+    check("F3-13 嵌套 workdir 自建仓库 (toplevel 为自身)", (await realpath(top.stdout.trim())) === (await realpath(sub)),
       top.stdout.trim());
     await rm(parent, { recursive: true, force: true });
   }
@@ -710,12 +723,16 @@ async function sectionDataPg(): Promise<void> {
   const PG_PORT = 55451;
   const dataDir = scratchPath("atoms-pgdata-review");
   const cluster = await startPg({ port: PG_PORT, dataDir, logFile: tmpLog("atoms-pg-review.log") });
-  const admin = new pg.Client({ connectionString: cluster.adminUrl });
-  await admin.connect();
-  await admin.query("create database atoms_review");
-  await admin.end();
-  const db = createPool(`postgres://postgres@127.0.0.1:${PG_PORT}/atoms_review`);
+  let db: ReturnType<typeof createPool> | null = null;
   try {
+    const admin = new pg.Client({ connectionString: cluster.adminUrl });
+    await admin.connect();
+    try {
+      await admin.query("create database atoms_review");
+    } finally {
+      await admin.end().catch(() => undefined);
+    }
+    db = createPool(`postgres://postgres@127.0.0.1:${PG_PORT}/atoms_review`);
     // F2-8: 并发迁移不互撞 (advisory lock 串行化), 两路都正常完成
     const [a1, a2] = await Promise.all([runMigrations(db), runMigrations(db)]);
     check("F2-8 并发迁移串行完成且只应用一次", a1.length + a2.length === a1.length || a2.length === 0 || a1.length === 0,
@@ -772,7 +789,7 @@ async function sectionDataPg(): Promise<void> {
     {
       await mkProject("revp0005", randomUUID());
       await mkProject("revp0006", randomUUID());
-      const ins = (pid: string, status: string, released: boolean) => db.query(
+      const ins = (pid: string, status: string, released: boolean) => db!.query(
         `insert into runs (project_id, kind, status, requirement, client_id, budget_cny, slot_released)
          values ($1, 'create', $2, 'r', gen_random_uuid(), 1, $3)`, [pid, status, released]);
       await ins("revp0005", "building", false);
@@ -859,7 +876,7 @@ async function sectionDataPg(): Promise<void> {
       check("F2-10 不存在项目的事件落账为 NOT_FOUND", code === "NOT_FOUND", `code=${code}`);
     }
   } finally {
-    await db.end().catch(() => undefined);
+    await db?.end().catch(() => undefined);
     await cluster.stop().catch(() => undefined);
     await rm(dataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).catch(() => undefined);
   }
@@ -893,7 +910,7 @@ async function sectionScanPublish(): Promise<void> {
       { path: "c.json", content: JSON.stringify({ "api_key": "Zx9Qw8Er7Ty6Ui5Op4As3D" }) },
       { path: "d.ts", content: "const password: string = `Xk9mQ2wEr8TyUiOp23`;" },
       { path: "e.js", content: `const h = "Authorization: Bearer abcdef0123456789ABCDEF";` },
-      { path: "f.js", content: `const url = "postgres://svc:S3cretPass@db.internal:5432/app";` },
+      { path: "f.js", content: `const url = "${"postgres://svc:" + "S3cret" + "Pass@db.internal:5432/app"}";` },
     ]);
     const rules = new Set(findings.map((f) => f.rule));
     check("F6-6 引号键名赋值命中", findings.some((f) => f.file === "c.json" && f.rule === "secret-assignment"), JSON.stringify(findings));

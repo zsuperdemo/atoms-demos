@@ -142,41 +142,40 @@ async function runCase(s: Session, pg: Client, name: string, requirement: string
 
 async function main(): Promise<void> {
   const envFile = await readFile(new URL("../../../.env", import.meta.url), "utf8").catch(() => "");
-  const apiKey = envFile.match(/^FASTCODE_API_KEY=(.+)$/m)?.[1]?.trim();
-  if (!apiKey) throw new Error("~/workspace/atoms-demo/.env 缺 FASTCODE_API_KEY, 无法跑 FastCode E2E");
+  const apiKey = process.env["FASTCODE_API_KEY"]?.trim()
+    || envFile.match(/^FASTCODE_API_KEY=(.+)$/m)?.[1]?.trim();
+  if (!apiKey) throw new Error("环境变量或仓库根 .env 缺 FASTCODE_API_KEY, 无法跑 FastCode E2E");
 
   await rm(PROJECTS_DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   const cluster = await startPg({ port: PG_PORT, dataDir: DATA_DIR, logFile: tmpLog("atoms-pg-e2e-fc.log") });
-  const admin = new Client({ connectionString: cluster.adminUrl });
-  await admin.connect();
-  await admin.query("create database atoms_fc");
-  await admin.end();
-  const pool = createPool(DB_URL);
-  const applied = await runMigrations(pool);
-  console.log(`migrations applied: ${applied.join(", ") || "(none)"}`);
-  await pool.end();
-
-  const server = spawn(process.execPath, ["--import", "tsx", "src/index.ts"], {
-    cwd: SERVER_DIR,
-    env: {
-      ...process.env,
-      DATABASE_URL: DB_URL,
-      MASTER_KEY: Buffer.alloc(32, 7).toString("base64"),
-      PORT: String(HTTP_PORT),
-      PROJECTS_DIR,
-      SANDBOX_PORT_START: "19400",
-      SANDBOX_PORT_END: "19499",
-      LLM_PROVIDER: "fastcode",
-      FASTCODE_API_KEY: apiKey,
-      LLM_MODEL: MODEL,
-      // B1 验收口径: 不覆盖任何 LLM_TIMEOUT_* — 以默认按段超时直跑,
-      // 证明默认配置不再于 build 段撞 60s 全局截断。
-    },
-  });
-  server.stdout?.on("data", (d: Buffer) => process.stdout.write(`[server] ${d}`));
-  server.stderr?.on("data", (d: Buffer) => process.stdout.write(`[server:err] ${d}`));
-
+  let server: ReturnType<typeof spawn> | null = null;
   try {
+    const admin = new Client({ connectionString: cluster.adminUrl });
+    await admin.connect();
+    await admin.query("create database atoms_fc");
+    await admin.end();
+    const pool = createPool(DB_URL);
+    const applied = await runMigrations(pool);
+    console.log(`migrations applied: ${applied.join(", ") || "(none)"}`);
+    await pool.end();
+
+    server = spawn(process.execPath, ["--import", "tsx", "src/index.ts"], {
+      cwd: SERVER_DIR,
+      env: {
+        ...process.env,
+        DATABASE_URL: DB_URL,
+        MASTER_KEY: Buffer.alloc(32, 7).toString("base64"),
+        PORT: String(HTTP_PORT),
+        PROJECTS_DIR,
+        SANDBOX_PORT_START: "19400",
+        SANDBOX_PORT_END: "19499",
+        LLM_PROVIDER: "fastcode",
+        FASTCODE_API_KEY: apiKey,
+        LLM_MODEL: MODEL,
+      },
+    });
+    server.stdout?.on("data", (d: Buffer) => process.stdout.write(`[server] ${d}`));
+    server.stderr?.on("data", (d: Buffer) => process.stdout.write(`[server:err] ${d}`));
     let healthy = false;
     for (let i = 0; i < 60; i++) {
       try {
@@ -204,7 +203,7 @@ async function main(): Promise<void> {
     }
     await pg.end();
   } finally {
-    server.kill("SIGTERM");
+    server?.kill("SIGTERM");
     await killByCommandLine("atoms-projects-e2e-fc");
     await cluster.stop().catch(() => undefined);
   }

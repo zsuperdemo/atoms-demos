@@ -123,4 +123,10 @@ export class PreviewService {
     }, IDLE_SWEEP_MS);
     this.sweeper.unref();
   }
+
+  stopIdleSweeper(): void {
+    if (!this.sweeper) return;
+    clearInterval(this.sweeper);
+    this.sweeper = null;
+  }
 }

@@ -60,39 +60,41 @@ function stats(xs: number[]): { n: number; min: number; p50: number; p95: number
 async function main(): Promise<void> {
   await rm(PROJECTS_DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   const cluster = await startPg({ port: PG_PORT, dataDir: DATA_DIR, logFile: tmpLog("atoms-pg-bench.log") });
-  const admin = new Client({ connectionString: cluster.adminUrl });
-  await admin.connect();
-  await admin.query("create database atoms_bench");
-  await admin.end();
-  const pool0 = createPool(DB_URL);
-  await runMigrations(pool0);
-  await pool0.end();
-
-  let fastcodeKey: string | undefined;
-  if (MODE === "fastcode") {
-    const envText = await readFile(path.join(REPO_ROOT, ".env"), "utf8");
-    fastcodeKey = envText.split("\n").find((l) => l.startsWith("FASTCODE_API_KEY="))?.slice("FASTCODE_API_KEY=".length).trim();
-    if (!fastcodeKey) throw new Error("FASTCODE_API_KEY not found in repo .env");
-  }
-
-  const server = spawn(process.execPath, ["--import", "tsx", "src/index.ts"], {
-    cwd: SERVER_DIR,
-    env: {
-      ...process.env,
-      DATABASE_URL: DB_URL,
-      MASTER_KEY: Buffer.alloc(32, 7).toString("base64"),
-      PORT: String(HTTP_PORT),
-      PROJECTS_DIR,
-      SANDBOX_PORT_START: "19300",
-      SANDBOX_PORT_END: "19399",
-      PLATFORM_INTERNAL_URL: BASE,
-      ...(MODE === "fastcode" ? { LLM_PROVIDER: "fastcode", FASTCODE_API_KEY: fastcodeKey } : {}),
-    },
-  });
-  server.stderr?.on("data", (d: Buffer) => process.stdout.write(`[server:err] ${d}`));
-
+  let server: ReturnType<typeof spawn> | null = null;
   const result: Record<string, unknown> = { mode: MODE, env: { node: process.version, platform: process.platform, at: new Date().toISOString() } };
   try {
+    const admin = new Client({ connectionString: cluster.adminUrl });
+    await admin.connect();
+    await admin.query("create database atoms_bench");
+    await admin.end();
+    const pool0 = createPool(DB_URL);
+    await runMigrations(pool0);
+    await pool0.end();
+
+    let fastcodeKey: string | undefined;
+    if (MODE === "fastcode") {
+      fastcodeKey = process.env["FASTCODE_API_KEY"]?.trim();
+      if (!fastcodeKey) {
+        const envText = await readFile(path.join(REPO_ROOT, ".env"), "utf8");
+        fastcodeKey = envText.split("\n").find((l) => l.startsWith("FASTCODE_API_KEY="))?.slice("FASTCODE_API_KEY=".length).trim();
+      }
+      if (!fastcodeKey) throw new Error("FASTCODE_API_KEY not found in env or repo .env");
+    }
+
+    server = spawn(process.execPath, ["--import", "tsx", "src/index.ts"], {
+      cwd: SERVER_DIR,
+      env: {
+        ...process.env,
+        DATABASE_URL: DB_URL,
+        MASTER_KEY: Buffer.alloc(32, 7).toString("base64"),
+        PORT: String(HTTP_PORT),
+        PROJECTS_DIR,
+        SANDBOX_PORT_START: "19300",
+        SANDBOX_PORT_END: "19399",
+        ...(MODE === "fastcode" ? { LLM_PROVIDER: "fastcode", FASTCODE_API_KEY: fastcodeKey } : {}),
+      },
+    });
+    server.stderr?.on("data", (d: Buffer) => process.stdout.write(`[server:err] ${d}`));
     let healthy = false;
     for (let i = 0; i < 60 && !healthy; i++) {
       try { healthy = (await fetch(`${BASE}/healthz`)).ok; } catch { /* retry */ }
@@ -148,7 +150,7 @@ async function main(): Promise<void> {
       projectList: "/api/projects",
       projectDetail: `/api/projects/${lastPid}/detail`,
       runDetail: `/api/projects/${lastPid}/runs/${lastRunId}`,
-      me: "/api/auth/me",
+      me: "/api/me",
     };
     const apiStats: Record<string, unknown> = {};
     for (const [name, path] of Object.entries(endpoints)) {
@@ -160,7 +162,7 @@ async function main(): Promise<void> {
     result["api"] = apiStats;
     await pg.end();
   } finally {
-    server.kill("SIGTERM");
+    server?.kill("SIGTERM");
     await killByCommandLine(PROJECTS_DIR);
     await cluster.stop().catch(() => undefined);
   }

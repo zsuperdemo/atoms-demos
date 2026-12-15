@@ -34,13 +34,18 @@ endpoints 必须覆盖 GET/POST/PUT/DELETE 的 /api/items[/:id] 集合; filePlan
 const PAGE_SYSTEM = `你是工程师 Alex。按 Spec 生成单文件 HTML 应用页, 只输出 HTML 全文, 不要解释文字。要求:
 - 页面含标题、新增表单 (按 entity.fields 生成输入项)、列表区;
 - 用 fetch 调用相对路径 /api/items 完成 GET 列表 / POST 新增 / PUT 更新 (按 id) / DELETE 删除 (按 id); 列表每行必须提供「编辑」与「删除」两个操作: 点编辑把该行数据回填表单, 提交后以 PUT 保存回同一行, 并提供取消编辑回到新增态; 读取表单字段值必须用 form.elements.namedItem(字段名), 禁止 form.elements[字段名] (字段名与集合 API 同名时取不到控件);
-- 响应信封形状为 {data:{items:[...]}} 与 {data:{item:{...}}};
-- 字段展示用 label, 提交用 name; 主色用 Spec 的 design.primaryColor。
-- 样式成体系 (与平台模板同规): 顶部主色标题带 (主色底、白字标题); 页面暖纸底 (#f7f4ee), 内容居中限宽 880px; 表单与表格各放一张白色圆角卡片 (圆角 14px、细边、多层浅阴影); 表单字段标签在输入框上方, 输入框高 40px、圆角 8px; 提交按钮主色填充、高 42px、圆角 8px; 表格表头 12px 灰字、行间细分隔线、偶数行浅底斑马纹、悬停高亮; 布尔值用圆角徽记呈现 (是 = 主色底白字, 否 = 灰底); 日期字段在表格中以「YYYY年M月D日」呈现 (如 2026年1月5日), 不许显示 ISO 原始串, 编辑回填日期输入框时须转回 YYYY-MM-DD; 单元格与标题一律 overflow-wrap: anywhere, 长内容换行不撑破布局; 空列表时表格内显示一行提示文字。`;
+- 响应信封形状为 {data:{items:[...],total,truncated}} 与 {data:{item:{...}}}; 当 truncated 为 true 或列表达 200 条时在表格下方显示截断提示条;
+- 字段展示用 label, 提交用 name; 主色用 Spec 的 design.primaryColor (若主色明度过高导致与白字对比度不足 4.5:1, 自动用深字 #1C2422 保证 AA 对比度); 禁止使用 alert()/confirm(), 错误与成功反馈一律在页面内联提示并禁用提交中按钮防重复点击;
+- 样式成体系 (与平台模板同规): 顶部主色标题带 (主色底、高对比标题); 页面暖纸底 (#f7f4ee), 内容居中限宽 880px; 表单与表格各放一张白色圆角卡片 (圆角 14px、细边、多层浅阴影); 表单字段标签在输入框上方, 布尔复选框横排居中对齐, 输入框高 40px、圆角 8px; 提交与取消按钮放在整行操作栏内、高 42px、圆角 8px; 表格首屏显「正在加载…」, 表头 12px 灰字、数值列 tabular-nums、行间细分隔线、偶数行浅底斑马纹、悬停高亮、操作按钮留间距且触控高度 >= 36px; 布尔值用圆角徽记呈现; 日期字段在表格中以「YYYY年M月D日」呈现 (如 2026年1月5日), 不许显示 ISO 原始串, 编辑回填日期输入框时须转回 YYYY-MM-DD; 单元格与标题一律 overflow-wrap: anywhere, 长内容换行不撑破布局; 空列表时表格内显示一行提示文字。`;
+
+/** 仅剥离外层 Markdown 代码围栏 (BE-P2-05), 不破坏正文内部出现的反引号。 */
+function stripOuterFences(text: string): string {
+  return text.trim().replace(/^```(?:html|json)?\s*\r?\n?/i, "").replace(/\r?\n?```\s*$/, "").trim();
+}
 
 /** 从模型文本中提取 JSON: 容忍代码围栏与前后杂字, 取第一个完整对象。 */
 function extractJson(text: string): unknown {
-  const fenced = text.replace(/```(?:json)?/g, "");
+  const fenced = stripOuterFences(text);
   const start = fenced.indexOf("{");
   const end = fenced.lastIndexOf("}");
   if (start < 0 || end <= start) throw new AppError("LLM_UPSTREAM", "上游返回不含 JSON 对象");
@@ -77,6 +82,95 @@ function toUsageInfo(model: string, usage: UpstreamUsage | null | undefined): Us
   };
 }
 
+async function parseNonStreamResponse(
+  res: Response, model: string, onProgress?: DraftProgress,
+): Promise<{ content: string; usage: UsageInfo }> {
+  let json: ChatCompletion | null;
+  try {
+    json = (await res.json()) as ChatCompletion | null;
+  } catch (e) {
+    throw new AppError("LLM_UPSTREAM", `FastCode 响应体读取失败: ${e instanceof Error ? e.name : String(e)}`);
+  }
+  const content = json?.choices?.[0]?.message?.content;
+  if (typeof content !== "string" || content.length === 0) {
+    throw new AppError("LLM_UPSTREAM", "FastCode 响应缺少 choices[0].message.content");
+  }
+  onProgress?.({ chars: content.length });
+  return { content, usage: toUsageInfo(model, json?.usage) };
+}
+
+interface SseAcc {
+  content: string;
+  usage: UpstreamUsage | null;
+  sawDone: boolean;
+  finishReason: string | null;
+}
+
+function parseSseDataLine(line: string, acc: SseAcc, onProgress: DraftProgress): void {
+  if (!line.startsWith("data:")) return;
+  const payload = line.slice(5).trim();
+  if (payload === "") return;
+  if (payload === "[DONE]") {
+    acc.sawDone = true;
+    return;
+  }
+  let chunk: ChatStreamChunk;
+  try {
+    chunk = JSON.parse(payload) as ChatStreamChunk;
+  } catch {
+    throw new AppError("LLM_UPSTREAM", "FastCode 流式分片不是合法 JSON");
+  }
+  if (chunk.error) {
+    throw new AppError("LLM_UPSTREAM", `FastCode 流式 error 分片 (code=${chunk.error.code ?? "?"}, type=${chunk.error.type ?? "?"})`);
+  }
+  const delta = chunk.choices?.[0]?.delta?.content;
+  if (typeof delta === "string" && delta.length > 0) {
+    acc.content += delta;
+    onProgress({ chars: acc.content.length });
+  }
+  const fr = chunk.choices?.[0]?.finish_reason;
+  if (typeof fr === "string" && fr.length > 0) acc.finishReason = fr;
+  if (chunk.usage) acc.usage = chunk.usage;
+}
+
+async function readSseStream(
+  res: Response, model: string, onProgress: DraftProgress,
+): Promise<{ content: string; usage: UsageInfo }> {
+  const reader = res.body!.getReader();
+  const decoder = new TextDecoder();
+  let buf = "";
+  const acc: SseAcc = { content: "", usage: null, sawDone: false, finishReason: null };
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buf += decoder.decode(value, { stream: true });
+      let idx = buf.indexOf("\n");
+      while (idx >= 0) {
+        parseSseDataLine(buf.slice(0, idx).trim(), acc, onProgress);
+        buf = buf.slice(idx + 1);
+        idx = buf.indexOf("\n");
+      }
+    }
+    // BE-P2-05: 冲刷末尾多字节 UTF-8 残留字节
+    buf += decoder.decode();
+    if (buf.trim()) parseSseDataLine(buf.trim(), acc, onProgress);
+  } catch (e) {
+    await reader.cancel().catch(() => undefined);
+    if (e instanceof AppError) throw e;
+    throw new AppError("LLM_UPSTREAM", `FastCode 流式读取失败: ${e instanceof Error ? e.name : String(e)}`);
+  } finally {
+    reader.releaseLock();
+  }
+  if (!acc.sawDone || acc.finishReason === null) {
+    throw new AppError("LLM_UPSTREAM", `FastCode 流式响应疑似截断 (done=${acc.sawDone}, finishReason=${acc.finishReason ?? "null"})`);
+  }
+  if (acc.content.length === 0) {
+    throw new AppError("LLM_UPSTREAM", "FastCode 流式响应无内容分片");
+  }
+  return { content: acc.content, usage: toUsageInfo(model, acc.usage) };
+}
+
 /**
  * FastCode 适配器 (用户 22:31 定案): 自建中转, OpenAI 兼容 /v1 chat completions。
  * base URL / API Key / 模型名全部经 Settings 注入 (E1: 业务代码不硬编码);
@@ -93,13 +187,6 @@ export class FastCodeProvider implements LLMProviderPort {
     return resolveRoleModel(this.cfg.roleModels ?? {}, this.cfg.model, role);
   }
 
-  /**
-   * B4 流式: 传入 onProgress 时以 stream 模式请求, SSE 分片逐段拼装,
-   * 累计字符数经回调上报 (节流在编排层); usage 取流末尾分片
-   * (stream_options.include_usage, 已实测网关支持)。上游忽略 stream
-   * 返回普通 JSON 时按非流式形状兜底解析。不传 onProgress 走原
-   * 非流式路径, 行为不变。超时覆盖全程 (含读流), 与 B1 按段标定同口径。
-   */
   private async chat(
     system: string, user: string, role: DraftAgentRole, segment: LlmSegment,
     onProgress?: DraftProgress,
@@ -131,100 +218,14 @@ export class FastCodeProvider implements LLMProviderPort {
         throw new AppError("LLM_UPSTREAM", `FastCode 请求失败: ${e instanceof Error ? e.message : String(e)}`);
       }
       if (!res.ok) {
-        // 审查 F6-4: 上游响应体不拼进错误消息 — 错误对象会落 run.error、
-        // 事件与日志, 上游体可能含回显的请求内容/内部细节; 只记状态码,
-        // 响应体在此消费掉以便连接复用。
         await res.text().catch(() => "");
         throw new AppError("LLM_UPSTREAM", `FastCode 上游 HTTP ${res.status}`);
       }
       const ctype = res.headers.get("content-type") ?? "";
       if (!onProgress || !ctype.includes("text/event-stream") || !res.body) {
-        // 审查 F6-1: 读体阶段的异常 (含超时 AbortError) 与 fetch 阶段同
-        // 口径译为 LLM_UPSTREAM, 不让原始异常穿透到编排层。
-        let json: ChatCompletion | null;
-        try {
-          json = (await res.json()) as ChatCompletion | null;
-        } catch (e) {
-          throw new AppError("LLM_UPSTREAM", `FastCode 响应体读取失败: ${e instanceof Error ? e.name : String(e)}`);
-        }
-        const content = json?.choices?.[0]?.message?.content;
-        if (typeof content !== "string" || content.length === 0) {
-          throw new AppError("LLM_UPSTREAM", "FastCode 响应缺少 choices[0].message.content");
-        }
-        onProgress?.({ chars: content.length });
-        return { content, usage: toUsageInfo(model, json?.usage) };
+        return await parseNonStreamResponse(res, model, onProgress);
       }
-      // SSE 分片拼装: data 行 JSON, delta.content 增量, usage 在末尾分片
-      const reader = res.body.getReader();
-      const decoder = new TextDecoder();
-      let buf = "";
-      let content = "";
-      let usage: UpstreamUsage | null = null;
-      let sawDone = false;
-      let finishReason: string | null = null;
-      const handleLine = (line: string): void => {
-        if (!line.startsWith("data:")) return;
-        const payload = line.slice(5).trim();
-        if (payload === "") return;
-        if (payload === "[DONE]") {
-          sawDone = true;
-          return;
-        }
-        let chunk: ChatStreamChunk;
-        try {
-          chunk = JSON.parse(payload) as ChatStreamChunk;
-        } catch {
-          throw new AppError("LLM_UPSTREAM", "FastCode 流式分片不是合法 JSON");
-        }
-        // 审查 F6-2: 流内 error 分片此前被静默丢弃, 后续内容缺失被当
-        // 正常截断处理 — 见 error 分片立即以 LLM_UPSTREAM 终局 (只记
-        // 上游给出的 code/type, 不带其 message 原文, 同 F6-4 口径)。
-        if (chunk.error) {
-          throw new AppError("LLM_UPSTREAM", `FastCode 流式 error 分片 (code=${chunk.error.code ?? "?"}, type=${chunk.error.type ?? "?"})`);
-        }
-        const delta = chunk.choices?.[0]?.delta?.content;
-        if (typeof delta === "string" && delta.length > 0) {
-          content += delta;
-          onProgress({ chars: content.length });
-        }
-        const fr = chunk.choices?.[0]?.finish_reason;
-        if (typeof fr === "string" && fr.length > 0) finishReason = fr;
-        if (chunk.usage) usage = chunk.usage;
-      };
-      try {
-        for (;;) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          buf += decoder.decode(value, { stream: true });
-          let idx = buf.indexOf("\n");
-          while (idx >= 0) {
-            handleLine(buf.slice(0, idx).trim());
-            buf = buf.slice(idx + 1);
-            idx = buf.indexOf("\n");
-          }
-        }
-        if (buf.trim()) handleLine(buf.trim());
-      } catch (e) {
-        // 审查 F6-3: 读流异常先 cancel reader 释放连接再上抛, 且原始
-        // 异常 (含 AbortError) 统一译为 LLM_UPSTREAM (F6-1 同口径)。
-        await reader.cancel().catch(() => undefined);
-        if (e instanceof AppError) throw e;
-        throw new AppError("LLM_UPSTREAM", `FastCode 流式读取失败: ${e instanceof Error ? e.name : String(e)}`);
-      } finally {
-        reader.releaseLock();
-      }
-      // 审查 F6-2: 完整性校验 — 无 [DONE] 或无 finish_reason 的流按
-      // 截断处理, 不把半截内容当成功结果交给契约校验层。
-      if (!sawDone || finishReason === null) {
-        throw new AppError("LLM_UPSTREAM", `FastCode 流式响应疑似截断 (done=${sawDone}, finishReason=${finishReason ?? "null"})`);
-      }
-      if (content.length === 0) {
-        throw new AppError("LLM_UPSTREAM", "FastCode 流式响应无内容分片");
-      }
-      // usage 只在 handleLine 闭包内赋值, TS 控制流收窄为 null — 经
-      // 显式断言读回 (运行时以流末尾分片为准)。
-      const finalUsage = usage as UpstreamUsage | null;
-      return { content, usage: toUsageInfo(model, finalUsage) };
+      return await readSseStream(res, model, onProgress);
     } finally {
       clearTimeout(timer);
     }
@@ -251,9 +252,23 @@ export class FastCodeProvider implements LLMProviderPort {
     return { value: extractJson(content), usage };
   }
 
-  async draftAppPage(spec: Spec, onProgress?: DraftProgress): Promise<ProviderDraft<GeneratedFile>> {
-    const { content, usage } = await this.chat(PAGE_SYSTEM, `Spec: ${JSON.stringify(spec)}`, "alex", "build", onProgress);
-    const html = content.replace(/```(?:html)?/g, "").trim();
+  async draftAppPage(
+    spec: Spec,
+    onProgress?: DraftProgress,
+    repairContext?: { problems: string },
+  ): Promise<ProviderDraft<GeneratedFile>> {
+    // BE-P1-03: 保持 PAGE_SYSTEM 字节稳定 (B5 前缀缓存), 仅在 user 消息尾部附加修复问题清单
+    const repairSuffix = repairContext?.problems?.trim()
+      ? `\n上次生成未通过 QA 检查, 请针对性修复以下问题:\n${repairContext.problems.trim()}`
+      : "";
+    const { content, usage } = await this.chat(
+      PAGE_SYSTEM,
+      `Spec: ${JSON.stringify(spec)}${repairSuffix}`,
+      "alex",
+      "build",
+      onProgress,
+    );
+    const html = stripOuterFences(content);
     if (!html.includes("<")) throw new AppError("LLM_UPSTREAM", "上游返回的页面不是 HTML");
     return { value: { path: "web/index.html", content: html }, usage };
   }

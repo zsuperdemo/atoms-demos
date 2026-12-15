@@ -21,6 +21,7 @@ function check(name: string, cond: boolean, extra = "") {
 function walk(dir: string): string[] {
   const out: string[] = [];
   for (const e of readdirSync(dir)) {
+    if (e.startsWith(".")) continue;
     const full = path.join(dir, e);
     if (statSync(full).isDirectory()) out.push(...walk(full));
     // 路径统一为正斜杠: 下方规则按 "/src/<层>/" 与 "config/settings.ts" 字面

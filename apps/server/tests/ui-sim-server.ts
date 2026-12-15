@@ -104,6 +104,20 @@ const app = createApp({
   sandboxesRepo, sandboxes: sandboxDriver, runner, publish, preview,
 });
 
-serve({ fetch: app.fetch, hostname: settings.server.host, port: settings.server.port }, (info) => {
+const server = serve({ fetch: app.fetch, hostname: settings.server.host, port: settings.server.port }, (info) => {
   logInfo("server", `ui-sim listening on http://${info.address}:${info.port} provider=${process.env["UI_SIM_PROVIDER"] ?? "flaky"}`);
 });
+
+let shuttingDown = false;
+for (const sig of ["SIGTERM", "SIGINT"] as const) {
+  process.on(sig, () => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    runner.stopSweeper();
+    void (async () => {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+      await sandboxDriver.shutdown().catch(() => undefined);
+      await db.end().catch(() => undefined);
+    })().finally(() => process.exit(0));
+  });
+}

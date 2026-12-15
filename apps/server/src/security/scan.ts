@@ -119,15 +119,20 @@ const TOKEN_PREFIX_PATTERNS: RegExp[] = [
 ];
 
 const MAX_FINDINGS_PER_RULE_FILE = 20;
-const MAX_ENCODED_CANDIDATES_PER_FILE = 50;
+const MAX_B64_CANDIDATES_PER_FILE = 500;
+const MAX_URI_CANDIDATES_PER_FILE = 100;
 
-/** 字面量凭据规则在任意文本上的命中 (编码复扫共用同一判据, 不另立口径)。 */
+/** 字面量凭据规则与令牌前缀在任意文本上的命中 (编码复扫共用同一判据, 不另立口径)。 */
 function literalSecretHits(text: string): { rule: string; severity: ScanSeverity }[] {
   const hits: { rule: string; severity: ScanSeverity }[] = [];
   for (const rule of RULES) {
     if (rule.kind !== "literal") continue;
     rule.pattern.lastIndex = 0;
     if (rule.pattern.test(text)) hits.push({ rule: rule.id, severity: rule.severity });
+  }
+  for (const pattern of TOKEN_PREFIX_PATTERNS) {
+    pattern.lastIndex = 0;
+    if (pattern.test(text)) hits.push({ rule: "token-prefix-literal", severity: "high" });
   }
   return hits;
 }
@@ -180,27 +185,45 @@ function scanOwnSecrets(sink: Sink, f: AppFile, ctx: ScanContext): void {
   }
 }
 
-function scanEncoded(sink: Sink, f: AppFile, ctx: ScanContext): void {
+function collectEncodedCandidates(content: string): Map<string, "base64" | "uri"> {
   const candidates = new Map<string, "base64" | "uri">();
   const b64 = /[A-Za-z0-9+/_-]{24,}={0,2}/g;
   let m: RegExpExecArray | null;
-  while ((m = b64.exec(f.content)) !== null && candidates.size < MAX_ENCODED_CANDIDATES_PER_FILE) {
-    candidates.set(m[0], "base64");
+  let b64Count = 0;
+  while ((m = b64.exec(content)) !== null && b64Count < MAX_B64_CANDIDATES_PER_FILE) {
+    if (!candidates.has(m[0])) {
+      candidates.set(m[0], "base64");
+      b64Count += 1;
+    }
   }
   const uri = /[A-Za-z0-9._~%+-]{12,}/g;
-  while ((m = uri.exec(f.content)) !== null && candidates.size < MAX_ENCODED_CANDIDATES_PER_FILE) {
-    if (/%[0-9A-Fa-f]{2}/.test(m[0])) candidates.set(m[0], "uri");
-  }
-  for (const [token, encoding] of candidates) {
-    let decoded: string | null = null;
-    try {
-      decoded = encoding === "base64"
-        ? Buffer.from(token, "base64").toString("utf8")
-        : decodeURIComponent(token);
-    } catch {
-      decoded = null;
+  let uriCount = 0;
+  while ((m = uri.exec(content)) !== null && uriCount < MAX_URI_CANDIDATES_PER_FILE) {
+    if (/%[0-9A-Fa-f]{2}/.test(m[0]) && !candidates.has(m[0])) {
+      candidates.set(m[0], "uri");
+      uriCount += 1;
     }
-    if (!decoded || decoded === token) continue;
+  }
+  return candidates;
+}
+
+function decodeEncodedCandidate(token: string, encoding: "base64" | "uri"): string | null {
+  try {
+    const decoded = encoding === "base64"
+      ? Buffer.from(token, /[-_]/.test(token) ? "base64url" : "base64").toString("utf8")
+      : decodeURIComponent(token);
+    if (!decoded || decoded === token || decoded.includes("\uFFFD")) return null;
+    return decoded;
+  } catch {
+    return null;
+  }
+}
+
+function scanEncoded(sink: Sink, f: AppFile, ctx: ScanContext): void {
+  const candidates = collectEncodedCandidates(f.content);
+  for (const [token, encoding] of candidates) {
+    const decoded = decodeEncodedCandidate(token, encoding);
+    if (!decoded) continue;
     if (decoded.includes("�")) continue; // 非文本字节, 不作凭据判读
     const ownHit = (ctx.ownSecrets ?? []).some((s) => s.value.length >= 8 && decoded.includes(s.value));
     const hits = literalSecretHits(decoded);
@@ -253,7 +276,7 @@ function scanDataAccess(sink: Sink, f: AppFile, ctx: ScanContext): void {
   // 平台内部表直引: 生成应用的数据只许经平台数据 API, SQL 里直引平台
   // 表名即绕过数据面 (自家实体表在 app_ 数据区内且以 schema 限定, 不命中)
   const platformTable =
-    /\b(?:from|join|insert\s+into|update|delete\s+from)\s+(?:public\.)?["`]?(projects|sessions|users|runs|run_steps|versions|deployments|security_scans|events|files|approvals|messages)["`]?\b/gi;
+    /\b(?:from|join|insert\s+into|update|delete\s+from)\s+(?:public\.)?["`]?(projects|sessions|users|runs|run_steps|versions|deployments|security_scans|events|files|approvals|messages|artifacts|sandboxes|scan_finding_ledger|schema_migrations|audit_log|share_links|db_snapshots|templates)["`]?\b/gi;
   count = 0;
   while ((m = platformTable.exec(f.content)) !== null && count < MAX_FINDINGS_PER_RULE_FILE) {
     count += 1;

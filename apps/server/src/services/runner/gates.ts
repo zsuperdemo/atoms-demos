@@ -20,6 +20,7 @@ export async function approvalGate(
     });
     return "approved";
   }
+  await ctx.flushUsageCheckpoint?.(run.id);
   await ctx.setStatus(run, kind === "prd" ? "awaiting_prd" : "awaiting_spec");
   await ctx.emit(run.projectId, run.id, "approval.required", null, {
     approvalId: approval.id, kind, artifactId, deadlineAt: deadlineAt.toISOString(),
@@ -45,13 +46,17 @@ export function describeDestructive(changes: DestructiveChange[]): string {
  * 待确认清单落 runs.state.pendingDestructive, 前端确认面经 RunDTO 投影呈现。
  */
 export async function destructiveGate(
-  ctx: StageContext, run: RunDTO, changes: DestructiveChange[], autoApprove: boolean,
+  ctx: StageContext,
+  run: RunDTO,
+  changes: DestructiveChange[],
+  autoApprove: boolean,
+  specArtifactId: string | null = null,
 ): Promise<boolean> {
   const state = await ctx.deps.runs.getState(run.id);
   await ctx.deps.runs.updateState(run.id, { ...state, pendingDestructive: changes });
   const deadlineAt = new Date(Date.now() + ctx.settings.pipeline.approvalTimeoutMs);
   const approval = await ctx.deps.runs.createApproval({
-    runId: run.id, kind: "destructive_migration", artifactId: null, deadlineAt,
+    runId: run.id, kind: "destructive_migration", artifactId: specArtifactId, deadlineAt,
   });
   if (autoApprove) {
     await ctx.deps.runs.decideApproval(approval.id, "approve", null, true);
@@ -67,9 +72,10 @@ export async function destructiveGate(
     await ctx.emit(run.projectId, run.id, "message.created", null, { role: "system" });
     return true;
   }
+  await ctx.flushUsageCheckpoint?.(run.id);
   await ctx.setStatus(run, "awaiting_destructive");
   await ctx.emit(run.projectId, run.id, "approval.required", null, {
-    approvalId: approval.id, kind: "destructive_migration", artifactId: null,
+    approvalId: approval.id, kind: "destructive_migration", artifactId: specArtifactId,
     deadlineAt: deadlineAt.toISOString(),
   });
   await ctx.deps.runs.appendMessage({
