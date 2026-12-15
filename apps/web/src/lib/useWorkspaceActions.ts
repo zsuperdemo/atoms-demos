@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { ApprovalDTO, PublishAnywayReason, ScanFindingDTO } from "@atoms/shared";
-import { api, ApiClientError } from "./api.js";
+import { api, ApiClientError, randomUuid } from "./api.js";
 import type { useWorkspaceData } from "./useWorkspaceData.js";
 
 type WsData = ReturnType<typeof useWorkspaceData>;
@@ -56,7 +56,7 @@ function useRunLauncher(
     ws.setError(null);
     const key = `${text}::${lead ?? ""}::${autoApprove ? 1 : 0}`;
     if (runIntentRef.current?.key !== key) {
-      runIntentRef.current = { key, clientId: crypto.randomUUID() };
+      runIntentRef.current = { key, clientId: randomUuid() };
     }
     try {
       const { run } = await api.createRun(projectId, text, autoApprove, lead, runIntentRef.current.clientId);

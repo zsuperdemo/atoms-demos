@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { MeDTO, ProjectSummaryDTO } from "@atoms/shared";
-import { api, ApiClientError } from "../lib/api.js";
+import { api, ApiClientError, randomUuid } from "../lib/api.js";
 import { useTweenedNumber } from "../lib/useTweenedNumber.js";
 import { projectStatusWord, relativeTime, staggerDelayMs } from "../lib/humanize.js";
 
@@ -184,7 +184,7 @@ function useProjectStarter(
     const key = `${projectName}::${requirement}`;
     if (intentRef.current?.key !== key) {
       intentRef.current = {
-        key, projectClientId: crypto.randomUUID(), runClientId: crypto.randomUUID(), project: null,
+        key, projectClientId: randomUuid(), runClientId: randomUuid(), project: null,
       };
     }
     const intent = intentRef.current;
