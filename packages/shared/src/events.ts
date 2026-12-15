@@ -63,4 +63,10 @@ export type KnownEvent =
   | EventEnvelope<"run.completed", RunStatusData>
   | EventEnvelope<"approval.required", ApprovalRequiredData>
   | EventEnvelope<"approval.decided", ApprovalDecidedData>
-  | EventEnvelope<EventType, Record<string, unknown>>;
+  | EventEnvelope<
+      Exclude<
+        EventType,
+        "run.status" | "run.completed" | "approval.required" | "approval.decided"
+      >,
+      Record<string, unknown>
+    >;

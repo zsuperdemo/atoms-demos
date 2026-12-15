@@ -45,8 +45,9 @@ export interface MeDTO {
   /**
    * 平台当前的运行形态。demoMode = 生成走内置示例生成器 (不调用真实大模型):
    * 界面据此如实标明, 免得使用者把固定套路的产出当成模型按描述写出来的。
+   * engineLabel = 界面展示的引擎/模型标签 (UI-09 / N08 / E-04)。
    */
-  platform: { demoMode: boolean };
+  platform: { demoMode: boolean; engineLabel?: string };
 }
 
 /** 破坏性变更清单项 (G-04): 迭代增量相对基线删除字段或改变字段类型。 */
@@ -70,6 +71,8 @@ export interface RunDTO {
   destructiveChanges: DestructiveChangeDTO[] | null;
   requirement: string | null;
   slotReleased: boolean;
+  /** 本次 run 已完成或执行的步骤数 (B20 完成态摘要投影) */
+  stepCount?: number;
   error: unknown;
   createdAt: string;
   startedAt: string | null;
@@ -134,6 +137,38 @@ export interface PublishDTO {
   versionNo: number;
   url: string | null;
   publishedAt: string;
+}
+
+/** 发布前差异字段项 (B24 / E-14)。 */
+export interface PublishDiffFieldDTO {
+  name: string;
+  label: string;
+  type: string;
+}
+
+/** 发布前差异字段类型变更项 (B24 / E-14)。 */
+export interface PublishDiffChangedFieldDTO {
+  name: string;
+  label: string;
+  fromType: string;
+  toType: string;
+}
+
+/** 发布前与当前 live 版本的差异对比 (B24 / E-14)。 */
+export interface PublishDiffDTO {
+  fromVersionNo: number;
+  toVersionNo: number;
+  versionsAhead: number;
+  fromSummary: string;
+  toSummary: string;
+  fromCheck: VersionDTO["testResult"];
+  toCheck: VersionDTO["testResult"];
+  addedFields: PublishDiffFieldDTO[];
+  removedFields: PublishDiffFieldDTO[];
+  changedFields: PublishDiffChangedFieldDTO[];
+  appNameChanged: boolean;
+  primaryColorChanged: boolean;
+  pageChanged: boolean;
 }
 
 /** 安全扫描发现项 (契约镜像, entropy EG-03): 产生逻辑在 server 的
@@ -205,4 +240,6 @@ export interface ProjectDetailDTO {
   openFindings: ScanFindingDTO[];
   /** 已发布版本最近一次被拦扫描命中 critical 的待处理提示; 无则 null */
   scanAlert: { versionNo: number; criticalCount: number } | null;
+  /** 待发布版本相对当前 live 版本的差异对比 (B24 / E-14); 无差异或未发布时可省略或为 null */
+  publishDiff?: PublishDiffDTO | null;
 }

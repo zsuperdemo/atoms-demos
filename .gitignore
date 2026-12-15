@@ -5,3 +5,7 @@ dist/
 .pgdata/
 .atoms-local/
 docs/submission-video/work/
+._*
+**/._*
+.DS_Store
+**/.DS_Store
