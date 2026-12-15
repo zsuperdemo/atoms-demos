@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 const webDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const sourceDir = path.resolve(webDir, "../../docs/submission-video");
 const targetDir = path.join(webDir, "dist/media");
-const FILES = ["atoms-demo-intro.mp4", "atoms-demo-poster.png"];
+const FILES = ["atoms-demo-intro.mp4", "atoms-demo-poster.png", "atoms-demo-intro.vtt"];
 
 const available = FILES.filter((name) => existsSync(path.join(sourceDir, name)));
 if (available.length > 0) {

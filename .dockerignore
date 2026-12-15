@@ -9,6 +9,7 @@ docs/*
 docs/submission-video/*
 !docs/submission-video/atoms-demo-intro.mp4
 !docs/submission-video/atoms-demo-poster.png
+!docs/submission-video/atoms-demo-intro.vtt
 *.log
 .atoms-local
 ._*

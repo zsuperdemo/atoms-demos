@@ -9,29 +9,11 @@
 
 ## 产品演示视频（2 分 58 秒）
 
-<video
-  controls
-  playsinline
-  preload="metadata"
-  width="100%"
-  poster="docs/submission-video/atoms-demo-poster.png"
-  src="docs/submission-video/atoms-demo-intro.mp4"
->
-  <source src="docs/submission-video/atoms-demo-intro.mp4" type="video/mp4" />
-  <a href="http://106.55.197.201/video.html" title="点击在线播放 Atoms-Demo 产品介绍视频（2 分 58 秒，1080p 有声中字）">
-    <img
-      src="docs/submission-video/atoms-demo-poster.png"
-      alt="点击播放 Atoms-Demo 产品介绍视频（2 分 58 秒，1080p H.264 + AAC + 中文字幕）"
-      width="100%"
-    />
-  </a>
-</video>
+[![点击播放 Atoms-Demo 产品演示视频（2 分 58 秒，1080p 有声中字）](docs/submission-video/atoms-demo-poster.png)](https://zsuperdemo.github.io/atoms-demos/submission-video/watch.html)
 
-- **在线流式播放（支持进度拖拽与 7 段章节跳转）**：`http://106.55.197.201/video.html`
-- **仓库高清原片**：[docs/submission-video/atoms-demo-intro.mp4](./docs/submission-video/atoms-demo-intro.mp4)（1920×1080，H.264 + AAC + 内嵌中文字幕，8.7 MiB，`faststart`）
-- **分镜与旁白全文**：[docs/submission-video/README.md](./docs/submission-video/README.md)
-
-> 说明：IDE / 本地 Markdown 预览器直接内嵌播放 `<video>`；GitHub 网页端自动展示上方可点击封面卡，一键跳转在线流式播放。
+- **▶️ 在线即点即播（GitHub Pages HTTPS 流式 + 旁白中字 + 7 段章节跳转）**：**[点击立即播放演示视频（02:58）](https://zsuperdemo.github.io/atoms-demos/submission-video/watch.html)**
+- **备用播放源（云主机直连）**：[http://106.55.197.201/watch.html](http://106.55.197.201/watch.html)
+- **仓库高清原片与讲稿**：[docs/submission-video/atoms-demo-intro.mp4](./docs/submission-video/atoms-demo-intro.mp4)（1920×1080，H.264 + AAC + 内嵌中文字幕，8.7 MiB，`faststart`）｜[分镜结构与旁白全文](./docs/submission-video/README.md)
 
 ## 架构
 
