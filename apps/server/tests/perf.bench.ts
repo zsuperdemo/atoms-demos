@@ -57,108 +57,124 @@ function stats(xs: number[]): { n: number; min: number; p50: number; p95: number
   return { n: a.length, min: a[0] ?? 0, p50: q(0.5), p95: q(0.95), max: a[a.length - 1] ?? 0, mean: a.reduce((s, v) => s + v, 0) / (a.length || 1) };
 }
 
+async function initBenchDb(adminUrl: string): Promise<void> {
+  const admin = new Client({ connectionString: adminUrl });
+  await admin.connect();
+  await admin.query("create database atoms_bench");
+  await admin.end();
+  const pool0 = createPool(DB_URL);
+  await runMigrations(pool0);
+  await pool0.end();
+}
+
+async function resolveFastcodeKey(): Promise<string | undefined> {
+  if (MODE !== "fastcode") return undefined;
+  let fastcodeKey = process.env["FASTCODE_API_KEY"]?.trim();
+  if (!fastcodeKey) {
+    const envText = await readFile(path.join(REPO_ROOT, ".env"), "utf8");
+    fastcodeKey = envText.split("\n").find((l) => l.startsWith("FASTCODE_API_KEY="))?.slice("FASTCODE_API_KEY=".length).trim();
+  }
+  if (!fastcodeKey) throw new Error("FASTCODE_API_KEY not found in env or repo .env");
+  return fastcodeKey;
+}
+
+async function spawnBenchServer(fastcodeKey?: string): Promise<ReturnType<typeof spawn>> {
+  const server = spawn(process.execPath, ["--import", "tsx", "src/index.ts"], {
+    cwd: SERVER_DIR,
+    env: {
+      ...process.env,
+      DATABASE_URL: DB_URL,
+      MASTER_KEY: Buffer.alloc(32, 7).toString("base64"),
+      PORT: String(HTTP_PORT),
+      PROJECTS_DIR,
+      SANDBOX_PORT_START: "19300",
+      SANDBOX_PORT_END: "19399",
+      ...(MODE === "fastcode" ? { LLM_PROVIDER: "fastcode", FASTCODE_API_KEY: fastcodeKey } : {}),
+    },
+  });
+  server.stderr?.on("data", (d: Buffer) => process.stdout.write(`[server:err] ${d}`));
+  let healthy = false;
+  for (let i = 0; i < 60 && !healthy; i++) {
+    try { healthy = (await fetch(`${BASE}/healthz`)).ok; } catch { /* retry */ }
+    if (!healthy) await sleep(500);
+  }
+  if (!healthy) throw new Error("server not healthy");
+  return server;
+}
+
+async function benchRuns(s: Session, pg: Client) {
+  const runs: unknown[] = [];
+  let lastPid = "", lastRunId = "", previewUrl = "";
+  for (let i = 0; i < RUNS_N; i++) {
+    const proj = await api<{ data: { project: { id: string } } }>(s, "POST", "/api/projects", { clientId: crypto.randomUUID(), name: `BENCH-${MODE}-${i}` });
+    const pid = proj.json.data.project.id;
+    const rr = await api<{ data: { run: { id: string } } }>(s, "POST", `/api/projects/${pid}/runs`, { clientId: crypto.randomUUID(), requirement: "做一个待办事项应用", autoApprove: true });
+    const runId = rr.json.data.run.id;
+    const w = await waitRun(s, pid, runId, MODE === "fastcode" ? 300000 : 120000);
+    const steps = await pg.query(
+      `select step_key, kind, status, extract(epoch from (ended_at - started_at)) * 1000 as ms from run_steps where run_id = $1 order by started_at`, [runId]);
+    const ev = await pg.query(
+      `select type, extract(epoch from ts) * 1000 as ts_ms from events where run_id = $1 order by seq`, [runId]);
+    const det = await api<{ data: { preview: { url: string | null } } }>(s, "GET", `/api/projects/${pid}/detail`);
+    if (det.json.data.preview.url) previewUrl = det.json.data.preview.url;
+    lastPid = pid; lastRunId = runId;
+    runs.push({ run: i, status: w.status, wallMs: w.wallMs, steps: steps.rows, events: ev.rows });
+    console.log(`run ${i}: ${w.status} wall=${w.wallMs}ms steps=${steps.rows.map((r: { step_key: string; ms: string }) => `${r.step_key}=${Math.round(Number(r.ms))}`).join(",")}`);
+  }
+  return { runs, lastPid, lastRunId, previewUrl };
+}
+
+async function benchRestartsAndApi(s: Session, lastPid: string, lastRunId: string, previewUrl: string) {
+  const restarts: { httpMs: number; readyMs: number }[] = [];
+  for (let i = 0; i < 12; i++) {
+    const t0 = performance.now();
+    const r = await api(s, "POST", `/api/projects/${lastPid}/sandbox/restart`);
+    const httpMs = performance.now() - t0;
+    let readyMs = -1;
+    if (r.status === 200 && previewUrl) {
+      const base = `${BASE}${previewUrl}`;
+      for (let k = 0; k < 100; k++) {
+        try { const h = await fetch(base); if (h.ok) { readyMs = performance.now() - t0; break; } } catch { /* not yet */ }
+        await sleep(50);
+      }
+    }
+    restarts.push({ httpMs: Math.round(httpMs), readyMs: Math.round(readyMs) });
+  }
+  const sandboxRestarts = { samples: restarts, httpMs: stats(restarts.map((r) => r.httpMs)), readyMs: stats(restarts.filter((r) => r.readyMs >= 0).map((r) => r.readyMs)) };
+  console.log(`sandbox restart readyMs: ${JSON.stringify(sandboxRestarts)}`);
+
+  const endpoints: Record<string, string> = {
+    projectList: "/api/projects",
+    projectDetail: `/api/projects/${lastPid}/detail`,
+    runDetail: `/api/projects/${lastPid}/runs/${lastRunId}`,
+    me: "/api/me",
+  };
+  const apiStats: Record<string, unknown> = {};
+  for (const [name, p] of Object.entries(endpoints)) {
+    const xs: number[] = [];
+    for (let i = 0; i < 30; i++) { const r = await api(s, "GET", p); xs.push(r.ms); }
+    apiStats[name] = { samplesMs: xs.map((v) => Math.round(v * 10) / 10), ...stats(xs) };
+    console.log(`api ${name}: p50=${stats(xs).p50.toFixed(1)}ms p95=${stats(xs).p95.toFixed(1)}ms`);
+  }
+  return { sandboxRestarts, apiStats };
+}
+
 async function main(): Promise<void> {
   await rm(PROJECTS_DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   const cluster = await startPg({ port: PG_PORT, dataDir: DATA_DIR, logFile: tmpLog("atoms-pg-bench.log") });
   let server: ReturnType<typeof spawn> | null = null;
   const result: Record<string, unknown> = { mode: MODE, env: { node: process.version, platform: process.platform, at: new Date().toISOString() } };
   try {
-    const admin = new Client({ connectionString: cluster.adminUrl });
-    await admin.connect();
-    await admin.query("create database atoms_bench");
-    await admin.end();
-    const pool0 = createPool(DB_URL);
-    await runMigrations(pool0);
-    await pool0.end();
-
-    let fastcodeKey: string | undefined;
-    if (MODE === "fastcode") {
-      fastcodeKey = process.env["FASTCODE_API_KEY"]?.trim();
-      if (!fastcodeKey) {
-        const envText = await readFile(path.join(REPO_ROOT, ".env"), "utf8");
-        fastcodeKey = envText.split("\n").find((l) => l.startsWith("FASTCODE_API_KEY="))?.slice("FASTCODE_API_KEY=".length).trim();
-      }
-      if (!fastcodeKey) throw new Error("FASTCODE_API_KEY not found in env or repo .env");
-    }
-
-    server = spawn(process.execPath, ["--import", "tsx", "src/index.ts"], {
-      cwd: SERVER_DIR,
-      env: {
-        ...process.env,
-        DATABASE_URL: DB_URL,
-        MASTER_KEY: Buffer.alloc(32, 7).toString("base64"),
-        PORT: String(HTTP_PORT),
-        PROJECTS_DIR,
-        SANDBOX_PORT_START: "19300",
-        SANDBOX_PORT_END: "19399",
-        ...(MODE === "fastcode" ? { LLM_PROVIDER: "fastcode", FASTCODE_API_KEY: fastcodeKey } : {}),
-      },
-    });
-    server.stderr?.on("data", (d: Buffer) => process.stdout.write(`[server:err] ${d}`));
-    let healthy = false;
-    for (let i = 0; i < 60 && !healthy; i++) {
-      try { healthy = (await fetch(`${BASE}/healthz`)).ok; } catch { /* retry */ }
-      if (!healthy) await sleep(500);
-    }
-    if (!healthy) throw new Error("server not healthy");
+    await initBenchDb(cluster.adminUrl);
+    const fastcodeKey = await resolveFastcodeKey();
+    server = await spawnBenchServer(fastcodeKey);
     const s = await guest();
     const pg = new Client({ connectionString: DB_URL });
     await pg.connect();
-
-    // ---- 全链路 run 分段 (autoApprove, 无人工等待段) ----
-    const runs: unknown[] = [];
-    let lastPid = "", lastRunId = "", previewUrl = "";
-    for (let i = 0; i < RUNS_N; i++) {
-      const proj = await api<{ data: { project: { id: string } } }>(s, "POST", "/api/projects", { clientId: crypto.randomUUID(), name: `BENCH-${MODE}-${i}` });
-      const pid = proj.json.data.project.id;
-      const rr = await api<{ data: { run: { id: string } } }>(s, "POST", `/api/projects/${pid}/runs`, { clientId: crypto.randomUUID(), requirement: "做一个待办事项应用", autoApprove: true });
-      const runId = rr.json.data.run.id;
-      const w = await waitRun(s, pid, runId, MODE === "fastcode" ? 300000 : 120000);
-      const steps = await pg.query(
-        `select step_key, kind, status, extract(epoch from (ended_at - started_at)) * 1000 as ms from run_steps where run_id = $1 order by started_at`, [runId]);
-      const ev = await pg.query(
-        `select type, extract(epoch from ts) * 1000 as ts_ms from events where run_id = $1 order by seq`, [runId]);
-      const det = await api<{ data: { preview: { url: string | null } } }>(s, "GET", `/api/projects/${pid}/detail`);
-      if (det.json.data.preview.url) previewUrl = det.json.data.preview.url;
-      lastPid = pid; lastRunId = runId;
-      runs.push({ run: i, status: w.status, wallMs: w.wallMs, steps: steps.rows, events: ev.rows });
-      console.log(`run ${i}: ${w.status} wall=${w.wallMs}ms steps=${steps.rows.map((r: { step_key: string; ms: string }) => `${r.step_key}=${Math.round(Number(r.ms))}`).join(",")}`);
-    }
+    const { runs, lastPid, lastRunId, previewUrl } = await benchRuns(s, pg);
     result["runs"] = runs;
-
-    // ---- 沙箱重启 (冷启动近似面: 新子进程 + 就绪轮询) ----
-    const restarts: { httpMs: number; readyMs: number }[] = [];
-    for (let i = 0; i < 12; i++) {
-      const t0 = performance.now();
-      const r = await api(s, "POST", `/api/projects/${lastPid}/sandbox/restart`);
-      const httpMs = performance.now() - t0;
-      let readyMs = -1;
-      if (r.status === 200 && previewUrl) {
-        const base = `${BASE}${previewUrl}`;
-        for (let k = 0; k < 100; k++) {
-          try { const h = await fetch(base); if (h.ok) { readyMs = performance.now() - t0; break; } } catch { /* not yet */ }
-          await sleep(50);
-        }
-      }
-      restarts.push({ httpMs: Math.round(httpMs), readyMs: Math.round(readyMs) });
-    }
-    result["sandboxRestarts"] = { samples: restarts, httpMs: stats(restarts.map((r) => r.httpMs)), readyMs: stats(restarts.filter((r) => r.readyMs >= 0).map((r) => r.readyMs)) };
-    console.log(`sandbox restart readyMs: ${JSON.stringify(result["sandboxRestarts"])}`);
-
-    // ---- API 端点延迟 (30 采样/端点) ----
-    const endpoints: Record<string, string> = {
-      projectList: "/api/projects",
-      projectDetail: `/api/projects/${lastPid}/detail`,
-      runDetail: `/api/projects/${lastPid}/runs/${lastRunId}`,
-      me: "/api/me",
-    };
-    const apiStats: Record<string, unknown> = {};
-    for (const [name, path] of Object.entries(endpoints)) {
-      const xs: number[] = [];
-      for (let i = 0; i < 30; i++) { const r = await api(s, "GET", path); xs.push(r.ms); }
-      apiStats[name] = { samplesMs: xs.map((v) => Math.round(v * 10) / 10), ...stats(xs) };
-      console.log(`api ${name}: p50=${stats(xs).p50.toFixed(1)}ms p95=${stats(xs).p95.toFixed(1)}ms`);
-    }
+    const { sandboxRestarts, apiStats } = await benchRestartsAndApi(s, lastPid, lastRunId, previewUrl);
+    result["sandboxRestarts"] = sandboxRestarts;
     result["api"] = apiStats;
     await pg.end();
   } finally {

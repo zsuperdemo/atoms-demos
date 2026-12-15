@@ -43,34 +43,12 @@ async function createRunAuto(s: Session, pid: string, requirement: string) {
   return res;
 }
 
-async function scenarioA(s: Session, pg: Client): Promise<void> {
-  console.log("\n[scenario A] 迭代 + 回滚 + 回滚点再迭代");
-  const proj = await api<{ data: { project: { id: string } } }>(
-    s, "POST", "/api/projects", { clientId: crypto.randomUUID(), name: "P2-迭代待办" },
-  );
-  const pid = proj.json.data.project.id;
-
-  const r1 = await createRunAuto(s, pid, "做一个待办事项应用");
-  check("v1 run kind=create", r1.json.data.run.kind === "create", r1.json.data.run.kind);
-  const st1 = await waitRunStatus(s, pid, r1.json.data.run.id, ["succeeded"]);
-  check("v1 run succeeded", st1 === "succeeded", st1);
-  let d = await detail(s, pid);
-  check("v1 版本落账 (latest=1)", d.latestVersionNo === 1 && d.versions.length === 1, JSON.stringify(d.latestVersionNo));
-  check("v1 版本带对话锚点", !!d.versions[0]?.anchorMessageId);
-  const base1 = `${BASE}${d.preview.url!.replace(/\/$/, "")}`;
-
-  const post1 = await fetch(`${base1}/api/items`, {
-    method: "POST", headers: { "content-type": "application/json" },
-    body: JSON.stringify({ title: "迭代前数据", done: false }),
-  });
-  check("v1 写入一行 201", post1.status === 201, String(post1.status));
-
-  // --- 迭代 run: 加 priority 字段 ---
+async function verifyIteratePriority(s: Session, pid: string, pg: Client): Promise<void> {
   const r2 = await createRunAuto(s, pid, "在待办应用里新增一个优先级字段 priority, 类型整数, 展示名 优先级");
   check("迭代 run kind=iterate", r2.json.data.run.kind === "iterate", r2.json.data.run.kind);
   const st2 = await waitRunStatus(s, pid, r2.json.data.run.id, ["succeeded"]);
   check("迭代 run succeeded", st2 === "succeeded", st2);
-  d = await detail(s, pid);
+  const d = await detail(s, pid);
   check("迭代后版本=2", d.latestVersionNo === 2 && d.versions.length === 2, JSON.stringify(d.latestVersionNo));
   const base2 = `${BASE}${d.preview.url!.replace(/\/$/, "")}`;
 
@@ -94,17 +72,17 @@ async function scenarioA(s: Session, pg: Client): Promise<void> {
     [`app_${pid}`],
   );
   check("PG 直查 priority 列存在", col.rows.length >= 1, JSON.stringify(col.rows));
-
   const home2 = await (await fetch(base2)).text();
   check("v2 页面含 priority 输入项", home2.includes('name="priority"'));
+}
 
-  // --- 回滚到 v1 ---
+async function verifyRollbackAndExport(s: Session, pid: string): Promise<void> {
   const rb = await api<{ data: { version: { no: number; anchorMessageId: string | null } } }>(
     s, "POST", `/api/projects/${pid}/versions/1/rollback`,
   );
   check("回滚 200 且落新版本行", rb.status === 200 && rb.json.data.version.no === 3, JSON.stringify(rb.json).slice(0, 200));
   check("回滚版本带对话锚点", !!rb.json.data.version.anchorMessageId);
-  d = await detail(s, pid);
+  const d = await detail(s, pid);
   check("回滚后当前版本=3 (restore 行)", d.latestVersionNo === 3 && d.versions.length === 3, JSON.stringify(d.latestVersionNo));
   const base3 = `${BASE}${d.preview.url!.replace(/\/$/, "")}`;
   const home3 = await (await fetch(base3)).text();
@@ -112,12 +90,12 @@ async function scenarioA(s: Session, pg: Client): Promise<void> {
   const listAfterRb = (await (await fetch(`${base3}/api/items`)).json() as { data: { items: Record<string, unknown>[] } }).data;
   check("回滚后数据不动 (两行仍在)", listAfterRb.items.some((r) => r["title"] === "迭代前数据")
     && listAfterRb.items.some((r) => r["title"] === "迭代后数据"), JSON.stringify(listAfterRb.items.map((i) => i["title"])));
-
   const msgs = await api<{ data: { items: { content: string }[] } }>(s, "GET", `/api/projects/${pid}/messages`);
   check("回滚动作进对话流", msgs.json.data.items.some((m) => m.content.includes("已回滚到版本 1")),
     JSON.stringify(msgs.json.data.items.map((m) => m.content.slice(0, 20))));
+}
 
-  // --- 导出代码: 任何一版都能导, 旧版不必先回滚 (此刻运行的是 v3 = v1 的内容) ---
+async function verifyExportVersions(s: Session, pid: string): Promise<void> {
   const exportZip = (no: string, cookie = s.cookie) =>
     fetch(`${BASE}/api/projects/${pid}/versions/${no}/export`, { headers: cookie ? { cookie } : {} });
   const ex2 = await exportZip("2");
@@ -147,8 +125,32 @@ async function scenarioA(s: Session, pg: Client): Promise<void> {
   const stranger = await guest();
   const exOther = await exportZip("2", stranger.cookie);
   check("别人的会话导不出我的代码", exOther.status === 404 || exOther.status === 403, String(exOther.status));
+}
 
-  // --- 从回滚点再迭代: 基线应为 v1 (无 priority), 再次加同字段应成功成 v4 ---
+async function scenarioA(s: Session, pg: Client): Promise<void> {
+  console.log("\n[scenario A] 迭代 + 回滚 + 回滚点再迭代");
+  const proj = await api<{ data: { project: { id: string } } }>(
+    s, "POST", "/api/projects", { clientId: crypto.randomUUID(), name: "P2-迭代待办" },
+  );
+  const pid = proj.json.data.project.id;
+  const r1 = await createRunAuto(s, pid, "做一个待办事项应用");
+  check("v1 run kind=create", r1.json.data.run.kind === "create", r1.json.data.run.kind);
+  const st1 = await waitRunStatus(s, pid, r1.json.data.run.id, ["succeeded"]);
+  check("v1 run succeeded", st1 === "succeeded", st1);
+  let d = await detail(s, pid);
+  check("v1 版本落账 (latest=1)", d.latestVersionNo === 1 && d.versions.length === 1, JSON.stringify(d.latestVersionNo));
+  check("v1 版本带对话锚点", !!d.versions[0]?.anchorMessageId);
+  const base1 = `${BASE}${d.preview.url!.replace(/\/$/, "")}`;
+  const post1 = await fetch(`${base1}/api/items`, {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ title: "迭代前数据", done: false }),
+  });
+  check("v1 写入一行 201", post1.status === 201, String(post1.status));
+
+  await verifyIteratePriority(s, pid, pg);
+  await verifyRollbackAndExport(s, pid);
+  await verifyExportVersions(s, pid);
+
   const r3 = await createRunAuto(s, pid, "在待办应用里新增一个优先级字段 priority, 类型整数, 展示名 优先级");
   check("回滚后再迭代 kind=iterate", r3.json.data.run.kind === "iterate", r3.json.data.run.kind);
   const st3 = await waitRunStatus(s, pid, r3.json.data.run.id, ["succeeded"]);
@@ -157,6 +159,39 @@ async function scenarioA(s: Session, pg: Client): Promise<void> {
   check("再迭代后版本=4", d.latestVersionNo === 4, JSON.stringify(d.latestVersionNo));
   const home4 = await (await fetch(`${BASE}${d.preview.url!}`)).text();
   check("v4 页面含 priority 输入项", home4.includes('name="priority"'));
+}
+
+async function verifyResolveAndWarningsPublish(s: Session, pid: string, pg: Client, dirtyPath: string): Promise<void> {
+  await unlink(dirtyPath);
+  const pub4 = await api<{ data: { publish: { status: string; decision: string } } }>(
+    s, "POST", `/api/projects/${pid}/publish`, {},
+  );
+  check("清除后复扫发布 live/resolved", pub4.status === 200
+    && pub4.json.data.publish.status === "live" && pub4.json.data.publish.decision === "resolved",
+    JSON.stringify(pub4.json).slice(0, 200));
+  let d = await detail(s, pid);
+  check("E-08 复扫通过后待复扫清单自动销账", d.openFindings.length === 0,
+    JSON.stringify(d.openFindings));
+  d = await detail(s, pid);
+  check("发布面仍为版本 1", d.publish?.versionNo === 1, JSON.stringify(d.publish));
+
+  const warnPath = path.join(PROJECTS_DIR, pid, "app", "web", "notes-config.js");
+  await writeFile(warnPath, `const cfg = { api_key: "<REDACTED_SECRET>" };\n`);
+  const pub5 = await api<{ data: { publish: { status: string; decision: string; findings: { rule: string; severity: string }[] } } }>(
+    s, "POST", `/api/projects/${pid}/publish`, {},
+  );
+  check("仅 high 发现直接发布 live/warnings", pub5.status === 200
+    && pub5.json.data.publish.status === "live" && pub5.json.data.publish.decision === "warnings",
+    JSON.stringify(pub5.json).slice(0, 240));
+  check("warnings 发现含 high 级 secret-assignment",
+    pub5.json.data.publish.findings.some((f) => f.rule === "secret-assignment" && f.severity === "high"),
+    JSON.stringify(pub5.json.data.publish.findings));
+  const scans2 = await pg.query(
+    "select decision from security_scans where project_id = $1 order by created_at asc", [pid],
+  );
+  check("security_scans 账含 warnings",
+    scans2.rows.map((r) => (r as { decision: string }).decision).includes("warnings"));
+  await unlink(warnPath);
 }
 
 async function scenarioB(s: Session, pg: Client): Promise<void> {
@@ -175,11 +210,10 @@ async function scenarioB(s: Session, pg: Client): Promise<void> {
   check("干净项目直发 200 live/clean", pub1.status === 200
     && pub1.json.data.publish.status === "live" && pub1.json.data.publish.decision === "clean",
     JSON.stringify(pub1.json).slice(0, 200));
-  let d = await detail(s, pid);
+  const d = await detail(s, pid);
   check("detail 发布面 (version=1, url 非空)", d.publish?.versionNo === 1 && !!d.publish?.url,
     JSON.stringify(d.publish));
 
-  // 埋假密钥 (拼接构造, 避免源码明文密钥形态)
   const fakeKey = "sk-" + "deadbeefdeadbeefdeadbeef12";
   const dirtyPath = path.join(PROJECTS_DIR, pid, "app", "web", "leaked-config.js");
   await writeFile(dirtyPath, `const FASTCODE_API_KEY = "${fakeKey}";\n`, "utf8");
@@ -212,108 +246,27 @@ async function scenarioB(s: Session, pg: Client): Promise<void> {
     decisions.includes("clean") && decisions.includes("blocked") && decisions.includes("publish_anyway"),
     JSON.stringify(decisions));
 
-  // Resolve All 路径: 清除问题文件后复扫发布 → resolved
-  await unlink(dirtyPath);
-  const pub4 = await api<{ data: { publish: { status: string; decision: string } } }>(
-    s, "POST", `/api/projects/${pid}/publish`, {},
-  );
-  check("清除后复扫发布 live/resolved", pub4.status === 200
-    && pub4.json.data.publish.status === "live" && pub4.json.data.publish.decision === "resolved",
-    JSON.stringify(pub4.json).slice(0, 200));
-  d = await detail(s, pid);
-  check("E-08 复扫通过后待复扫清单自动销账", d.openFindings.length === 0,
-    JSON.stringify(d.openFindings));
-  d = await detail(s, pid);
-  check("发布面仍为版本 1", d.publish?.versionNo === 1, JSON.stringify(d.publish));
-
-  // E-07 分级门: 仅 high 发现 (密钥赋值字面量) 时不阻断, 直接发布且
-  // decision = warnings 留痕, 发现带 severity 随结果返回。
-  const warnPath = path.join(PROJECTS_DIR, pid, "app", "web", "notes-config.js");
-  await writeFile(warnPath, `const cfg = { api_key: "<REDACTED_SECRET>" };\n`);
-  const pub5 = await api<{ data: { publish: { status: string; decision: string; findings: { rule: string; severity: string }[] } } }>(
-    s, "POST", `/api/projects/${pid}/publish`, {},
-  );
-  check("仅 high 发现直接发布 live/warnings", pub5.status === 200
-    && pub5.json.data.publish.status === "live" && pub5.json.data.publish.decision === "warnings",
-    JSON.stringify(pub5.json).slice(0, 240));
-  check("warnings 发现含 high 级 secret-assignment",
-    pub5.json.data.publish.findings.some((f) => f.rule === "secret-assignment" && f.severity === "high"),
-    JSON.stringify(pub5.json.data.publish.findings));
-  const scans2 = await pg.query(
-    "select decision from security_scans where project_id = $1 order by created_at asc", [pid],
-  );
-  check("security_scans 账含 warnings",
-    scans2.rows.map((r) => (r as { decision: string }).decision).includes("warnings"));
-  await unlink(warnPath);
+  await verifyResolveAndWarningsPublish(s, pid, pg, dirtyPath);
 }
 
-async function scenarioGovernance(s: Session, pg: Client): Promise<void> {
-  console.log("\n[scenario B2] 放行治理 (E-08)");
-  const proj = await api<{ data: { project: { id: string } } }>(
-    s, "POST", "/api/projects", { clientId: crypto.randomUUID(), name: "P2-放行治理" },
-  );
-  const pid = proj.json.data.project.id;
-  const r1 = await createRunAuto(s, pid, "做一个课程表应用, 记录课程和时间");
-  const st1 = await waitRunStatus(s, pid, r1.json.data.run.id, ["succeeded"]);
-  check("治理项目 run succeeded", st1 === "succeeded", st1);
-  if (st1 !== "succeeded") return;
+type GovPubFn = (body: Record<string, unknown>) => Promise<{
+  status: number;
+  json: {
+    data: { publish: { status: string; decision: string; anywayReason: string | null; findings: { rule: string }[]; openFindings: { rule: string }[] } };
+    error?: { code?: string };
+  };
+}>;
 
-  const fakeKey = "sk-" + "cafebabecafebabecafebabe99";
-  const leakPath = path.join(PROJECTS_DIR, pid, "app", "web", "leaked.js");
-  await writeFile(leakPath, `const K = "${fakeKey}";\n`);
-
-  const pub = (body: Record<string, unknown>) =>
-    api<{ data: { publish: { status: string; decision: string; anywayReason: string | null; findings: { rule: string }[]; openFindings: { rule: string }[] } }; error?: { code?: string } }>(
-      s, "POST", `/api/projects/${pid}/publish`, body,
-    );
-
-  // 无理由放行: 服务层拒绝 (422 VALIDATION_FAILED), 不落发布
-  const noReason = await pub({ confirmAnyway: true });
-  check("E-08 无理由放行被拒 422", noReason.status === 422
-    && noReason.json.error?.code === "VALIDATION_FAILED", JSON.stringify(noReason.json).slice(0, 200));
-  // 枚举外理由: 路由形状校验拒绝
-  const badReason = await pub({ confirmAnyway: true, anywayReason: "whatever" });
-  check("E-08 枚举外理由被拒 422", badReason.status === 422, JSON.stringify(badReason.json).slice(0, 160));
-
-  // fix-later 放行: live + 清单留 open
-  const rel = await pub({ confirmAnyway: true, anywayReason: "fix-later", anywayNote: "先上线演示" });
-  check("E-08 fix-later 放行 live/publish_anyway", rel.status === 200
-    && rel.json.data.publish.status === "live" && rel.json.data.publish.decision === "publish_anyway",
-    JSON.stringify(rel.json).slice(0, 240));
-  let d = await detail(s, pid);
-  check("E-08 detail 待复扫清单含该发现", d.openFindings.some((f) => f.rule === "sk-key-literal"),
-    JSON.stringify(d.openFindings));
-  const ledgerRows = await pg.query(
-    "select state, reason, version_no from scan_finding_ledger where project_id = $1", [pid],
-  );
-  check("E-08 账本行 open/fix-later/绑版本 1", ledgerRows.rows.length >= 1
-    && (ledgerRows.rows[0] as { state: string }).state === "open"
-    && (ledgerRows.rows[0] as { reason: string }).reason === "fix-later"
-    && (ledgerRows.rows[0] as { version_no: number }).version_no === 1,
-    JSON.stringify(ledgerRows.rows));
-
-  // 问题仍在时再发布: 仍被拦, 清单保持 (发布前先呈的服务端对应面)
-  const again = await pub({});
-  check("E-08 问题未修再发布仍 blocked", again.status === 409, JSON.stringify(again.json).slice(0, 160));
-  d = await detail(s, pid);
-  check("E-08 清单在复扫未过时保持", d.openFindings.length >= 1, JSON.stringify(d.openFindings));
-
-  // 修掉问题: 复扫销账
-  await unlink(leakPath);
-  const fixed = await pub({});
-  check("E-08 修复后发布 live", fixed.status === 200 && fixed.json.data.publish.status === "live",
-    JSON.stringify(fixed.json).slice(0, 200));
-  d = await detail(s, pid);
-  check("E-08 修复后清单销账为空", d.openFindings.length === 0, JSON.stringify(d.openFindings));
-
-  // false-positive: 同一问题放行后进 baseline, 文件仍在也不再报
+async function verifyFalsePositiveAndScanAlert(
+  s: Session, pid: string, leakPath: string, fakeKey: string, pub: GovPubFn,
+): Promise<void> {
   await writeFile(leakPath, `const K = "${fakeKey}";\n`);
   const blk = await pub({});
   check("E-08 误报登记前同一问题仍被拦", blk.status === 409, JSON.stringify(blk.json).slice(0, 160));
   const fp = await pub({ confirmAnyway: true, anywayReason: "false-positive" });
   check("E-08 false-positive 放行 live", fp.status === 200 && fp.json.data.publish.status === "live",
     JSON.stringify(fp.json).slice(0, 200));
-  d = await detail(s, pid);
+  let d = await detail(s, pid);
   check("E-08 误报项不进待复扫清单", d.openFindings.length === 0, JSON.stringify(d.openFindings));
   const after = await pub({});
   check("E-08 baseline 生效: 同一问题不再报 (findings 为空)", after.status === 200
@@ -321,9 +274,6 @@ async function scenarioGovernance(s: Session, pg: Client): Promise<void> {
     JSON.stringify(after.json).slice(0, 240));
   await unlink(leakPath);
 
-  // 发布后复扫 (E-08 第 4 项): 已发布版本被新发现的 critical 命中时,
-  // detail.scanAlert 呈待处理提示 (不自动下线, 发布面保留); 该发现
-  // 经 fix-later 入待复扫清单后, alert 不再双面重复提示。
   const leak2Path = path.join(PROJECTS_DIR, pid, "app", "web", "leaked2.js");
   const fakeKey2 = "sk-" + "deedbeefdeedbeefdeedbeef42";
   await writeFile(leak2Path, `const K2 = "${fakeKey2}";\n`);
@@ -346,6 +296,58 @@ async function scenarioGovernance(s: Session, pg: Client): Promise<void> {
   check("E-08 全部修复后清单与提示双清", cleaned.status === 200
     && d.openFindings.length === 0 && d.scanAlert === null,
     JSON.stringify({ open: d.openFindings.length, alert: d.scanAlert }));
+}
+
+async function scenarioGovernance(s: Session, pg: Client): Promise<void> {
+  console.log("\n[scenario B2] 放行治理 (E-08)");
+  const proj = await api<{ data: { project: { id: string } } }>(
+    s, "POST", "/api/projects", { clientId: crypto.randomUUID(), name: "P2-放行治理" },
+  );
+  const pid = proj.json.data.project.id;
+  const r1 = await createRunAuto(s, pid, "做一个课程表应用, 记录课程和时间");
+  const st1 = await waitRunStatus(s, pid, r1.json.data.run.id, ["succeeded"]);
+  check("治理项目 run succeeded", st1 === "succeeded", st1);
+  if (st1 !== "succeeded") return;
+
+  const fakeKey = "sk-" + "cafebabecafebabecafebabe99";
+  const leakPath = path.join(PROJECTS_DIR, pid, "app", "web", "leaked.js");
+  await writeFile(leakPath, `const K = "${fakeKey}";\n`);
+  const pub: GovPubFn = (body) => api(s, "POST", `/api/projects/${pid}/publish`, body);
+
+  const noReason = await pub({ confirmAnyway: true });
+  check("E-08 无理由放行被拒 422", noReason.status === 422
+    && noReason.json.error?.code === "VALIDATION_FAILED", JSON.stringify(noReason.json).slice(0, 200));
+  const badReason = await pub({ confirmAnyway: true, anywayReason: "whatever" });
+  check("E-08 枚举外理由被拒 422", badReason.status === 422, JSON.stringify(badReason.json).slice(0, 160));
+
+  const rel = await pub({ confirmAnyway: true, anywayReason: "fix-later", anywayNote: "先上线演示" });
+  check("E-08 fix-later 放行 live/publish_anyway", rel.status === 200
+    && rel.json.data.publish.status === "live" && rel.json.data.publish.decision === "publish_anyway",
+    JSON.stringify(rel.json).slice(0, 240));
+  let d = await detail(s, pid);
+  check("E-08 detail 待复扫清单含该发现", d.openFindings.some((f) => f.rule === "sk-key-literal"),
+    JSON.stringify(d.openFindings));
+  const ledgerRows = await pg.query(
+    "select state, reason, version_no from scan_finding_ledger where project_id = $1", [pid],
+  );
+  check("E-08 账本行 open/fix-later/绑版本 1", ledgerRows.rows.length >= 1
+    && (ledgerRows.rows[0] as { state: string }).state === "open"
+    && (ledgerRows.rows[0] as { reason: string }).reason === "fix-later"
+    && (ledgerRows.rows[0] as { version_no: number }).version_no === 1,
+    JSON.stringify(ledgerRows.rows));
+
+  const again = await pub({});
+  check("E-08 问题未修再发布仍 blocked", again.status === 409, JSON.stringify(again.json).slice(0, 160));
+  d = await detail(s, pid);
+  check("E-08 清单在复扫未过时保持", d.openFindings.length >= 1, JSON.stringify(d.openFindings));
+  await unlink(leakPath);
+  const fixed = await pub({});
+  check("E-08 修复后发布 live", fixed.status === 200 && fixed.json.data.publish.status === "live",
+    JSON.stringify(fixed.json).slice(0, 200));
+  d = await detail(s, pid);
+  check("E-08 修复后清单销账为空", d.openFindings.length === 0, JSON.stringify(d.openFindings));
+
+  await verifyFalsePositiveAndScanAlert(s, pid, leakPath, fakeKey, pub);
 }
 
 interface RunDetailShape {

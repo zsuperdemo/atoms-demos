@@ -119,6 +119,87 @@ async function runSseAndUploadChecks(pid: string, cookie: string, csrf: string):
   check("F-UI-09 名单外 .exe 仍拒 422", exe.status === 422, `got ${exe.status}`);
 }
 
+async function initIntegrationDb(adminUrl: string): Promise<void> {
+  const admin = new pg.Pool({ connectionString: adminUrl });
+  try {
+    await admin.query("create database atoms_platform");
+  } finally {
+    await admin.end().catch(() => undefined);
+  }
+  console.log("postgres cluster started (pg-env route)");
+
+  process.env["DATABASE_URL"] = DB_URL;
+  const { createPool } = await import("../src/db/pool.js");
+  const { runMigrations } = await import("../src/db/migrate.js");
+  const pool = createPool(DB_URL);
+  try {
+    const applied = await runMigrations(pool);
+    check("migration applied 0001_init.sql", applied.includes("0001_init.sql"), JSON.stringify(applied));
+    const again = await runMigrations(pool);
+    check("migration idempotent (second run applies nothing)", again.length === 0);
+    const { rows } = await pool.query(
+      "select count(*)::int as n from information_schema.tables where table_schema='public'",
+    );
+    check("platform tables created (>=17)", (rows[0]?.n ?? 0) >= 17, `n=${rows[0]?.n}`);
+  } finally {
+    await pool.end().catch(() => undefined);
+  }
+}
+
+async function runAuthAndProjectChecks(): Promise<void> {
+  const ready = await fetch(`${BASE}/readyz`);
+  check("GET /readyz 200", ready.status === 200);
+
+  const guest = await fetch(`${BASE}/api/auth/guest`, { method: "POST" });
+  check("POST /api/auth/guest 201", guest.status === 201, `got ${guest.status}`);
+  const guestCookie = cookieOf(guest);
+  const guestBody = (await guest.json()) as { data: { user: { role: string }; csrfToken: string } };
+  check("guest role=guest", guestBody.data.user.role === "guest");
+  const anonCookie = guestCookie;
+  const csrf = guestBody.data.csrfToken;
+  const meGuest = await fetch(`${BASE}/api/me`, { headers: { cookie: guestCookie } });
+  check("GET /api/me (guest) 200", meGuest.status === 200);
+  const meBody = (await meGuest.json()) as { data: { platform?: { demoMode?: boolean } } };
+  check("/api/me 如实标明演示模式 (本套件用内置示例生成器)", meBody.data.platform?.demoMode === true, JSON.stringify(meBody.data.platform));
+
+  const clientId = randomUUID();
+  const noCsrf = await fetch(`${BASE}/api/projects`, {
+    method: "POST",
+    headers: { "content-type": "application/json", cookie: anonCookie },
+    body: JSON.stringify({ clientId, name: "待办应用" }),
+  });
+  check("POST /api/projects without CSRF 403", noCsrf.status === 403, `got ${noCsrf.status}`);
+
+  const create1 = await fetch(`${BASE}/api/projects`, {
+    method: "POST",
+    headers: { "content-type": "application/json", cookie: anonCookie, "x-atoms-csrf": csrf },
+    body: JSON.stringify({ clientId, name: "待办应用" }),
+  });
+  check("POST /api/projects with CSRF 201", create1.status === 201, `got ${create1.status}`);
+  const p1 = (await create1.json()) as { data: { project: { id: string } } };
+
+  const create2 = await fetch(`${BASE}/api/projects`, {
+    method: "POST",
+    headers: { "content-type": "application/json", cookie: anonCookie, "x-atoms-csrf": csrf },
+    body: JSON.stringify({ clientId, name: "待办应用" }),
+  });
+  const p2 = (await create2.json()) as { data: { project: { id: string } } };
+  check("clientId idempotent (same project id)", p1.data.project.id === p2.data.project.id);
+
+  const list = await fetch(`${BASE}/api/projects`, { headers: { cookie: anonCookie } });
+  const listBody = (await list.json()) as { data: { items: unknown[] } };
+  check("GET /api/projects lists 1 project", listBody.data.items.length === 1);
+  await runSseAndUploadChecks(p1.data.project.id, anonCookie, csrf);
+
+  const logout = await fetch(`${BASE}/api/auth/logout`, {
+    method: "POST",
+    headers: { cookie: anonCookie, "x-atoms-csrf": csrf },
+  });
+  check("POST /api/auth/logout 204", logout.status === 204, `got ${logout.status}`);
+  const meAfter = await fetch(`${BASE}/api/me`, { headers: { cookie: anonCookie } });
+  check("GET /api/me after logout 401", meAfter.status === 401, `got ${meAfter.status}`);
+}
+
 async function main() {
   HTTP_PORT = await pickFreePort(18081);
   BASE = `http://127.0.0.1:${HTTP_PORT}`;
@@ -129,34 +210,7 @@ async function main() {
   });
   let proc: ReturnType<typeof spawn> | null = null;
   try {
-    // 二进制集不含 createdb/psql, 建库走 pg 客户端连维护库执行
-    const admin = new pg.Pool({ connectionString: cluster.adminUrl });
-    try {
-      await admin.query("create database atoms_platform");
-    } finally {
-      await admin.end().catch(() => undefined);
-    }
-    console.log("postgres cluster started (pg-env route)");
-
-    // 迁移实跑 (用 server 自己的 migrate 模块)
-    process.env["DATABASE_URL"] = DB_URL;
-    const { createPool } = await import("../src/db/pool.js");
-    const { runMigrations } = await import("../src/db/migrate.js");
-    const pool = createPool(DB_URL);
-    try {
-      const applied = await runMigrations(pool);
-      check("migration applied 0001_init.sql", applied.includes("0001_init.sql"), JSON.stringify(applied));
-      const again = await runMigrations(pool);
-      check("migration idempotent (second run applies nothing)", again.length === 0);
-      const { rows } = await pool.query(
-        "select count(*)::int as n from information_schema.tables where table_schema='public'",
-      );
-      check("platform tables created (>=17)", (rows[0]?.n ?? 0) >= 17, `n=${rows[0]?.n}`);
-    } finally {
-      await pool.end().catch(() => undefined);
-    }
-
-    // 拉起 server
+    await initIntegrationDb(cluster.adminUrl);
     const masterKey = Buffer.alloc(32, 7).toString("base64");
     proc = spawn(process.execPath, ["--import", "tsx", "src/index.ts"], {
       cwd: SERVER_DIR,
@@ -173,61 +227,7 @@ async function main() {
     proc.stderr?.on("data", (d) => process.stderr.write(`[server] ${d}`));
 
     await waitHealthz(proc);
-
-    const ready = await fetch(`${BASE}/readyz`);
-    check("GET /readyz 200", ready.status === 200);
-
-    // 游客会话
-    const guest = await fetch(`${BASE}/api/auth/guest`, { method: "POST" });
-    check("POST /api/auth/guest 201", guest.status === 201, `got ${guest.status}`);
-    const guestCookie = cookieOf(guest);
-    const guestBody = (await guest.json()) as { data: { user: { role: string }; csrfToken: string } };
-    check("guest role=guest", guestBody.data.user.role === "guest");
-    const anonCookie = guestCookie;
-    const csrf = guestBody.data.csrfToken;
-    const meGuest = await fetch(`${BASE}/api/me`, { headers: { cookie: guestCookie } });
-    check("GET /api/me (guest) 200", meGuest.status === 200);
-    const meBody = (await meGuest.json()) as { data: { platform?: { demoMode?: boolean } } };
-    check("/api/me 如实标明演示模式 (本套件用内置示例生成器)", meBody.data.platform?.demoMode === true, JSON.stringify(meBody.data.platform));
-
-    // CSRF: 无令牌写项目 -> 403; 带令牌 -> 201; 同 clientId 重复 -> 同一项目
-    const clientId = randomUUID();
-    const noCsrf = await fetch(`${BASE}/api/projects`, {
-      method: "POST",
-      headers: { "content-type": "application/json", cookie: anonCookie },
-      body: JSON.stringify({ clientId, name: "待办应用" }),
-    });
-    check("POST /api/projects without CSRF 403", noCsrf.status === 403, `got ${noCsrf.status}`);
-
-    const create1 = await fetch(`${BASE}/api/projects`, {
-      method: "POST",
-      headers: { "content-type": "application/json", cookie: anonCookie, "x-atoms-csrf": csrf },
-      body: JSON.stringify({ clientId, name: "待办应用" }),
-    });
-    check("POST /api/projects with CSRF 201", create1.status === 201, `got ${create1.status}`);
-    const p1 = (await create1.json()) as { data: { project: { id: string } } };
-
-    const create2 = await fetch(`${BASE}/api/projects`, {
-      method: "POST",
-      headers: { "content-type": "application/json", cookie: anonCookie, "x-atoms-csrf": csrf },
-      body: JSON.stringify({ clientId, name: "待办应用" }),
-    });
-    const p2 = (await create2.json()) as { data: { project: { id: string } } };
-    check("clientId idempotent (same project id)", p1.data.project.id === p2.data.project.id);
-
-    const list = await fetch(`${BASE}/api/projects`, { headers: { cookie: anonCookie } });
-    const listBody = (await list.json()) as { data: { items: unknown[] } };
-    check("GET /api/projects lists 1 project", listBody.data.items.length === 1);
-    await runSseAndUploadChecks(p1.data.project.id, anonCookie, csrf);
-
-    // 登出后 /api/me -> 401 (登出本身是写操作, 需 csrf)
-    const logout = await fetch(`${BASE}/api/auth/logout`, {
-      method: "POST",
-      headers: { cookie: anonCookie, "x-atoms-csrf": csrf },
-    });
-    check("POST /api/auth/logout 204", logout.status === 204, `got ${logout.status}`);
-    const meAfter = await fetch(`${BASE}/api/me`, { headers: { cookie: anonCookie } });
-    check("GET /api/me after logout 401", meAfter.status === 401, `got ${meAfter.status}`);
+    await runAuthAndProjectChecks();
   } finally {
     proc?.kill("SIGTERM");
     await killByCommandLine(PROJECTS_DIR);

@@ -286,9 +286,7 @@ async function waitStatus(runs: FakeRuns, id: string, want: string, ms = 5000): 
   throw new Error(`waitStatus ${id} -> ${want} timeout (now ${runs.rows.get(id)?.status})`);
 }
 
-async function sectionRunnerStopAndApproval(): Promise<void> {
-  console.log("== H1 runner 状态机 ==");
-  // F1-10: PRD 重试只重试契约类错误, 上游错误原样保留类别且不重试
+async function testF110AndF12(): Promise<void> {
   {
     let calls = 0;
     const failClasses: string[] = [];
@@ -310,7 +308,6 @@ async function sectionRunnerStopAndApproval(): Promise<void> {
     check("F1-10 上游错误不被 PRD 重试吞掉 (只调用一次)", calls === 1, `calls=${calls}`);
     check("F1-10 终局保留原错误类别 LLM_UPSTREAM", out === null && failClasses[0] === "LLM_UPSTREAM", JSON.stringify(failClasses));
   }
-  // F1-2: 自动模式 building 段 stop 必须生效 (协作取消), 不产版本
   {
     const runs = new FakeRuns();
     const stub = await startAppStub("待办清单");
@@ -338,43 +335,45 @@ async function sectionRunnerStopAndApproval(): Promise<void> {
     check("F1-2 stop 后不产出版本", versionCreated === 0, `versions=${versionCreated}`);
     await stub.close();
   }
-  // F1-1: 审批续跑段 stop 不得被管线改写终态; run.completed 只发一次
-  {
-    const runs = new FakeRuns();
-    const stub = await startAppStub("待办清单");
-    let versionCreated = 0;
-    const provider = {
-      draftPrd: async () => ({ value: PRD, usage: null }),
-      draftIterationPrd: async () => ({ value: PRD, usage: null }),
-      draftSpec: async () => { await sleep(500); return { value: SPEC, usage: null }; },
-      draftAppPage: async () => ({ value: { path: "web/index.html", content: "<html>待办清单</html>" }, usage: null }),
-    };
-    const appData = {
-      latestVersion: async () => null, getVersion: async () => null,
-      createVersion: async () => { versionCreated++; return 1; },
-      setCurrentVersion: async () => undefined, setProjectStatus: async () => undefined,
-      getProjectSettings: async () => ({}), updateProjectSettings: async () => undefined,
-      applySchemaSql: async () => undefined, setVersionAnchor: async () => undefined,
-    };
-    const sandbox = await makeSandbox(stub.base);
-    const { runner, emitted } = makeRunner({ runs, provider, appData, sandbox });
-    const run = await runner.createRun("p1", { clientId: "c-f11", requirement: "做一个待办清单应用", autoApprove: false } as never);
-    await waitStatus(runs, run.id, "awaiting_prd");
-    const appr1 = runs.approvals.find((a) => a.runId === run.id && a.kind === "prd")!;
-    await runner.decide(appr1.id, "approve", null);
-    await sleep(100); // 续跑段进入 planning_spec (draftSpec 500ms)
-    await runner.stop(run.id);
-    await waitStatus(runs, run.id, "awaiting_spec", 8000).catch(() => undefined);
-    const appr2 = runs.approvals.find((a) => a.runId === run.id && a.kind === "spec");
-    if (appr2) await runner.decide(appr2.id, "approve", null);
-    await sleep(1200);
-    const completed = emitted.filter((e) => e.type === "run.completed" && e.runId === run.id).length;
-    check("F1-1 续跑段 stop 后终态为 cancelled 不被改写", runs.rows.get(run.id)?.status === "cancelled", `status=${runs.rows.get(run.id)?.status}`);
-    check("F1-1 run.completed 只发一次", completed === 1, `completed=${completed}`);
-    check("F1-1 stop 后不产出版本", versionCreated === 0, `versions=${versionCreated}`);
-    await stub.close();
-  }
-  // F1-3: 已终结 run 的遗留审批单不得再驱动状态转移
+}
+
+async function testF11ResumeStop(): Promise<void> {
+  const runs = new FakeRuns();
+  const stub = await startAppStub("待办清单");
+  let versionCreated = 0;
+  const provider = {
+    draftPrd: async () => ({ value: PRD, usage: null }),
+    draftIterationPrd: async () => ({ value: PRD, usage: null }),
+    draftSpec: async () => { await sleep(500); return { value: SPEC, usage: null }; },
+    draftAppPage: async () => ({ value: { path: "web/index.html", content: "<html>待办清单</html>" }, usage: null }),
+  };
+  const appData = {
+    latestVersion: async () => null, getVersion: async () => null,
+    createVersion: async () => { versionCreated++; return 1; },
+    setCurrentVersion: async () => undefined, setProjectStatus: async () => undefined,
+    getProjectSettings: async () => ({}), updateProjectSettings: async () => undefined,
+    applySchemaSql: async () => undefined, setVersionAnchor: async () => undefined,
+  };
+  const sandbox = await makeSandbox(stub.base);
+  const { runner, emitted } = makeRunner({ runs, provider, appData, sandbox });
+  const run = await runner.createRun("p1", { clientId: "c-f11", requirement: "做一个待办清单应用", autoApprove: false } as never);
+  await waitStatus(runs, run.id, "awaiting_prd");
+  const appr1 = runs.approvals.find((a) => a.runId === run.id && a.kind === "prd")!;
+  await runner.decide(appr1.id, "approve", null);
+  await sleep(100);
+  await runner.stop(run.id);
+  await waitStatus(runs, run.id, "awaiting_spec", 8000).catch(() => undefined);
+  const appr2 = runs.approvals.find((a) => a.runId === run.id && a.kind === "spec");
+  if (appr2) await runner.decide(appr2.id, "approve", null);
+  await sleep(1200);
+  const completed = emitted.filter((e) => e.type === "run.completed" && e.runId === run.id).length;
+  check("F1-1 续跑段 stop 后终态为 cancelled 不被改写", runs.rows.get(run.id)?.status === "cancelled", `status=${runs.rows.get(run.id)?.status}`);
+  check("F1-1 run.completed 只发一次", completed === 1, `completed=${completed}`);
+  check("F1-1 stop 后不产出版本", versionCreated === 0, `versions=${versionCreated}`);
+  await stub.close();
+}
+
+async function testF13AndF15ApprovalIntegrity(): Promise<void> {
   {
     const runs = new FakeRuns();
     let specCalls = 0;
@@ -396,7 +395,6 @@ async function sectionRunnerStopAndApproval(): Promise<void> {
     check("F1-3 run 保持 cancelled 且未启动续跑", runs.rows.get(run.id)?.status === "cancelled" && specCalls === 0,
       `status=${runs.rows.get(run.id)?.status} specCalls=${specCalls}`);
   }
-  // F1-5: 审批续跑必须用审批单绑定的工件, 不用项目最新工件
   {
     const runs = new FakeRuns();
     const seenTitles: string[] = [];
@@ -409,7 +407,6 @@ async function sectionRunnerStopAndApproval(): Promise<void> {
     const { runner } = makeRunner({ runs, provider });
     const run = await runner.createRun("p1", { clientId: "c-f15", requirement: "做一个待办清单应用", autoApprove: false } as never);
     await waitStatus(runs, run.id, "awaiting_prd");
-    // 模拟名额释放后另一 run 在同项目产出新 PRD (成为 latest)
     const otherPrd = { ...PRD, title: "记账本" };
     await runs.createArtifact({ projectId: "p1", runId: "run-other", kind: "prd", content: otherPrd });
     runs.rows.get(run.id)!.slotReleased = true;
@@ -420,8 +417,14 @@ async function sectionRunnerStopAndApproval(): Promise<void> {
   }
 }
 
-async function sectionRunnerConcurrencyAndRecovery(): Promise<void> {
-  // F1-6: 并发 answer 只许一条管线
+async function sectionRunnerStopAndApproval(): Promise<void> {
+  console.log("== H1 runner 状态机 ==");
+  await testF110AndF12();
+  await testF11ResumeStop();
+  await testF13AndF15ApprovalIntegrity();
+}
+
+async function testF16AndF17ConcurrencyAndBaseline(): Promise<void> {
   {
     const runs = new FakeRuns();
     let prdCalls = 0;
@@ -440,7 +443,6 @@ async function sectionRunnerConcurrencyAndRecovery(): Promise<void> {
     check("F1-6 并发 answer 只有一个被接受", rejected === 1, `results=${JSON.stringify(results.map((r) => r.status))}`);
     check("F1-6 PRD 只生成一次 (无双管线)", prdCalls === 1, `prdCalls=${prdCalls}`);
   }
-  // F1-7: 迭代 run 续跑时基线缺失必须与 execute 同口径终局, 不静默全新生成
   {
     const runs = new FakeRuns();
     let prdCalls = 0;
@@ -469,7 +471,9 @@ async function sectionRunnerConcurrencyAndRecovery(): Promise<void> {
     check("F1-7 基线缺失的迭代 run 续跑落 failed 而非静默全新生成",
       row.status === "failed" && prdCalls === 0, `status=${row.status} prdCalls=${prdCalls}`);
   }
-  // F1-8: reject 路径必须 flushUsage (用量落账 + 内存表清理的消费面 = state.usage 写入)
+}
+
+async function testF18F14AndRecovery(): Promise<void> {
   {
     const runs = new FakeRuns();
     const { runner } = makeRunner({ runs });
@@ -480,7 +484,6 @@ async function sectionRunnerConcurrencyAndRecovery(): Promise<void> {
     check("F1-8 reject 后用量已落账 (state.usage 写入)", runs.usageWrites.length >= 1, `writes=${runs.usageWrites.length}`);
     check("F1-8 reject 后 run 为 cancelled", runs.rows.get(run.id)?.status === "cancelled");
   }
-  // F1-4: 交付成功后的收尾异常不得把 succeeded 改写为 failed (服务层守卫)
   {
     const runs = new FakeRuns();
     const stub = await startAppStub("待办清单");
@@ -498,7 +501,6 @@ async function sectionRunnerConcurrencyAndRecovery(): Promise<void> {
       `status=${runs.rows.get(run.id)?.status}`);
     await stub.close();
   }
-  // F1-13a: 启动回收 — 执行态 run 置 failed, queued 重新拉起, 停泊态与 answering 不动
   {
     const runs = new FakeRuns();
     runs.seed({ id: "r-build", status: "building" });
@@ -515,6 +517,11 @@ async function sectionRunnerConcurrencyAndRecovery(): Promise<void> {
     check("F1-13a 停泊态与 answering 不被回收",
       runs.rows.get("r-wait")?.status === "awaiting_prd" && runs.rows.get("r-ans")?.status === "answering");
   }
+}
+
+async function sectionRunnerConcurrencyAndRecovery(): Promise<void> {
+  await testF16AndF17ConcurrencyAndBaseline();
+  await testF18F14AndRecovery();
 }
 
 async function sectionRunner(): Promise<void> {
@@ -549,8 +556,7 @@ class FakeSandboxes {
   }
 }
 
-async function sectionSandboxGit(): Promise<void> {
-  console.log("== H3 沙箱与 git ==");
+async function testSandboxDriverSafety(): Promise<void> {
   const settings = loadSettings({
     DATABASE_URL: "postgres://x", MASTER_KEY: Buffer.alloc(32, 7).toString("base64"),
     PROJECTS_DIR: await mkdtemp(path.join(tmpdir(), "atoms-review-projects-")),
@@ -559,8 +565,6 @@ async function sectionSandboxGit(): Promise<void> {
   const repo = new FakeSandboxes();
   const driver = new SubprocessSandboxDriver(settings, repo as never);
   const opts = { appToken: "tok", platformInternalUrl: "http://127.0.0.1:9" };
-
-  // F3-10: writeAppFiles 路径穿越必须被拒
   {
     let threw: unknown = null;
     try {
@@ -571,15 +575,11 @@ async function sectionSandboxGit(): Promise<void> {
     const okDir = await driver.writeAppFiles("px", [{ path: "web/index.html", content: "<html/>" }]);
     check("F3-10 正常路径可写", okDir.endsWith(path.join("px", "app")));
   }
-
-  // F3-2: 冷启账本登记失败时进程必须被杀, 不留失账活进程
   {
     await driver.writeAppFiles("p-f32", [{ path: "web/index.html", content: "<html/>" }]);
     repo.failReadyUpsert = true;
     let threw = false;
-    try {
-      await driver.start("p-f32", opts);
-    } catch { threw = true; }
+    try { await driver.start("p-f32", opts); } catch { threw = true; }
     repo.failReadyUpsert = false;
     check("F3-2 账本登记失败时 start 抛错", threw);
     let serving = true;
@@ -588,8 +588,6 @@ async function sectionSandboxGit(): Promise<void> {
     } catch { serving = false; }
     check("F3-2 登记失败后无失账进程在端口上服务", !serving);
   }
-
-  // F3-3/F3-7: 并发 start 串行化收敛; 进程被外部杀死后账本回写 error
   {
     await driver.writeAppFiles("p-f37", [{ path: "web/index.html", content: "<html/>" }]);
     const [a, b] = await Promise.all([driver.start("p-f37", opts), driver.start("p-f37", opts)]);
@@ -602,8 +600,9 @@ async function sectionSandboxGit(): Promise<void> {
       `status=${repo.rows.get("p-f37")?.status}`);
     await driver.stop("p-f37").catch(() => undefined);
   }
+}
 
-  // F3-14: checkout 回滚删除目标版本不存在的新增文件
+async function testGitRollbackAndLockRecovery(): Promise<void> {
   {
     const wd = await mkdtemp(path.join(tmpdir(), "atoms-review-git-"));
     await mkdir(path.join(wd, "app"), { recursive: true });
@@ -618,8 +617,6 @@ async function sectionSandboxGit(): Promise<void> {
     check("F3-14 回滚后原文件内容为目标版本", (await readFile(path.join(wd, "app", "a.txt"), "utf8")) === "v1");
     await rm(wd, { recursive: true, force: true });
   }
-
-  // F3-13: workdir 位于上级仓库内时必须自建独立仓库
   {
     const parent = await mkdtemp(path.join(tmpdir(), "atoms-review-parent-"));
     await execFileP("git", ["-C", parent, "init", "-q"]);
@@ -635,8 +632,6 @@ async function sectionSandboxGit(): Promise<void> {
       top.stdout.trim());
     await rm(parent, { recursive: true, force: true });
   }
-
-  // F3-16/F3-15: sandbox.log 不入版本; 无变更不产新提交; 陈旧 index.lock 被清
   {
     const wd = await mkdtemp(path.join(tmpdir(), "atoms-review-git2-"));
     await mkdir(path.join(wd, "app"), { recursive: true });
@@ -657,6 +652,12 @@ async function sectionSandboxGit(): Promise<void> {
     check("F3-15 陈旧 index.lock 清理后可提交", sha3 !== sha1);
     await rm(wd, { recursive: true, force: true });
   }
+}
+
+async function sectionSandboxGit(): Promise<void> {
+  console.log("== H3 沙箱与 git ==");
+  await testSandboxDriverSafety();
+  await testGitRollbackAndLockRecovery();
 }
 
 // ---------- H2 事件总线与 QA 探针 ----------
@@ -718,6 +719,127 @@ async function sectionBusProbes(): Promise<void> {
 }
 
 // ---------- H4 数据面 (真实 PG, 集群启停经 pg-env 单点) ----------
+async function testPgRunsAndProjects(
+  db: ReturnType<typeof createPool>, ownerId: string, projects: ProjectsRepo, runs: RunsRepo,
+): Promise<void> {
+  const mkProject = async (id: string, clientId: string) => projects.create({
+    id, ownerId, name: id, templateId: null, clientId,
+    dbRole: `role_${id}`, dbPasswordEnc: Buffer.from("x"),
+  });
+  await mkProject("revp0001", randomUUID());
+  {
+    const run = await runs.create({ projectId: "revp0001", kind: "create", requirement: "r", clientId: randomUUID(), budgetCny: 1 });
+    await runs.setStatus(run.id, "succeeded");
+    await runs.setStatus(run.id, "failed");
+    const after = await runs.get(run.id);
+    check("DB setStatus 终态吸收: succeeded 不被改写", after?.status === "succeeded", `status=${after?.status}`);
+  }
+  {
+    const run = await runs.create({ projectId: "revp0001", kind: "create", requirement: "r", clientId: randomUUID(), budgetCny: 1 });
+    for (let i = 0; i < 205; i++) {
+      await runs.appendMessage({ projectId: "revp0001", runId: run.id, role: "user", agent: null, content: `m-${i}` });
+    }
+    const msgs = await runs.listMessages("revp0001");
+    check("F2-3 listMessages 上限 200 且含最新消息",
+      msgs.length === 200 && msgs[msgs.length - 1]?.content === "m-204" && msgs[0]?.content === "m-5",
+      `len=${msgs.length} first=${msgs[0]?.content} last=${msgs[msgs.length - 1]?.content}`);
+    await runs.setStatus(run.id, "cancelled");
+  }
+  {
+    const cid = randomUUID();
+    const p1 = await mkProject("revp0002", cid);
+    const p2 = await projects.create({
+      id: "revp0003", ownerId, name: "dup", templateId: null, clientId: cid,
+      dbRole: "role_revp0003", dbPasswordEnc: Buffer.from("x"),
+    }).catch((e: unknown) => e);
+    check("F2-4 重复 clientId 创建返回既有项目而非 23505",
+      !(p2 instanceof Error) && (p2 as { id: string }).id === p1.id,
+      p2 instanceof Error ? String(p2) : `id=${(p2 as { id: string }).id}`);
+  }
+  {
+    await mkProject("revp0005", randomUUID());
+    await mkProject("revp0006", randomUUID());
+    const ins = (pid: string, status: string, released: boolean) => db.query(
+      `insert into runs (project_id, kind, status, requirement, client_id, budget_cny, slot_released)
+       values ($1, 'create', $2, 'r', gen_random_uuid(), 1, $3)`, [pid, status, released]);
+    await ins("revp0005", "building", false);
+    await ins("revp0005", "awaiting_prd", true);
+    await ins("revp0006", "building", false);
+    await db.query("update projects set deleted_at = now() where id = 'revp0006'");
+    const n = await projects.countActiveRuns(ownerId);
+    check("F2-5 活跃计数只计未释放、未删项目的非终态 run (期望 1)", n === 1, `n=${n}`);
+  }
+}
+
+async function testPgVersionsCoerceAndEvents(
+  db: ReturnType<typeof createPool>, appData: AppDataRepo, events: EventsRepo,
+): Promise<void> {
+  {
+    const nos = await Promise.all([1, 2, 3, 4, 5].map((i) => appData.createVersion({
+      projectId: "revp0001", commitSha: `sha${i}`, migrationNo: 1, runId: null,
+      summary: `v${i}`, branch: null, testResult: null, previewUrl: null,
+    })));
+    check("F2-7 并发 createVersion 号互不相同", new Set(nos).size === 5, JSON.stringify(nos));
+  }
+  {
+    await appData.publishVersion("revp0001", 1, "http://x/1");
+    await appData.publishVersion("revp0001", 2, "http://x/2");
+    const live = await appData.latestLiveDeployment("revp0001");
+    const { rows } = await db.query<{ n: string }>(
+      "select count(*)::text as n from deployments where project_id = 'revp0001' and status = 'live'");
+    check("F2-2 发布后 live 恒为一条且为最新版", live?.versionNo === 2 && rows[0]?.n === "1",
+      `live=${live?.versionNo} count=${rows[0]?.n}`);
+  }
+  {
+    const specAll = specSchema.parse({
+      version: 1,
+      core: {
+        appName: "全字段", entity: {
+          name: "item", label: "条目", table: "items", fields: [
+            { name: "title", label: "标题", type: "text", required: true },
+            { name: "count", label: "数量", type: "integer", required: false },
+            { name: "done", label: "完成", type: "boolean", required: false },
+            { name: "day", label: "日期", type: "date", required: false },
+          ],
+        },
+        endpoints: [{ method: "GET", path: "/api/items", purpose: "列表" }],
+        pages: [{ path: "/", purpose: "主页" }],
+        design: { primaryColor: "#333333", density: "comfortable" },
+      },
+      filePlan: [{ path: "web/index.html", generator: "alex", dependency: "narrow", purpose: "页面" }],
+      deps: { packages: [] },
+    });
+    await appData.applySchemaSql(runCodegen("revp0001", specAll).schemaSql);
+    const entity = specAll.core.entity;
+    const row = await appData.insertRow("revp0001", entity, { title: "原始", count: 1, done: false, day: "2026-01-01" });
+    const updated = await appData.updateRow("revp0001", entity, Number(row["id"]), { count: 9 });
+    check("F2-1 部分更新不冲掉未提交字段",
+      updated?.["title"] === "原始" && Number(updated?.["count"]) === 9 && updated?.["day"] !== null,
+      JSON.stringify(updated));
+    const blank = await appData.insertRow("revp0001", entity, { title: "空白", count: " " });
+    check("F2-9 integer 空白串归一为 null 而非 0", blank["count"] === null, JSON.stringify(blank["count"]));
+    const rejects: [string, Record<string, unknown>][] = [
+      ["integer 超 int4", { title: "x", count: 2_147_483_648 }],
+      ["boolean 非法值", { title: "x", done: "yes" }],
+      ["date 非真实日期", { title: "x", day: "2026-02-30" }],
+    ];
+    for (const [name, data] of rejects) {
+      let code: string | null = null;
+      try { await appData.insertRow("revp0001", entity, data); } catch (e) { code = e instanceof AppError ? e.code : "OTHER"; }
+      check(`F2-9 coerce 拒绝 ${name}`, code === "VALIDATION_FAILED", `code=${code}`);
+    }
+    const nul = await appData.insertRow("revp0001", entity, { title: "a\0b" });
+    check("F2-9 text 中 NUL 被剥除而非触发 PG 拒绝", nul["title"] === "ab", JSON.stringify(nul["title"]));
+  }
+  {
+    let code: string | null = null;
+    try {
+      await events.append({ projectId: "nope0000", runId: null, type: "run.status", agent: null, data: {} });
+    } catch (e) { code = e instanceof AppError ? e.code : `OTHER:${(e as Error).constructor.name}`; }
+    check("F2-10 不存在项目的事件落账为 NOT_FOUND", code === "NOT_FOUND", `code=${code}`);
+  }
+}
+
 async function sectionDataPg(): Promise<void> {
   console.log("== H4 数据面 (真实 PG) ==");
   const PG_PORT = 55451;
@@ -727,13 +849,8 @@ async function sectionDataPg(): Promise<void> {
   try {
     const admin = new pg.Client({ connectionString: cluster.adminUrl });
     await admin.connect();
-    try {
-      await admin.query("create database atoms_review");
-    } finally {
-      await admin.end().catch(() => undefined);
-    }
+    try { await admin.query("create database atoms_review"); } finally { await admin.end().catch(() => undefined); }
     db = createPool(`postgres://postgres@127.0.0.1:${PG_PORT}/atoms_review`);
-    // F2-8: 并发迁移不互撞 (advisory lock 串行化), 两路都正常完成
     const [a1, a2] = await Promise.all([runMigrations(db), runMigrations(db)]);
     check("F2-8 并发迁移串行完成且只应用一次", a1.length + a2.length === a1.length || a2.length === 0 || a1.length === 0,
       `a1=${a1.length} a2=${a2.length}`);
@@ -742,139 +859,8 @@ async function sectionDataPg(): Promise<void> {
     const { rows: urows } = await db.query<{ id: string }>(
       "insert into users (name, role) values ('review', 'user') returning id");
     const ownerId = urows[0]!.id;
-    const projects = new ProjectsRepo(db);
-    const runs = new RunsRepo(db);
-    const appData = new AppDataRepo(db);
-    const events = new EventsRepo(db);
-    const mkProject = async (id: string, clientId: string) => projects.create({
-      id, ownerId, name: id, templateId: null, clientId,
-      dbRole: `role_${id}`, dbPasswordEnc: Buffer.from("x"),
-    });
-    await mkProject("revp0001", randomUUID());
-
-    // 终态吸收 (F1-1 的 DB 面): succeeded 后再写 failed 不生效
-    {
-      const run = await runs.create({ projectId: "revp0001", kind: "create", requirement: "r", clientId: randomUUID(), budgetCny: 1 });
-      await runs.setStatus(run.id, "succeeded");
-      await runs.setStatus(run.id, "failed");
-      const after = await runs.get(run.id);
-      check("DB setStatus 终态吸收: succeeded 不被改写", after?.status === "succeeded", `status=${after?.status}`);
-    }
-    // F2-3: listMessages 返回最新 200 条
-    {
-      const run = await runs.create({ projectId: "revp0001", kind: "create", requirement: "r", clientId: randomUUID(), budgetCny: 1 });
-      for (let i = 0; i < 205; i++) {
-        await runs.appendMessage({ projectId: "revp0001", runId: run.id, role: "user", agent: null, content: `m-${i}` });
-      }
-      const msgs = await runs.listMessages("revp0001");
-      check("F2-3 listMessages 上限 200 且含最新消息",
-        msgs.length === 200 && msgs[msgs.length - 1]?.content === "m-204" && msgs[0]?.content === "m-5",
-        `len=${msgs.length} first=${msgs[0]?.content} last=${msgs[msgs.length - 1]?.content}`);
-      await runs.setStatus(run.id, "cancelled"); // 收尾: 不给后续计数断言留活跃 run
-    }
-    // F2-4: 同 clientId 并发/重复创建回读既有项目
-    {
-      const cid = randomUUID();
-      const p1 = await mkProject("revp0002", cid);
-      const p2 = await projects.create({
-        id: "revp0003", ownerId, name: "dup", templateId: null, clientId: cid,
-        dbRole: "role_revp0003", dbPasswordEnc: Buffer.from("x"),
-      }).catch((e: unknown) => e);
-      check("F2-4 重复 clientId 创建返回既有项目而非 23505",
-        !(p2 instanceof Error) && (p2 as { id: string }).id === p1.id,
-        p2 instanceof Error ? String(p2) : `id=${(p2 as { id: string }).id}`);
-    }
-    // F2-5: countActiveRuns 排除 slot_released 与软删项目 (直插行绕开
-    // runs.create 的单活跃守卫, 只验计数口径本身)
-    {
-      await mkProject("revp0005", randomUUID());
-      await mkProject("revp0006", randomUUID());
-      const ins = (pid: string, status: string, released: boolean) => db!.query(
-        `insert into runs (project_id, kind, status, requirement, client_id, budget_cny, slot_released)
-         values ($1, 'create', $2, 'r', gen_random_uuid(), 1, $3)`, [pid, status, released]);
-      await ins("revp0005", "building", false);
-      await ins("revp0005", "awaiting_prd", true);
-      await ins("revp0006", "building", false);
-      await db.query("update projects set deleted_at = now() where id = 'revp0006'");
-      const n = await projects.countActiveRuns(ownerId);
-      check("F2-5 活跃计数只计未释放、未删项目的非终态 run (期望 1)",
-        n === 1, `n=${n}`);
-    }
-    // F2-7: createVersion 并发不撞号
-    {
-      const nos = await Promise.all([1, 2, 3, 4, 5].map((i) => appData.createVersion({
-        projectId: "revp0001", commitSha: `sha${i}`, migrationNo: 1, runId: null,
-        summary: `v${i}`, branch: null, testResult: null, previewUrl: null,
-      })));
-      check("F2-7 并发 createVersion 号互不相同", new Set(nos).size === 5, JSON.stringify(nos));
-    }
-    // F2-2: publishVersion 后恒只有一个 live
-    {
-      await appData.publishVersion("revp0001", 1, "http://x/1");
-      await appData.publishVersion("revp0001", 2, "http://x/2");
-      const live = await appData.latestLiveDeployment("revp0001");
-      const { rows } = await db.query<{ n: string }>(
-        "select count(*)::text as n from deployments where project_id = 'revp0001' and status = 'live'");
-      check("F2-2 发布后 live 恒为一条且为最新版", live?.versionNo === 2 && rows[0]?.n === "1",
-        `live=${live?.versionNo} count=${rows[0]?.n}`);
-    }
-    // F2-1/F2-9: 实体行部分更新与 coerce 边界
-    {
-      const specAll = specSchema.parse({
-        version: 1,
-        core: {
-          appName: "全字段", entity: {
-            name: "item", label: "条目", table: "items", fields: [
-              { name: "title", label: "标题", type: "text", required: true },
-              { name: "count", label: "数量", type: "integer", required: false },
-              { name: "done", label: "完成", type: "boolean", required: false },
-              { name: "day", label: "日期", type: "date", required: false },
-            ],
-          },
-          endpoints: [{ method: "GET", path: "/api/items", purpose: "列表" }],
-          pages: [{ path: "/", purpose: "主页" }],
-          design: { primaryColor: "#333333", density: "comfortable" },
-        },
-        filePlan: [{ path: "web/index.html", generator: "alex", dependency: "narrow", purpose: "页面" }],
-        deps: { packages: [] },
-      });
-      await appData.applySchemaSql(runCodegen("revp0001", specAll).schemaSql);
-      const entity = specAll.core.entity;
-      const row = await appData.insertRow("revp0001", entity, { title: "原始", count: 1, done: false, day: "2026-01-01" });
-      const updated = await appData.updateRow("revp0001", entity, Number(row["id"]), { count: 9 });
-      check("F2-1 部分更新不冲掉未提交字段",
-        updated?.["title"] === "原始" && Number(updated?.["count"]) === 9 && updated?.["day"] !== null,
-        JSON.stringify(updated));
-      // 空白串对可选数值字段按「未填」归一为 null, 不许静默变 0 (F2-9 原缺陷形态)
-      const blank = await appData.insertRow("revp0001", entity, { title: "空白", count: " " });
-      check("F2-9 integer 空白串归一为 null 而非 0", blank["count"] === null, JSON.stringify(blank["count"]));
-      const rejects: [string, Record<string, unknown>][] = [
-        ["integer 超 int4", { title: "x", count: 2_147_483_648 }],
-        ["boolean 非法值", { title: "x", done: "yes" }],
-        ["date 非真实日期", { title: "x", day: "2026-02-30" }],
-      ];
-      for (const [name, data] of rejects) {
-        let code: string | null = null;
-        try {
-          await appData.insertRow("revp0001", entity, data);
-        } catch (e) {
-          code = e instanceof AppError ? e.code : "OTHER";
-        }
-        check(`F2-9 coerce 拒绝 ${name}`, code === "VALIDATION_FAILED", `code=${code}`);
-      }
-      const nul = await appData.insertRow("revp0001", entity, { title: "a\0b" });
-      check("F2-9 text 中 NUL 被剥除而非触发 PG 拒绝", nul["title"] === "ab", JSON.stringify(nul["title"]));
-    }
-    // F2-10: 项目不存在时 events.append 落 NOT_FOUND
-    {
-      let code: string | null = null;
-      try {
-        await events.append({ projectId: "nope0000", runId: null, type: "run.status", agent: null, data: {} });
-      } catch (e) {
-        code = e instanceof AppError ? e.code : `OTHER:${(e as Error).constructor.name}`;
-      }
-      check("F2-10 不存在项目的事件落账为 NOT_FOUND", code === "NOT_FOUND", `code=${code}`);
-    }
+    await testPgRunsAndProjects(db, ownerId, new ProjectsRepo(db), new RunsRepo(db));
+    await testPgVersionsCoerceAndEvents(db, new AppDataRepo(db), new EventsRepo(db));
   } finally {
     await db?.end().catch(() => undefined);
     await cluster.stop().catch(() => undefined);
@@ -882,11 +868,8 @@ async function sectionDataPg(): Promise<void> {
   }
 }
 
-// ---------- H5 安全扫描与发布门 ----------
-async function sectionScanPublish(): Promise<void> {
-  console.log("== H5 扫描与发布 ==");
+async function testScanPatternsAndSnippet(): Promise<void> {
   const SK = "sk-" + "3e623abc123def456ghi789jkl0";
-  // F6-5/F4-4: 首个匹配是占位时, 后续真密钥不得被豁免
   {
     const findings = scanAppFiles([{
       path: "a.js",
@@ -895,7 +878,6 @@ async function sectionScanPublish(): Promise<void> {
     check("F6-5 占位在前后真密钥仍被检出 (遍历全部匹配)",
       findings.some((f) => f.rule === "sk-key-literal"), JSON.stringify(findings.map((f) => f.rule)));
   }
-  // F6-5: 键名含 test 字样不得豁免真密钥 (占位只对值部分判定)
   {
     const findings = scanAppFiles([{
       path: "b.js",
@@ -904,7 +886,6 @@ async function sectionScanPublish(): Promise<void> {
     check("F6-5 键名含 test 不豁免真口令赋值",
       findings.some((f) => f.rule === "secret-assignment"), JSON.stringify(findings));
   }
-  // F6-6: 带引号键名 / 反引号值 / TS 标注 / Bearer / 连接串口令
   {
     const findings = scanAppFiles([
       { path: "c.json", content: JSON.stringify({ "api_key": "Zx9Qw8Er7Ty6Ui5Op4As3D" }) },
@@ -918,83 +899,79 @@ async function sectionScanPublish(): Promise<void> {
     check("F6-6 Bearer 字面量命中", rules.has("bearer-literal"), JSON.stringify(findings.map((f) => f.rule)));
     check("F6-6 连接串口令命中", rules.has("connection-string-password"), JSON.stringify(findings.map((f) => f.rule)));
   }
-  // F6-7: snippet 脱敏 — 任何发现的 snippet 不得含密钥本体
   {
     const findings = scanAppFiles([{ path: "g.js", content: `const k = "${SK}";` }]);
     check("F6-7 snippet 不含密钥本体",
       findings.length > 0 && findings.every((f) => !f.snippet.includes(SK.slice(4))),
       JSON.stringify(findings));
   }
-  // F4-2/F4-3: 发布只许最新版; 取证不完整 fail-closed
-  {
-    const wd = await mkdtemp(path.join(tmpdir(), "atoms-review-pub-"));
-    const appDir = path.join(wd, "app");
-    await mkdir(appDir, { recursive: true });
-    await writeFile(path.join(appDir, "index.js"), "console.log('ok')", "utf8");
-    const versions = [
-      { no: 1, summary: "v1", branch: null, testResult: null, previewUrl: "http://x/1", commitSha: "s1", runId: null, anchorMessageId: null, createdAt: "" },
-      { no: 2, summary: "v2", branch: null, testResult: null, previewUrl: "http://x/2", commitSha: "s2", runId: null, anchorMessageId: null, createdAt: "" },
-    ];
-    const scans: unknown[] = [];
-    const published: number[] = [];
-    const appData = {
-      latestVersion: async () => versions[1],
-      getVersion: async (_p: string, no: number) => versions.find((v) => v.no === no) ?? null,
-      recordSecurityScan: async (input: unknown) => { scans.push(input); return "scan-1"; },
-      listSecurityScans: async () => [],
-      latestLiveDeployment: async () => null,
-      listFindingLedger: async () => [],
-      upsertFindingLedger: async () => undefined,
-      deleteFindingLedger: async () => undefined,
-      publishVersion: async (_p: string, no: number) => { published.push(no); },
-    };
-    const pub = new PublishService({
-      appData: appData as never,
-      events: { append: async () => ({}) } as never,
-      bus: { publish: () => undefined } as never,
-      sandbox: { workdirFor: () => wd } as never,
-      settings: { scan: { entropyThreshold: 4.5 }, storage: { masterKey: Buffer.alloc(32, 3) } } as never,
-      ownSecrets: async () => [],
-    });
-    let code: string | null = null;
-    try {
-      await pub.publish("proj", { versionNo: 1 });
-    } catch (e) {
-      code = e instanceof AppError ? e.code : "OTHER";
-    }
-    check("F4-2 发布旧版本被拒 (CONFLICT_VERSION)", code === "CONFLICT_VERSION", `code=${code}`);
-    const ok = await pub.publish("proj", { versionNo: 2 });
-    check("F4-2 发布最新版成功", ok.status === "live" && published.join() === "2", JSON.stringify(ok));
-    // 取证不完整: 放一个超限大文件, confirmAnyway 也不得放行
-    await writeFile(path.join(appDir, "big.js"), "x".repeat(600 * 1024), "utf8");
-    const blocked = await pub.publish("proj", { confirmAnyway: true });
-    check("F4-3 取证不完整时 confirmAnyway 仍拦截",
-      blocked.status === "blocked" && blocked.findings.some((f) => f.rule === "scan-incomplete"),
-      JSON.stringify(blocked.findings.map((f) => f.rule)));
-    // A-06 (全链路梳理): 符号链接不得静默跳过 — 显式记 scan-incomplete
-    await rm(path.join(appDir, "big.js"), { force: true });
-    const target = path.join(wd, "target.txt");
-    await writeFile(target, "linked-content", "utf8");
-    const linkPath = path.join(appDir, "link.js");
-    try {
-      await symlink(target, linkPath);
-    } catch (e) {
-      // Windows 无「创建符号链接」特权时文件链接建不出来 (EPERM)。目录联接
-      // (junction) 无需特权且同为重解析点 — Dirent.isSymbolicLink() 同真,
-      // 走的是扫描器同一条分支, 下方判据原样不变; 其余错误照常上抛。
-      if (!(IS_WIN && (e as NodeJS.ErrnoException).code === "EPERM")) throw e;
-      const targetDir = path.join(wd, "target-dir");
-      await mkdir(targetDir, { recursive: true });
-      await writeFile(path.join(targetDir, "inner.js"), "linked-content", "utf8");
-      await symlink(targetDir, linkPath, "junction");
-    }
-    const linkBlocked = await pub.publish("proj", { confirmAnyway: true });
-    check("A-06 符号链接显式登记为取证缺口并拦截",
-      linkBlocked.status === "blocked" &&
-        linkBlocked.findings.some((f) => f.rule === "scan-incomplete" && f.snippet.includes("符号链接")),
-      JSON.stringify(linkBlocked.findings.map((f) => f.snippet)));
-    await rm(wd, { recursive: true, force: true });
+}
+
+async function testPublishGatesAndSymlink(): Promise<void> {
+  const wd = await mkdtemp(path.join(tmpdir(), "atoms-review-pub-"));
+  const appDir = path.join(wd, "app");
+  await mkdir(appDir, { recursive: true });
+  await writeFile(path.join(appDir, "index.js"), "console.log('ok')", "utf8");
+  const versions = [
+    { no: 1, summary: "v1", branch: null, testResult: null, previewUrl: "http://x/1", commitSha: "s1", runId: null, anchorMessageId: null, createdAt: "" },
+    { no: 2, summary: "v2", branch: null, testResult: null, previewUrl: "http://x/2", commitSha: "s2", runId: null, anchorMessageId: null, createdAt: "" },
+  ];
+  const scans: unknown[] = [];
+  const published: number[] = [];
+  const appData = {
+    latestVersion: async () => versions[1],
+    getVersion: async (_p: string, no: number) => versions.find((v) => v.no === no) ?? null,
+    recordSecurityScan: async (input: unknown) => { scans.push(input); return "scan-1"; },
+    listSecurityScans: async () => [],
+    latestLiveDeployment: async () => null,
+    listFindingLedger: async () => [],
+    upsertFindingLedger: async () => undefined,
+    deleteFindingLedger: async () => undefined,
+    publishVersion: async (_p: string, no: number) => { published.push(no); },
+  };
+  const pub = new PublishService({
+    appData: appData as never,
+    events: { append: async () => ({}) } as never,
+    bus: { publish: () => undefined } as never,
+    sandbox: { workdirFor: () => wd } as never,
+    settings: { scan: { entropyThreshold: 4.5 }, storage: { masterKey: Buffer.alloc(32, 3) } } as never,
+    ownSecrets: async () => [],
+  });
+  let code: string | null = null;
+  try { await pub.publish("proj", { versionNo: 1 }); } catch (e) { code = e instanceof AppError ? e.code : "OTHER"; }
+  check("F4-2 发布旧版本被拒 (CONFLICT_VERSION)", code === "CONFLICT_VERSION", `code=${code}`);
+  const ok = await pub.publish("proj", { versionNo: 2 });
+  check("F4-2 发布最新版成功", ok.status === "live" && published.join() === "2", JSON.stringify(ok));
+  await writeFile(path.join(appDir, "big.js"), "x".repeat(600 * 1024), "utf8");
+  const blocked = await pub.publish("proj", { confirmAnyway: true });
+  check("F4-3 取证不完整时 confirmAnyway 仍拦截",
+    blocked.status === "blocked" && blocked.findings.some((f) => f.rule === "scan-incomplete"),
+    JSON.stringify(blocked.findings.map((f) => f.rule)));
+  await rm(path.join(appDir, "big.js"), { force: true });
+  const target = path.join(wd, "target.txt");
+  await writeFile(target, "linked-content", "utf8");
+  const linkPath = path.join(appDir, "link.js");
+  try {
+    await symlink(target, linkPath);
+  } catch (e) {
+    if (!(IS_WIN && (e as NodeJS.ErrnoException).code === "EPERM")) throw e;
+    const targetDir = path.join(wd, "target-dir");
+    await mkdir(targetDir, { recursive: true });
+    await writeFile(path.join(targetDir, "inner.js"), "linked-content", "utf8");
+    await symlink(targetDir, linkPath, "junction");
   }
+  const linkBlocked = await pub.publish("proj", { confirmAnyway: true });
+  check("A-06 符号链接显式登记为取证缺口并拦截",
+    linkBlocked.status === "blocked" &&
+      linkBlocked.findings.some((f) => f.rule === "scan-incomplete" && f.snippet.includes("符号链接")),
+    JSON.stringify(linkBlocked.findings.map((f) => f.snippet)));
+  await rm(wd, { recursive: true, force: true });
+}
+
+async function sectionScanPublish(): Promise<void> {
+  console.log("== H5 扫描与发布 ==");
+  await testScanPatternsAndSnippet();
+  await testPublishGatesAndSymlink();
 }
 
 // ---------- H6 LLM 供应商 (stub 上游) ----------
@@ -1152,124 +1129,91 @@ async function sectionSettingsAuth(): Promise<void> {
 }
 
 // ---------- H8 HTTP 边界 (真实服务) ----------
+async function testHttpLiveBoundaries(
+  base: string,
+  suite: Awaited<ReturnType<typeof bootSuite>>,
+): Promise<void> {
+  const originRes = await fetch(`${base}/api/auth/guest`, {
+    method: "POST", headers: { origin: "https://evil.example" },
+  });
+  check("F4-10a guest 入口跨站 Origin 被拒", originRes.status === 403, `got ${originRes.status}`);
+
+  const guest = await fetch(`${base}/api/auth/guest`, { method: "POST" });
+  const cookie = guest.headers.getSetCookie().map((s) => s.split(";")[0]).join("; ");
+  const { data: gdata } = (await guest.json()) as { data: { csrfToken: string } };
+  const authH = { cookie, "x-atoms-csrf": gdata.csrfToken, "content-type": "application/json" };
+  const mkProject = async (name: string): Promise<string> => {
+    const r = await fetch(`${base}/api/projects`, {
+      method: "POST", headers: authH, body: JSON.stringify({ name, clientId: randomUUID() }),
+    });
+    return ((await r.json()) as { data: { project: { id: string } } }).data.project.id;
+  };
+  const projA = await mkProject("http-a");
+  const projB = await mkProject("http-b");
+  const pgc = await suite.pgClient();
+  const runB = (await pgc.query<{ id: string }>(
+    "insert into runs (project_id, kind, status, budget_cny) values ($1, 'create', 'awaiting_prd', 10) returning id", [projB],
+  )).rows[0]!.id;
+  const runA = (await pgc.query<{ id: string }>(
+    "insert into runs (project_id, kind, status, budget_cny) values ($1, 'create', 'succeeded', 10) returning id", [projA],
+  )).rows[0]!.id;
+  const runA2 = (await pgc.query<{ id: string }>(
+    "insert into runs (project_id, kind, status, budget_cny) values ($1, 'create', 'awaiting_prd', 10) returning id", [projA],
+  )).rows[0]!.id;
+  const approvalA2 = (await pgc.query<{ id: string }>(
+    "insert into approvals (run_id, kind) values ($1, 'prd') returning id", [runA2],
+  )).rows[0]!.id;
+
+  const wrongAppr = await fetch(`${base}/api/projects/${projA}/runs/${runA}/approvals/${approvalA2}`, {
+    method: "POST", headers: authH, body: JSON.stringify({ decision: "approve" }),
+  });
+  const after = await pgc.query<{ decision: string | null }>("select decision from approvals where id = $1", [approvalA2]);
+  check("F4-1 错位审批单先验归属不执行", wrongAppr.status === 404 && after.rows[0]!.decision === null,
+    `http=${wrongAppr.status} decision=${String(after.rows[0]!.decision)}`);
+
+  const badJson = await fetch(`${base}/api/projects/${projA}/runs`, { method: "POST", headers: authH, body: "{not-json" });
+  check("F4-7 非法 JSON 返回 400", badJson.status === 400, `got ${badJson.status}`);
+
+  const ansNull = await fetch(`${base}/api/projects/${projA}/runs/${runA2}/answer`, { method: "POST", headers: authH, body: "null" });
+  const ansBody = (await ansNull.json()) as { error?: { code?: string } };
+  check("F4-6 answer null 体返回 VALIDATION_FAILED", ansNull.status === 422 && ansBody.error?.code === "VALIDATION_FAILED",
+    `http=${ansNull.status} code=${ansBody.error?.code}`);
+
+  const pubFloat = await fetch(`${base}/api/projects/${projA}/publish`, { method: "POST", headers: authH, body: JSON.stringify({ versionNo: 1.5 }) });
+  check("F4-6 publish 非整数 versionNo 被拒", pubFloat.status === 422, `got ${pubFloat.status}`);
+
+  const rbBad = await fetch(`${base}/api/projects/${projA}/versions/2abc/rollback`, { method: "POST", headers: authH, body: "{}" });
+  check("F4-6 rollback 版本号严格整数串", rbBad.status === 422, `got ${rbBad.status}`);
+
+  const token = appTokenFor(Buffer.alloc(32, 7), projA);
+  const badRow = await fetch(`${base}/internal/apps/${projA}/data/abc`, {
+    method: "PUT", headers: { "x-app-token": token, "content-type": "application/json" }, body: "{}",
+  });
+  check("F4-6 内部面 rowId 非整数被拒 (非 500)", badRow.status === 422, `got ${badRow.status}`);
+
+  const detB = await fetch(`${base}/api/projects/${projB}/detail`, { headers: { cookie } });
+  const bData = (await detB.json()) as { data: { lastRunId: string | null } };
+  check("F5-6 详情返回 lastRunId", bData.data.lastRunId === runB, JSON.stringify(bData.data.lastRunId));
+  await pgc.end();
+}
+
 async function sectionHttp(): Promise<void> {
   console.log("== H8 HTTP 边界 ==");
-  // A-03 (全链路梳理): DB 不可用错误识别 — PG 连接类落 DB_UNAVAILABLE,
-  // 一般错误不误判 (onError 据此分 503/500)。
-  {
-    const pgErr = (code: string) => Object.assign(new Error("pg failure"), { code });
-    check("A-03 SQLSTATE 08xxx 识别为 DB 不可用", isDbUnavailableError(pgErr("08006")));
-    check("A-03 SQLSTATE 53300/57P01 识别为 DB 不可用",
-      isDbUnavailableError(pgErr("53300")) && isDbUnavailableError(pgErr("57P01")));
-    check("A-03 ECONNREFUSED 识别为 DB 不可用", isDbUnavailableError(pgErr("ECONNREFUSED")));
-    check("A-03 一般错误不误判为 DB 不可用",
-      !isDbUnavailableError(new Error("boom")) && !isDbUnavailableError(pgErr("23505")) && !isDbUnavailableError("x"));
-  }
+  const pgErr = (code: string) => Object.assign(new Error("pg failure"), { code });
+  check("A-03 SQLSTATE 08xxx 识别为 DB 不可用", isDbUnavailableError(pgErr("08006")));
+  check("A-03 SQLSTATE 53300/57P01 识别为 DB 不可用",
+    isDbUnavailableError(pgErr("53300")) && isDbUnavailableError(pgErr("57P01")));
+  check("A-03 ECONNREFUSED 识别为 DB 不可用", isDbUnavailableError(pgErr("ECONNREFUSED")));
+  check("A-03 一般错误不误判为 DB 不可用",
+    !isDbUnavailableError(new Error("boom")) && !isDbUnavailableError(pgErr("23505")) && !isDbUnavailableError("x"));
+
   const suite = await bootSuite({
     pgPort: 55461, dataDir: scratchPath("atoms-pgdata-review-http"), httpPort: 18099,
     dbName: "atoms_review_http", projectsDir: scratchPath("atoms-projects-review-http"),
     sandboxStart: 19600, sandboxEnd: 19609, pgLogFile: tmpLog("atoms-pg-review-http.log"),
   });
   try {
-    const base = suite.base;
-    // F4-10a: 无会话写请求带跨站 Origin → 403 (guest 签发入口)
-    {
-      const r = await fetch(`${base}/api/auth/guest`, {
-        method: "POST", headers: { origin: "https://evil.example" },
-      });
-      check("F4-10a guest 入口跨站 Origin 被拒", r.status === 403, `got ${r.status}`);
-    }
-    const guest = await fetch(`${base}/api/auth/guest`, { method: "POST" });
-    const cookie = guest.headers.getSetCookie().map((s) => s.split(";")[0]).join("; ");
-    const { data: gdata } = (await guest.json()) as { data: { csrfToken: string } };
-    const csrf = gdata.csrfToken;
-    const authH = { cookie, "x-atoms-csrf": csrf, "content-type": "application/json" };
-    const mkProject = async (name: string): Promise<string> => {
-      const r = await fetch(`${base}/api/projects`, {
-        method: "POST", headers: authH, body: JSON.stringify({ name, clientId: randomUUID() }),
-      });
-      const b = (await r.json()) as { data: { project: { id: string } } };
-      return b.data.project.id;
-    };
-    const projA = await mkProject("http-a");
-    const projB = await mkProject("http-b");
-    // 造 run + 待决审批单 (直插行, 绕开管线)。F4-1 的攻击形态: 同项目
-    // 另一条 run 的审批单经本 run 路径提交 — 旧实现先执行后比对。
-    const pgc = await suite.pgClient();
-    const runInsB = await pgc.query<{ id: string }>(
-      "insert into runs (project_id, kind, status, budget_cny) values ($1, 'create', 'awaiting_prd', 10) returning id",
-      [projB],
-    );
-    const runB = runInsB.rows[0]!.id;
-    const runInsA = await pgc.query<{ id: string }>(
-      "insert into runs (project_id, kind, status, budget_cny) values ($1, 'create', 'succeeded', 10) returning id",
-      [projA],
-    );
-    const runA = runInsA.rows[0]!.id;
-    const runInsA2 = await pgc.query<{ id: string }>(
-      "insert into runs (project_id, kind, status, budget_cny) values ($1, 'create', 'awaiting_prd', 10) returning id",
-      [projA],
-    );
-    const runA2 = runInsA2.rows[0]!.id;
-    const apIns = await pgc.query<{ id: string }>(
-      "insert into approvals (run_id, kind) values ($1, 'prd') returning id",
-      [runA2],
-    );
-    const approvalA2 = apIns.rows[0]!.id;
-    // F4-1: 经 runA 的路径决策 runA2 的审批单 → 404 且单据未被执行
-    {
-      const r = await fetch(`${base}/api/projects/${projA}/runs/${runA}/approvals/${approvalA2}`, {
-        method: "POST", headers: authH, body: JSON.stringify({ decision: "approve" }),
-      });
-      const after = await pgc.query<{ decision: string | null }>("select decision from approvals where id = $1", [approvalA2]);
-      check("F4-1 错位审批单先验归属不执行", r.status === 404 && after.rows[0]!.decision === null,
-        `http=${r.status} decision=${String(after.rows[0]!.decision)}`);
-    }
-    // F4-7: zValidator 路由收到非法 JSON → 400 而非 500
-    {
-      const r = await fetch(`${base}/api/projects/${projA}/runs`, {
-        method: "POST", headers: authH, body: "{not-json",
-      });
-      check("F4-7 非法 JSON 返回 400", r.status === 400, `got ${r.status}`);
-    }
-    // F4-6: answer 收到 JSON null 体 → 400 VALIDATION_FAILED (旧实现 500)
-    {
-      const r = await fetch(`${base}/api/projects/${projA}/runs/${runA2}/answer`, {
-        method: "POST", headers: authH, body: "null",
-      });
-      const b = (await r.json()) as { error?: { code?: string } };
-      check("F4-6 answer null 体返回 VALIDATION_FAILED", r.status === 422 && b.error?.code === "VALIDATION_FAILED",
-        `http=${r.status} code=${b.error?.code}`);
-    }
-    // F4-6: publish versionNo=1.5 → 400
-    {
-      const r = await fetch(`${base}/api/projects/${projA}/publish`, {
-        method: "POST", headers: authH, body: JSON.stringify({ versionNo: 1.5 }),
-      });
-      check("F4-6 publish 非整数 versionNo 被拒", r.status === 422, `got ${r.status}`);
-    }
-    // F4-6: rollback "2abc" → 400 (旧实现 parseInt 得 2 放行)
-    {
-      const r = await fetch(`${base}/api/projects/${projA}/versions/2abc/rollback`, {
-        method: "POST", headers: authH, body: "{}",
-      });
-      check("F4-6 rollback 版本号严格整数串", r.status === 422, `got ${r.status}`);
-    }
-    // F4-6: 内部面 rowId 非整数 → 400 (旧实现 NaN 直达 repo 变 500)
-    {
-      const token = appTokenFor(Buffer.alloc(32, 7), projA);
-      const r = await fetch(`${base}/internal/apps/${projA}/data/abc`, {
-        method: "PUT", headers: { "x-app-token": token, "content-type": "application/json" }, body: "{}",
-      });
-      check("F4-6 内部面 rowId 非整数被拒 (非 500)", r.status === 422, `got ${r.status}`);
-    }
-    // F5-6: 详情带 lastRunId
-    {
-      const r = await fetch(`${base}/api/projects/${projB}/detail`, { headers: { cookie } });
-      const b = (await r.json()) as { data: { lastRunId: string | null } };
-      check("F5-6 详情返回 lastRunId", b.data.lastRunId === runB, JSON.stringify(b.data.lastRunId));
-    }
-    await pgc.end();
+    await testHttpLiveBoundaries(suite.base, suite);
   } finally {
     await suite.stop();
   }

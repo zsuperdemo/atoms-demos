@@ -210,36 +210,8 @@ async function testPipelineAgentIntelligence(): Promise<void> {
     seenRepairProblems.includes("smoke: 缺少标题"), seenRepairProblems);
 }
 
-async function testReservedSqlAndPagination(db: ReturnType<typeof createPool>): Promise<void> {
-  const appData = new AppDataRepo(db);
-  const pid = "deadbeef";
-  const cg = runCodegen(pid, SAMPLE_SPEC);
-  await appData.applySchemaSql(cg.schemaSql);
-  // 写 205 行到保留字表 "order" 及保留字列 "group"/"default"
-  for (let i = 1; i <= 205; i++) {
-    await appData.insertRow(pid, SAMPLE_SPEC.core.entity, { group: `组-${i}`, qty: i, default: i % 2 === 0 });
-  }
-  // coerce 拒绝 boolean/Array 作为 integer
-  let boolRejected = false;
-  try {
-    await appData.insertRow(pid, SAMPLE_SPEC.core.entity, { group: "bad", qty: true });
-  } catch (e) {
-    boolRejected = e instanceof AppError && e.code === "VALIDATION_FAILED";
-  }
-  check("BE-P1-12 coerce 拒绝 boolean 传入 integer 字段", boolRejected);
-
-  const page1 = await appData.listRowsPage(pid, SAMPLE_SPEC.core.entity);
-  check("BE-P1-10 >200 行返回 total=205 且 truncated=true",
-    page1.items.length === 200 && page1.total === 205 && page1.truncated === true,
-    JSON.stringify({ len: page1.items.length, total: page1.total, truncated: page1.truncated }));
-  const descPage = await appData.listRowsPage(pid, SAMPLE_SPEC.core.entity, { limit: 5, order: "desc" });
-  check("BE-P1-10 支持 order=desc&limit=5 读回最新行",
-    descPage.items.length === 5 && descPage.items[0]?.["group"] === "组-205");
-  const single = await appData.getRow(pid, SAMPLE_SPEC.core.entity, Number(descPage.items[0]?.["id"]));
-  check("BE-P1-10 getRow 单行查询返回 205 号记录", single?.["group"] === "组-205");
-
-  // 用真实 205 行 PG 驱动的轻量 HTTP 服务验证 probeSmoke/probeContract/probeUi (单引号 name='...')
-  const srv = createServer(async (req, res) => {
+function createReservedItemsStub(appData: AppDataRepo, pid: string) {
+  return createServer(async (req, res) => {
     const u = new URL(req.url ?? "/", "http://127.0.0.1");
     if (u.pathname === "/") {
       res.writeHead(200, { "content-type": "text/html" });
@@ -272,6 +244,35 @@ async function testReservedSqlAndPagination(db: ReturnType<typeof createPool>): 
     res.writeHead(404);
     res.end();
   });
+}
+
+async function testReservedSqlAndPagination(db: ReturnType<typeof createPool>): Promise<void> {
+  const appData = new AppDataRepo(db);
+  const pid = "deadbeef";
+  const cg = runCodegen(pid, SAMPLE_SPEC);
+  await appData.applySchemaSql(cg.schemaSql);
+  for (let i = 1; i <= 205; i++) {
+    await appData.insertRow(pid, SAMPLE_SPEC.core.entity, { group: `组-${i}`, qty: i, default: i % 2 === 0 });
+  }
+  let boolRejected = false;
+  try {
+    await appData.insertRow(pid, SAMPLE_SPEC.core.entity, { group: "bad", qty: true });
+  } catch (e) {
+    boolRejected = e instanceof AppError && e.code === "VALIDATION_FAILED";
+  }
+  check("BE-P1-12 coerce 拒绝 boolean 传入 integer 字段", boolRejected);
+
+  const page1 = await appData.listRowsPage(pid, SAMPLE_SPEC.core.entity);
+  check("BE-P1-10 >200 行返回 total=205 且 truncated=true",
+    page1.items.length === 200 && page1.total === 205 && page1.truncated === true,
+    JSON.stringify({ len: page1.items.length, total: page1.total, truncated: page1.truncated }));
+  const descPage = await appData.listRowsPage(pid, SAMPLE_SPEC.core.entity, { limit: 5, order: "desc" });
+  check("BE-P1-10 支持 order=desc&limit=5 读回最新行",
+    descPage.items.length === 5 && descPage.items[0]?.["group"] === "组-205");
+  const single = await appData.getRow(pid, SAMPLE_SPEC.core.entity, Number(descPage.items[0]?.["id"]));
+  check("BE-P1-10 getRow 单行查询返回 205 号记录", single?.["group"] === "组-205");
+
+  const srv = createReservedItemsStub(appData, pid);
   await new Promise<void>((r) => srv.listen(0, "127.0.0.1", r));
   try {
     const port = (srv.address() as { port: number }).port;
@@ -287,41 +288,83 @@ async function testReservedSqlAndPagination(db: ReturnType<typeof createPool>): 
   }
 }
 
+function buildWave2HttpHarness(db: ReturnType<typeof createPool>, dbUrl: string, wd: string) {
+  const settings = makeTestSettings(dbUrl, wd, { UPLOAD_MAX_FILE_BYTES: "1024" });
+  const usersRepo = new UsersRepo(db);
+  const sessionsRepo = new SessionsRepo(db);
+  const projectsRepo = new ProjectsRepo(db);
+  const runsRepo = new RunsRepo(db);
+  const eventsRepo = new EventsRepo(db);
+  const sandboxesRepo = new SandboxesRepo(db);
+  const appDataRepo = new AppDataRepo(db);
+  const filesRepo = new FilesRepo(db);
+  const bus = new InProcEventBus();
+  const auth = new AuthService(usersRepo, sessionsRepo, projectsRepo, settings);
+  const projects = new ProjectsService(projectsRepo, settings);
+  const fakeSandbox = {
+    workdirFor: (id: string) => path.join(wd, id),
+    writeAppFiles: async () => wd,
+    start: async () => ({ port: 1, previewUrl: "http://127.0.0.1:1/", workdir: wd }),
+    stop: async () => undefined,
+    restart: async () => ({ port: 1, previewUrl: "http://127.0.0.1:1/", workdir: wd }),
+    stopIfIdle: async () => false,
+  };
+  const runner = new RunnerService({
+    settings, runs: runsRepo, events: eventsRepo, bus, appData: appDataRepo,
+    provider: new DeterministicFakeProvider(), sandbox: fakeSandbox, qa: new DeterministicQaJudge(),
+  });
+  const publish = new PublishService({ appData: appDataRepo, events: eventsRepo, bus, sandbox: fakeSandbox, settings, ownSecrets: async () => [] });
+  const preview = new PreviewService({ settings, sandboxesRepo, sandbox: fakeSandbox, appData: appDataRepo, runs: runsRepo });
+  const deps = {
+    settings, db, auth, projects, runs: runsRepo, events: eventsRepo, bus,
+    appData: appDataRepo, files: filesRepo, sandboxesRepo, sandboxes: fakeSandbox, runner, publish, preview,
+  };
+  const app = createApp(deps);
+  const brokenApp = createApp({
+    ...deps,
+    projects: {
+      list: async () => {
+        const err = new Error("connection terminated unexpectedly") as Error & { code?: string };
+        err.code = "08006";
+        throw err;
+      },
+    } as never,
+  });
+  return { app, brokenApp, runsRepo };
+}
+
+async function verifyWave2PublishDiff(runsRepo: RunsRepo, pid: string): Promise<void> {
+  const r1 = await runsRepo.create({ projectId: pid, kind: "create", requirement: "v1", clientId: randomUUID(), budgetCny: 10 });
+  await runsRepo.setStatus(r1.id, "succeeded");
+  const r2 = await runsRepo.create({ projectId: pid, kind: "iterate", requirement: "v2", clientId: randomUUID(), budgetCny: 10 });
+  await runsRepo.setStatus(r2.id, "succeeded");
+  const specV1: Spec = structuredClone(SAMPLE_SPEC);
+  const specV2Bad: Spec = structuredClone(SAMPLE_SPEC);
+  specV2Bad.core.entity.fields = [{ name: "group", label: "分组", type: "text", required: true }];
+  const specV2Clean: Spec = structuredClone(SAMPLE_SPEC);
+  specV2Clean.core.appName = "订单管理 Pro";
+  specV2Clean.core.entity.fields = [
+    ...SAMPLE_SPEC.core.entity.fields,
+    { name: "note", label: "备注", type: "text", required: false },
+  ];
+  await runsRepo.createArtifact({ projectId: pid, runId: r1.id, kind: "spec", content: specV1 });
+  await runsRepo.createArtifact({ projectId: pid, runId: r2.id, kind: "spec", content: specV2Bad });
+  await runsRepo.createArtifact({ projectId: pid, runId: r2.id, kind: "spec", content: specV2Clean });
+  const v1: VersionDTO = { no: 1, summary: "第一版", branch: "main", testResult: { status: "pass" }, previewUrl: null, commitSha: "aaa", runId: r1.id, anchorMessageId: null, createdAt: "" };
+  const v2: VersionDTO = { no: 2, summary: "第二版", branch: "main", testResult: { status: "pass" }, previewUrl: null, commitSha: "bbb", runId: r2.id, anchorMessageId: null, createdAt: "" };
+  const diff = await computePublishDiff(runsRepo, 1, [v1, v2], v2);
+  check("B24/BE-P1-04 publishDiff 取 .at(-1) 剔除版 spec 并准确算出新增字段与应用名变化",
+    Boolean(diff && diff.fromVersionNo === 1 && diff.toVersionNo === 2
+      && diff.addedFields.some((f) => f.name === "note")
+      && diff.removedFields.length === 0
+      && diff.appNameChanged === true && diff.pageChanged === true),
+    JSON.stringify(diff));
+}
+
 async function testHttpBoundariesAndDiff(db: ReturnType<typeof createPool>, dbUrl: string): Promise<void> {
   const wd = await mkdtemp(path.join(tmpdir(), "atoms-http-reg-"));
   try {
-    const settings = makeTestSettings(dbUrl, wd, { UPLOAD_MAX_FILE_BYTES: "1024" });
-    const usersRepo = new UsersRepo(db);
-    const sessionsRepo = new SessionsRepo(db);
-    const projectsRepo = new ProjectsRepo(db);
-    const runsRepo = new RunsRepo(db);
-    const eventsRepo = new EventsRepo(db);
-    const sandboxesRepo = new SandboxesRepo(db);
-    const appDataRepo = new AppDataRepo(db);
-    const filesRepo = new FilesRepo(db);
-    const bus = new InProcEventBus();
-    const auth = new AuthService(usersRepo, sessionsRepo, projectsRepo, settings);
-    const projects = new ProjectsService(projectsRepo, settings);
-    const fakeSandbox = {
-      workdirFor: (id: string) => path.join(wd, id),
-      writeAppFiles: async () => wd,
-      start: async () => ({ port: 1, previewUrl: "http://127.0.0.1:1/", workdir: wd }),
-      stop: async () => undefined,
-      restart: async () => ({ port: 1, previewUrl: "http://127.0.0.1:1/", workdir: wd }),
-      stopIfIdle: async () => false,
-    };
-    const runner = new RunnerService({
-      settings, runs: runsRepo, events: eventsRepo, bus, appData: appDataRepo,
-      provider: new DeterministicFakeProvider(), sandbox: fakeSandbox, qa: new DeterministicQaJudge(),
-    });
-    const publish = new PublishService({ appData: appDataRepo, events: eventsRepo, bus, sandbox: fakeSandbox, settings, ownSecrets: async () => [] });
-    const preview = new PreviewService({ settings, sandboxesRepo, sandbox: fakeSandbox, appData: appDataRepo, runs: runsRepo });
-    const app = createApp({
-      settings, db, auth, projects, runs: runsRepo, events: eventsRepo, bus,
-      appData: appDataRepo, files: filesRepo, sandboxesRepo, sandboxes: fakeSandbox, runner, publish, preview,
-    });
-
-    // BE-P1-11: 畸形 X-Forwarded-For 不触发 22P02 500
+    const { app, brokenApp, runsRepo } = buildWave2HttpHarness(db, dbUrl, wd);
     const g = await app.request("/api/auth/guest", {
       method: "POST",
       headers: { "x-forwarded-for": "not-an-ip:12345" },
@@ -331,14 +374,12 @@ async function testHttpBoundariesAndDiff(db: ReturnType<typeof createPool>, dbUr
     const gJson = (await g.json()) as { data: { csrfToken: string } };
     const csrf = gJson.data.csrfToken;
 
-    // UI-09: /api/me 携带 platform.engineLabel
     const me = await app.request("/api/me", { headers: { cookie } });
     const meBody = (await me.json()) as { data: { platform: { demoMode: boolean; engineLabel?: string } } };
     check("UI-09 /api/me 返回 platform.engineLabel",
       meBody.data.platform.demoMode === true && meBody.data.platform.engineLabel === "内置示例生成器",
       JSON.stringify(meBody.data.platform));
 
-    // 建项目并测试非 UUID runId/approvalId 返回 404 (非 500)
     const pRes = await app.request("/api/projects", {
       method: "POST",
       headers: { cookie, "x-atoms-csrf": csrf, "content-type": "application/json" },
@@ -348,7 +389,6 @@ async function testHttpBoundariesAndDiff(db: ReturnType<typeof createPool>, dbUr
     const badRun = await app.request(`/api/projects/${pid}/runs/not-a-uuid`, { headers: { cookie } });
     check("BE-P1-11 非 UUID runId 返回 404 NOT_FOUND (非 500)", badRun.status === 404, `status=${badRun.status}`);
 
-    // UPLOAD_MAX_FILE_BYTES (1024B) 边界拦截
     const fd = new FormData();
     fd.append("file", new File(["x".repeat(2048)], "oversize.txt", { type: "text/plain" }));
     const upRes = await app.request(`/api/projects/${pid}/files`, {
@@ -358,45 +398,8 @@ async function testHttpBoundariesAndDiff(db: ReturnType<typeof createPool>, dbUr
     });
     check("UPLOAD_MAX_FILE_BYTES 超限文件返回 422 VALIDATION_FAILED", upRes.status === 422, `status=${upRes.status}`);
 
-    // BE-P1-04 + B24 publishDiff: 同 run 两份 spec 时 .at(-1) 生效 & publishDiff 正确算出字段变化
-    const r1 = await runsRepo.create({ projectId: pid, kind: "create", requirement: "v1", clientId: randomUUID(), budgetCny: 10 });
-    await runsRepo.setStatus(r1.id, "succeeded");
-    const r2 = await runsRepo.create({ projectId: pid, kind: "iterate", requirement: "v2", clientId: randomUUID(), budgetCny: 10 });
-    await runsRepo.setStatus(r2.id, "succeeded");
-    const specV1: Spec = structuredClone(SAMPLE_SPEC);
-    const specV2Bad: Spec = structuredClone(SAMPLE_SPEC);
-    specV2Bad.core.entity.fields = [{ name: "group", label: "分组", type: "text", required: true }]; // 模拟被驳回的删字段版
-    const specV2Clean: Spec = structuredClone(SAMPLE_SPEC);
-    specV2Clean.core.appName = "订单管理 Pro";
-    specV2Clean.core.entity.fields = [
-      ...SAMPLE_SPEC.core.entity.fields,
-      { name: "note", label: "备注", type: "text", required: false },
-    ];
-    await runsRepo.createArtifact({ projectId: pid, runId: r1.id, kind: "spec", content: specV1 });
-    await runsRepo.createArtifact({ projectId: pid, runId: r2.id, kind: "spec", content: specV2Bad });
-    await runsRepo.createArtifact({ projectId: pid, runId: r2.id, kind: "spec", content: specV2Clean });
-    const v1: VersionDTO = { no: 1, summary: "第一版", branch: "main", testResult: { status: "pass" }, previewUrl: null, commitSha: "aaa", runId: r1.id, anchorMessageId: null, createdAt: "" };
-    const v2: VersionDTO = { no: 2, summary: "第二版", branch: "main", testResult: { status: "pass" }, previewUrl: null, commitSha: "bbb", runId: r2.id, anchorMessageId: null, createdAt: "" };
-    const diff = await computePublishDiff(runsRepo, 1, [v1, v2], v2);
-    check("B24/BE-P1-04 publishDiff 取 .at(-1) 剔除版 spec 并准确算出新增字段与应用名变化",
-      Boolean(diff && diff.fromVersionNo === 1 && diff.toVersionNo === 2
-        && diff.addedFields.some((f) => f.name === "note")
-        && diff.removedFields.length === 0
-        && diff.appNameChanged === true && diff.pageChanged === true),
-      JSON.stringify(diff));
+    await verifyWave2PublishDiff(runsRepo, pid);
 
-    // Live HTTP 503 DB_UNAVAILABLE
-    const brokenApp = createApp({
-      settings, db, auth, runs: runsRepo, events: eventsRepo, bus,
-      appData: appDataRepo, files: filesRepo, sandboxesRepo, sandboxes: fakeSandbox, runner, publish, preview,
-      projects: {
-        list: async () => {
-          const err = new Error("connection terminated unexpectedly") as Error & { code?: string };
-          err.code = "08006";
-          throw err;
-        },
-      } as never,
-    });
     const dbDown = await brokenApp.request("/api/projects", { headers: { cookie } });
     const dbDownBody = (await dbDown.json()) as { error?: { code?: string } };
     check("Live HTTP 503 DB_UNAVAILABLE 契约成立",

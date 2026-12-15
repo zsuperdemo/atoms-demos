@@ -43,6 +43,80 @@ export interface Session {
 
 export const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+type ApiFn = <T>(
+  s: Session, method: string, path: string, body?: unknown,
+) => Promise<{ status: number; json: T }>;
+
+function parseSseFrames(
+  chunk: string,
+  envs: { seq: number; type: string }[],
+): string {
+  const frames = chunk.split("\n\n");
+  const remainder = frames.pop() ?? "";
+  for (const frame of frames) {
+    const dataLine = frame.split("\n").find((l) => l.startsWith("data:"));
+    if (!dataLine) continue;
+    try {
+      envs.push(JSON.parse(dataLine.slice(5)) as { seq: number; type: string });
+    } catch { /* heartbeat 等非数据帧 */ }
+  }
+  return remainder;
+}
+
+async function readSseStream(
+  base: string,
+  s: Session,
+  projectId: string,
+  after: number,
+  predicate: (envs: { seq: number; type: string }[]) => boolean,
+  timeoutMs = 15_000,
+): Promise<{ seq: number; type: string }[]> {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  const envs: { seq: number; type: string }[] = [];
+  try {
+    const res = await fetch(`${base}/api/projects/${projectId}/events?after=${after}`, {
+      headers: { cookie: s.cookie },
+      signal: ctrl.signal,
+    });
+    const reader = res.body!.getReader();
+    const decoder = new TextDecoder();
+    let buf = "";
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buf = parseSseFrames(buf + decoder.decode(value, { stream: true }), envs);
+      if (predicate(envs)) break;
+    }
+  } catch { /* abort 属预期 */ } finally {
+    clearTimeout(timer);
+    ctrl.abort();
+  }
+  return envs;
+}
+
+async function pollRunStatus(
+  api: ApiFn,
+  s: Session,
+  projectId: string,
+  runId: string,
+  want: string[],
+  timeoutMs: number,
+): Promise<string> {
+  const t0 = Date.now();
+  let last = "";
+  while (Date.now() - t0 < timeoutMs) {
+    const { json } = await api<{ data: { run: { status: string } } }>(
+      s, "GET", `/api/projects/${projectId}/runs/${runId}`,
+    );
+    last = json.data.run.status;
+    if (want.includes(last)) return last;
+    if (["failed", "cancelled"].includes(last) && !want.includes(last)) return last;
+    await sleep(500);
+  }
+  return last;
+}
+
 /** 绑定 base 的 HTTP 客户端一族 (guest/api/waitRunStatus/readSse)。 */
 export function makeClient(base: string, opts?: { waitTimeoutMs?: number }) {
   async function guest(): Promise<Session> {
@@ -68,61 +142,15 @@ export function makeClient(base: string, opts?: { waitTimeoutMs?: number }) {
     return { status: res.status, json };
   }
 
-  async function waitRunStatus(
+  const waitRunStatus = (
     s: Session, projectId: string, runId: string, want: string[],
     timeoutMs = opts?.waitTimeoutMs ?? 90_000,
-  ): Promise<string> {
-    const t0 = Date.now();
-    let last = "";
-    while (Date.now() - t0 < timeoutMs) {
-      const { json } = await api<{ data: { run: { status: string } } }>(
-        s, "GET", `/api/projects/${projectId}/runs/${runId}`,
-      );
-      last = json.data.run.status;
-      if (want.includes(last)) return last;
-      if (["failed", "cancelled"].includes(last) && !want.includes(last)) return last;
-      await sleep(500);
-    }
-    return last;
-  }
+  ) => pollRunStatus(api, s, projectId, runId, want, timeoutMs);
 
-  /** 读 SSE 直到 predicate 命中或超时; 返回收到的事件列表。 */
-  async function readSse(
+  const readSse = (
     s: Session, projectId: string, after: number,
     predicate: (envs: { seq: number; type: string }[]) => boolean, timeoutMs = 15_000,
-  ): Promise<{ seq: number; type: string }[]> {
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), timeoutMs);
-    const envs: { seq: number; type: string }[] = [];
-    try {
-      const res = await fetch(`${base}/api/projects/${projectId}/events?after=${after}`, {
-        headers: { cookie: s.cookie },
-        signal: ctrl.signal,
-      });
-      const reader = res.body!.getReader();
-      const decoder = new TextDecoder();
-      let buf = "";
-      for (;;) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        buf += decoder.decode(value, { stream: true });
-        const frames = buf.split("\n\n");
-        buf = frames.pop() ?? "";
-        for (const frame of frames) {
-          const dataLine = frame.split("\n").find((l) => l.startsWith("data:"));
-          if (!dataLine) continue;
-          try {
-            envs.push(JSON.parse(dataLine.slice(5)) as { seq: number; type: string });
-          } catch { /* heartbeat 等非数据帧 */ }
-        }
-        if (predicate(envs)) break;
-      }
-    } catch { /* abort 属预期 */ } finally {
-      clearTimeout(timer);
-      ctrl.abort();
-    }
-    return envs;
-  }
+  ) => readSseStream(base, s, projectId, after, predicate, timeoutMs);
 
   return { guest, api, waitRunStatus, readSse };
 }
@@ -183,6 +211,50 @@ export interface SuiteHandle {
   stop(): Promise<void>;
 }
 
+async function prepareSuiteDb(adminUrl: string, dbUrl: string, dbName: string): Promise<void> {
+  const admin = new Client({ connectionString: adminUrl });
+  await admin.connect();
+  try {
+    await admin.query(`create database ${dbName}`);
+  } finally {
+    await admin.end().catch(() => undefined);
+  }
+  const pool = createPool(dbUrl);
+  try {
+    const applied = await runMigrations(pool);
+    console.log(`migrations applied: ${applied.join(", ") || "(none)"}`);
+  } finally {
+    await pool.end().catch(() => undefined);
+  }
+}
+
+async function spawnSuiteServer(cfg: SuiteConfig, base: string, dbUrl: string): Promise<ChildProcess> {
+  const child = spawn(process.execPath, ["--import", "tsx", "src/index.ts"], {
+    cwd: SERVER_DIR,
+    env: {
+      ...process.env,
+      DATABASE_URL: dbUrl,
+      MASTER_KEY: Buffer.alloc(32, 7).toString("base64"),
+      PORT: String(cfg.httpPort),
+      PROJECTS_DIR: cfg.projectsDir,
+      SANDBOX_PORT_START: String(cfg.sandboxStart),
+      SANDBOX_PORT_END: String(cfg.sandboxEnd),
+      ...(cfg.env ?? {}),
+    },
+  });
+  child.stdout?.on("data", (d: Buffer) => process.stdout.write(`[server] ${d}`));
+  child.stderr?.on("data", (d: Buffer) => process.stdout.write(`[server:err] ${d}`));
+  for (let i = 0; i < 60; i++) {
+    try {
+      const r = await fetch(`${base}/healthz`);
+      if (r.ok) return child;
+    } catch { /* retry */ }
+    await sleep(500);
+  }
+  child.kill("SIGTERM");
+  throw new Error("server did not become healthy");
+}
+
 /** 引导一套 E2E 环境: 独立 PG 集群 → 建库 → 迁移 → 服务子进程 → 健康等待。 */
 export async function bootSuite(cfg: SuiteConfig): Promise<SuiteHandle> {
   const base = `http://127.0.0.1:${cfg.httpPort}`;
@@ -190,55 +262,15 @@ export async function bootSuite(cfg: SuiteConfig): Promise<SuiteHandle> {
   const cluster = await startPg({ port: cfg.pgPort, dataDir: cfg.dataDir, logFile: cfg.pgLogFile });
   const dbUrl = cluster.urlFor(cfg.dbName);
   try {
-    const admin = new Client({ connectionString: cluster.adminUrl });
-    await admin.connect();
-    try {
-      await admin.query(`create database ${cfg.dbName}`);
-    } finally {
-      await admin.end().catch(() => undefined);
-    }
-    const pool = createPool(dbUrl);
-    try {
-      const applied = await runMigrations(pool);
-      console.log(`migrations applied: ${applied.join(", ") || "(none)"}`);
-    } finally {
-      await pool.end().catch(() => undefined);
-    }
+    await prepareSuiteDb(cluster.adminUrl, dbUrl, cfg.dbName);
   } catch (e) {
     await cluster.stop().catch(() => undefined);
     throw e;
   }
 
-  // 服务子进程的起法只此一处: 首次引导与重启走同一套 env, 重启后才是"同一个平台"
-  const startServer = async (): Promise<ChildProcess> => {
-    const child = spawn(process.execPath, ["--import", "tsx", "src/index.ts"], {
-      cwd: SERVER_DIR,
-      env: {
-        ...process.env,
-        DATABASE_URL: dbUrl,
-        MASTER_KEY: Buffer.alloc(32, 7).toString("base64"),
-        PORT: String(cfg.httpPort),
-        PROJECTS_DIR: cfg.projectsDir,
-        SANDBOX_PORT_START: String(cfg.sandboxStart),
-        SANDBOX_PORT_END: String(cfg.sandboxEnd),
-        ...(cfg.env ?? {}),
-      },
-    });
-    child.stdout?.on("data", (d: Buffer) => process.stdout.write(`[server] ${d}`));
-    child.stderr?.on("data", (d: Buffer) => process.stdout.write(`[server:err] ${d}`));
-    for (let i = 0; i < 60; i++) {
-      try {
-        const r = await fetch(`${base}/healthz`);
-        if (r.ok) return child;
-      } catch { /* retry */ }
-      await sleep(500);
-    }
-    child.kill("SIGTERM");
-    throw new Error("server did not become healthy");
-  };
   let server: ChildProcess;
   try {
-    server = await startServer();
+    server = await spawnSuiteServer(cfg, base, dbUrl);
   } catch (e) {
     await cluster.stop().catch(() => undefined); // 起不来也不留下占着端口的数据库集群
     throw e;
@@ -257,7 +289,7 @@ export async function bootSuite(cfg: SuiteConfig): Promise<SuiteHandle> {
       server.kill("SIGKILL");
       await gone;
       // 端口随进程释放; 旧沙箱由看门狗自行退出 (不在这里代杀 — 那正是被测行为)
-      server = await startServer();
+      server = await spawnSuiteServer(cfg, base, dbUrl);
     },
     async stop() {
       server.kill("SIGTERM");

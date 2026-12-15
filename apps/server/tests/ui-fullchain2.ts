@@ -745,31 +745,9 @@ async function runMainApprovalFlow(): Promise<boolean> {
   return done;
 }
 
-async function runMainRightPanelChecks(done: boolean): Promise<void> {
-  const planKept = await cdp.ev<boolean>(`(() => {
-    const p = document.querySelector('.plan-card');
-    return !!p && p.innerText.includes('产品计划') && p.innerText.includes('搭建方案');
-  })()`);
-  const stages = await cdp.ev<boolean>(`(() => {
-    const items = [...document.querySelectorAll('.stage-scale li')];
-    return items.length === 6 && items.every((li) => li.className.includes('stage-done'));
-  })()`);
-  await record("M08", done && planKept, "完成态保留计划+方案双摘要", await shot("B-done"));
-  await checkDoneFactsAndArchive();
-  await record("L03", stages, "阶段刻度六段全部完成态");
-  const tl = await cdp.ev<boolean>(`(() => {
-    const rows = [...document.querySelectorAll('.tl-entry')];
-    return rows.length >= 8 && rows.every((r) => !/run\\.|step\\.|approval\\./.test(r.innerText));
-  })()`);
-  await record("M11", tl, "时间线逐条人话且无事件码");
-  const convo = await cdp.ev<boolean>(`(() => {
-    const msgs = [...document.querySelectorAll('.msg')];
-    return msgs.some((m) => m.innerText.includes('做一个待办清单应用')) && msgs.some((m) => m.innerText.includes('Emma'));
-  })()`);
-  await record("L04", convo, "对话流含用户需求与智能体署名消息");
+async function checkRightPanelTabsAndZip(): Promise<void> {
   await clickText("详细记录");
   const rec = await waitText("原始事件", 15000);
-  // 切换至详细记录会立刻触发一次日志刷新 (按钮文案短暂为「正在刷新…」), 等其 settle 后再断言。
   const refreshReady = await waitText("刷新输出", 10000);
   const recCodes = await cdp.ev<boolean>(`(() => {
     const t = document.body.innerText;
@@ -802,6 +780,9 @@ async function runMainRightPanelChecks(done: boolean): Promise<void> {
   })()`);
   await record("R15", dl.cards >= 1 && dl.links === dl.cards && dl.status === 200 && dl.type === "application/zip" && dl.magic === "PK",
     `每张版本卡都有「下载代码」(${dl.links}/${dl.cards}), 下载得到 zip (${dl.status} ${dl.type})`);
+}
+
+async function checkTabKeyboardAndDeviceToggle(): Promise<void> {
   await cdp.ev<boolean>("(document.querySelector('#tab-version').focus(), true)");
   const tabState = () => cdp.ev<string>(`(() => {
     const sel = [...document.querySelectorAll('[role=tab]')].filter((t) => t.getAttribute('aria-selected') === 'true');
@@ -844,6 +825,32 @@ async function runMainRightPanelChecks(done: boolean): Promise<void> {
     await record("R02", false, `设备切换段异常: ${e instanceof Error ? e.message : String(e)}`);
     await clickTextRetry("预览").catch(() => undefined);
   }
+}
+
+async function runMainRightPanelChecks(done: boolean): Promise<void> {
+  const planKept = await cdp.ev<boolean>(`(() => {
+    const p = document.querySelector('.plan-card');
+    return !!p && p.innerText.includes('产品计划') && p.innerText.includes('搭建方案');
+  })()`);
+  const stages = await cdp.ev<boolean>(`(() => {
+    const items = [...document.querySelectorAll('.stage-scale li')];
+    return items.length === 6 && items.every((li) => li.className.includes('stage-done'));
+  })()`);
+  await record("M08", done && planKept, "完成态保留计划+方案双摘要", await shot("B-done"));
+  await checkDoneFactsAndArchive();
+  await record("L03", stages, "阶段刻度六段全部完成态");
+  const tl = await cdp.ev<boolean>(`(() => {
+    const rows = [...document.querySelectorAll('.tl-entry')];
+    return rows.length >= 8 && rows.every((r) => !/run\\.|step\\.|approval\\./.test(r.innerText));
+  })()`);
+  await record("M11", tl, "时间线逐条人话且无事件码");
+  const convo = await cdp.ev<boolean>(`(() => {
+    const msgs = [...document.querySelectorAll('.msg')];
+    return msgs.some((m) => m.innerText.includes('做一个待办清单应用')) && msgs.some((m) => m.innerText.includes('Emma'));
+  })()`);
+  await record("L04", convo, "对话流含用户需求与智能体署名消息");
+  await checkRightPanelTabsAndZip();
+  await checkTabKeyboardAndDeviceToggle();
 }
 
 async function runGeneratedAppCrudChecks(): Promise<void> {
@@ -923,22 +930,34 @@ async function scenarioMainChain(): Promise<void> {
 }
 
 // ---------------- 场景 C: 迭代/回滚/@ 指定 (承场景 B 工作区) ----------------
+async function runIterateRequirement(text: string): Promise<boolean> {
+  await setField("textarea[aria-label='说出你想做的应用']", text);
+  await clickTextRetry("开始生成");
+  const t0 = Date.now();
+  while (Date.now() - t0 < 60000) {
+    const h = await headline().catch(() => "");
+    if (h && !h.includes("做好了")) break;
+    await sleep(500);
+  }
+  return approveToDone();
+}
+
+async function waitForRollbackV3(): Promise<{ hasV3: boolean; anchor: boolean }> {
+  let hasV3 = false;
+  let anchor = false;
+  const t0 = Date.now();
+  while (Date.now() - t0 < 120000 && !(hasV3 && anchor)) {
+    const t = await bodyText();
+    hasV3 = t.includes("第 3 版");
+    anchor = t.includes("已经回到第") && t.includes("版了");
+    if (!(hasV3 && anchor)) await sleep(600);
+  }
+  return { hasV3, anchor };
+}
+
 async function scenarioIterateRollback(): Promise<void> {
   console.log("\n[场景 C] 对话迭代/回滚/@ 指定");
-  const iterate = async (text: string): Promise<boolean> => {
-    await setField("textarea[aria-label='说出你想做的应用']", text);
-    await clickTextRetry("开始生成");
-    // 防陈旧状态误判: 上一轮的「做好了」headline 在新 run 接管前仍在 DOM 中,
-    // approveToDone 首轮询会误读为已完成 — 先等 headline 离开「做好了」再进审批环
-    const t0 = Date.now();
-    while (Date.now() - t0 < 60000) {
-      const h = await headline().catch(() => "");
-      if (h && !h.includes("做好了")) break;
-      await sleep(500);
-    }
-    return approveToDone();
-  };
-  const okV2 = await iterate("在待办应用里新增一个优先级字段 priority, 类型整数, 展示名 优先级");
+  const okV2 = await runIterateRequirement("在待办应用里新增一个优先级字段 priority, 类型整数, 展示名 优先级");
   await clickText("版本");
   await sleep(800);
   const hasV2 = (await bodyText()).includes("第 2 版");
@@ -952,34 +971,22 @@ async function scenarioIterateRollback(): Promise<void> {
   }
   await record("M12", okV2 && hasV2 && formHasPriority && oldDataKept,
     `迭代生成第 2 版 (新字段表单=${formHasPriority}, 旧数据保留=${oldDataKept})`, await shot("C-v2"));
-  // R06 回滚到第 1 版
   await clickText("版本");
   await sleep(800);
   await clickTextRetry("回到这一版");
-  let hasV3 = false; let anchor = false;
-  {
-    const t0 = Date.now();
-    while (Date.now() - t0 < 120000 && !(hasV3 && anchor)) {
-      const t = await bodyText();
-      hasV3 = t.includes("第 3 版");
-      anchor = t.includes("已经回到第") && t.includes("版了");
-      if (!(hasV3 && anchor)) await sleep(600);
-    }
-  }
+  const { hasV3, anchor } = await waitForRollbackV3();
   await record("R06", hasV3 && anchor, `回滚后新增 restore 版本行 (版本行=${hasV3}, 对话锚点=${anchor})`, await shot("C-rollback"));
-  // R07 回滚点再迭代
-  const okV4 = await iterate("在待办应用里新增一个优先级字段 priority, 类型整数, 展示名 优先级");
+  const okV4 = await runIterateRequirement("在待办应用里新增一个优先级字段 priority, 类型整数, 展示名 优先级");
   await clickText("版本");
   await sleep(800);
   const hasV4 = (await bodyText()).includes("第 4 版");
   await record("R07", okV4 && hasV4, "从回滚点再迭代生成第 4 版");
-  // M13 @Bob 指定
   await setField("textarea[aria-label='说出你想做的应用']", "@Bob 新增一个备注字段 remark, 类型文本, 展示名 备注");
   await clickText("开始生成");
   const leadOk = await waitText("这一轮由 Bob 带头", 60000);
   const specified = (await bodyText()).includes("你指定的");
   await record("M13", leadOk && specified, "@Bob 文本指定后主导标注 Bob 且注明你指定的");
-  await approveToDone(180000); // 收尾, 不计点
+  await approveToDone(180000);
 }
 
 // ---------------- 场景 D: 干净发布 (承场景 C) ----------------
@@ -1130,35 +1137,7 @@ async function scenarioClarify(): Promise<void> {
 }
 
 // ---------------- 场景 H: @ 浮层与左栏其余功能 ----------------
-async function scenarioRail(): Promise<void> {
-  console.log("\n[场景 H] @ 浮层/左栏功能");
-  await goHome();
-  await setField("input[aria-label='空项目名称']", "左栏功能测试项目");
-  await clickText("新建空项目");
-  await waitText("左栏功能测试项目", 20000);
-  await clickText("左栏功能测试项目");
-  await waitText("还没有对话", 20000);
-  await record("L14", (await disabledOf("开始生成")) === true, "需求为空时开始生成禁用");
-  await setField("textarea[aria-label='说出你想做的应用']", "@");
-  const popup = await waitText("这一轮由这位带头", 15000); // 文案随 F-UI-21 指代回改
-  const noQa = await cdp.ev<boolean>(`(() => {
-    const p = document.querySelector('.mention-popup');
-    return !!p && !p.innerText.includes('检查员');
-  })()`);
-  await record("L07", popup && noQa, "@ 浮层打开且候选不含检查员", await shot("H-mention"));
-  await setField("textarea[aria-label='说出你想做的应用']", "@zz");
-  const noHit = await waitText("没有找到这位成员", 15000);
-  await record("L09", noHit, "@ 无匹配时呈现没有找到这位成员");
-  await setField("textarea[aria-label='说出你想做的应用']", "@");
-  await waitText("这一轮由这位带头", 15000);
-  await clickText("@Bob");
-  const chip = await waitText("这一轮由 Bob 带头", 15000);
-  const cleared = (await fieldValue("textarea[aria-label='说出你想做的应用']")).trim() === "";
-  await record("L08", chip && cleared, `选择 Bob 后主导 chip 出现且 @ 片段清除 (输入框='${await fieldValue("textarea[aria-label='说出你想做的应用']")}')`);
-  await clickText("取消");
-  const chipGone = await waitGone("这一轮由 Bob 带头", 15000);
-  await record("L10", chipGone, "点取消后主导 chip 消失");
-  // K02 @ 浮层键盘: 上下键移动活动项, Escape 关闭, Enter 选中
+async function checkMentionPopupAndKeyboard(): Promise<void> {
   const openMention = async (): Promise<void> => {
     await setField("textarea[aria-label='说出你想做的应用']", "");
     await setField("textarea[aria-label='说出你想做的应用']", "@");
@@ -1195,15 +1174,15 @@ async function scenarioRail(): Promise<void> {
     `@ 浮层键盘与ARIA=${ariaOk}: 下移 ${k1}→${k2}, 上移回 ${k3}, Escape 关闭=${escClosed}, Enter 选中 ${picked} (chip=${kbChip})`);
   await clickText("取消");
   await waitGone(`这一轮由 ${picked} 带头`, 15000);
-  await checkReducedMotionAndControls();
-  // L05 示例 chip 发起 + L13 停下来
+}
+
+async function checkRailExampleStopAndUpload(): Promise<void> {
   await clickText("做一个记账本应用");
   const started = await waitText("开始了", 30000);
   await record("L05", started, "左栏示例 chip 点击即发起生成");
   await clickTextRetry("停下来");
   const stopped = await waitHeadline("已经停下来了", 60000);
   await record("L13", stopped, "运行中点停下来后呈现已停下来状态", await shot("H-stopped"));
-  // L11/L12 文件上传
   const doc = await cdp.send("DOM.getDocument", {}, pageSession) as { root?: { nodeId: number } };
   const rootId = doc.root?.nodeId ?? 0;
   const q = await cdp.send("DOM.querySelector", { nodeId: rootId, selector: "input[type='file']" }, pageSession) as { nodeId?: number };
@@ -1220,6 +1199,39 @@ async function scenarioRail(): Promise<void> {
     await record("L11", false, "未找到文件上传 input");
     await record("L12", null, "上传 input 缺失, 非法类型未测");
   }
+}
+
+async function scenarioRail(): Promise<void> {
+  console.log("\n[场景 H] @ 浮层/左栏功能");
+  await goHome();
+  await setField("input[aria-label='空项目名称']", "左栏功能测试项目");
+  await clickText("新建空项目");
+  await waitText("左栏功能测试项目", 20000);
+  await clickText("左栏功能测试项目");
+  await waitText("还没有对话", 20000);
+  await record("L14", (await disabledOf("开始生成")) === true, "需求为空时开始生成禁用");
+  await setField("textarea[aria-label='说出你想做的应用']", "@");
+  const popup = await waitText("这一轮由这位带头", 15000);
+  const noQa = await cdp.ev<boolean>(`(() => {
+    const p = document.querySelector('.mention-popup');
+    return !!p && !p.innerText.includes('检查员');
+  })()`);
+  await record("L07", popup && noQa, "@ 浮层打开且候选不含检查员", await shot("H-mention"));
+  await setField("textarea[aria-label='说出你想做的应用']", "@zz");
+  const noHit = await waitText("没有找到这位成员", 15000);
+  await record("L09", noHit, "@ 无匹配时呈现没有找到这位成员");
+  await setField("textarea[aria-label='说出你想做的应用']", "@");
+  await waitText("这一轮由这位带头", 15000);
+  await clickText("@Bob");
+  const chip = await waitText("这一轮由 Bob 带头", 15000);
+  const cleared = (await fieldValue("textarea[aria-label='说出你想做的应用']")).trim() === "";
+  await record("L08", chip && cleared, `选择 Bob 后主导 chip 出现且 @ 片段清除 (输入框='${await fieldValue("textarea[aria-label='说出你想做的应用']")}')`);
+  await clickText("取消");
+  const chipGone = await waitGone("这一轮由 Bob 带头", 15000);
+  await record("L10", chipGone, "点取消后主导 chip 消失");
+  await checkMentionPopupAndKeyboard();
+  await checkReducedMotionAndControls();
+  await checkRailExampleStopAndUpload();
 }
 
 // ---------------- 场景 I: 首页示例卡四张 ----------------
@@ -1240,25 +1252,7 @@ async function scenarioExamples(): Promise<void> {
 }
 
 // ---------------- 场景 J: 异常与边界 ----------------
-async function scenarioExceptions(): Promise<void> {
-  console.log("\n[场景 J] 异常与边界");
-  // H12 超长需求
-  await goHome();
-  const longReq = "做一个待办清单应用, 可以添加、完成和删除待办事项, 还要能按日期查看每天的安排, 并且可以给重要的事情加上标记, 方便我一眼就找到最重要的事情, 同时希望界面简单清楚, 家里人打开也能马上会用, 不用学就会操作的那种应用";
-  await setField("textarea[aria-label='描述你想做的应用']", longReq);
-  await clickTextRetry("开始做");
-  const inWs = await waitText("请你确认", 120000);
-  const tailShown = (await bodyText()).includes("不用学就会操作的那种应用");
-  const noOverflow = await cdp.ev<boolean>("document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1");
-  await record("H12", inWs && tailShown && noOverflow, `超长需求 (${longReq.length} 字) 完整呈现且页面无横向溢出`, await shot("J-long-req"));
-  await clickText("全部应用");
-  // X01 特殊字符
-  await setField("textarea[aria-label='描述你想做的应用']", "做一个留言板 <script>alert(1)</script> 带\"引号\"和😀的应用");
-  await clickTextRetry("开始做");
-  const xIn = await waitText("带\"引号\"和😀的应用", 60000);
-  await record("X01", xIn && cdp.dialogs.length === 0, "特殊字符需求原样呈现, 脚本未执行 (无弹窗)", await shot("J-special"));
-  await clickText("全部应用");
-  // X02 快速连点
+async function checkRapidSubmitIdempotency(): Promise<void> {
   await setField("textarea[aria-label='描述你想做的应用']", "做一个库存管理应用, 可以记录商品出入库");
   const pt = await cdp.ev<{ x: number; y: number } | null>(`(() => {
     const b = [...document.querySelectorAll('button')].find((e) => e.innerText.includes('开始做'));
@@ -1276,18 +1270,17 @@ async function scenarioExceptions(): Promise<void> {
   await waitText("全部应用", 60000);
   await clickText("全部应用");
   await waitText("我的应用", 30000);
-  // 项目列表异步加载 (items=null 时显示「正在加载…」且无卡片), 等首张卡或空状态出现再计数
-  await (async () => {
-    const t0 = Date.now();
-    while (Date.now() - t0 < 30000) {
-      const loaded = await cdp.ev<boolean>("document.querySelectorAll('.project-card').length > 0 || document.body.innerText.includes('还没有做过应用')");
-      if (loaded) return;
-      await sleep(400);
-    }
-  })();
+  const t0 = Date.now();
+  while (Date.now() - t0 < 30000) {
+    const loaded = await cdp.ev<boolean>("document.querySelectorAll('.project-card').length > 0 || document.body.innerText.includes('还没有做过应用')");
+    if (loaded) break;
+    await sleep(400);
+  }
   const projCount = await cdp.ev<number>(`[...document.querySelectorAll('.project-card')].filter((c) => c.innerText.includes('库存')).length`);
   await record("X02", projCount === 1, `开始做连点 3 次后库存类项目数 = ${projCount} (期望 1)`, await shot("J-rapid"));
-  // X03 生成中刷新
+}
+
+async function checkReloadRecoveryAndAbstain(): Promise<void> {
   const pidName = "刷新恢复测试项目";
   await setField("input[aria-label='空项目名称']", pidName);
   await clickText("新建空项目");
@@ -1297,18 +1290,14 @@ async function scenarioExceptions(): Promise<void> {
   await cdp.ev<boolean>("(() => { const c = document.querySelector('.switch-row input[type=checkbox]'); if (c && !c.checked) { c.click(); } return !!c && c.checked; })()");
   await setField("textarea[aria-label='说出你想做的应用']", "做一个图书管理应用, 可以登记图书并记录借出和归还");
   await clickText("开始生成");
-  const midState = await (async () => {
-    const t0 = Date.now();
-    while (Date.now() - t0 < 60000) {
-      const h = await headline().catch(() => "");
-      if (h && !h.includes("还没有开始") && !h.includes("做好了")) return h;
-      if (h.includes("做好了")) return "已完成";
-      await sleep(300);
-    }
-    return "";
-  })();
-  // 工作区地址即 /projects/<id>: 刷新后原地回到这个项目的工作区 (不经项目
-  // 列表、不需再点一次), 进度按服务端事件重放恢复
+  let midState = "";
+  const t0 = Date.now();
+  while (Date.now() - t0 < 60000) {
+    const h = await headline().catch(() => "");
+    if (h && !h.includes("还没有开始") && !h.includes("做好了")) { midState = h; break; }
+    if (h.includes("做好了")) { midState = "已完成"; break; }
+    await sleep(300);
+  }
   const inWorkspace = "new RegExp('^/projects/[0-9a-f]{8}$').test(location.pathname)";
   const urlBefore = await cdp.ev<string>("location.pathname");
   let stayed = await cdp.ev<boolean>(inWorkspace);
@@ -1322,7 +1311,6 @@ async function scenarioExceptions(): Promise<void> {
   const tlRows = await cdp.ev<number>("document.querySelectorAll('.tl-entry').length");
   const headNow = await headline().catch(() => "");
   await record("X03", stayed && recovered && tlRows >= 5, `生成中 (${midState}) 刷新后原地留在工作区 (${urlBefore}, 留在原地=${stayed}) 并恢复完成, 时间线 ${tlRows} 条, 当前 headline=${headNow}`, await shot("J-reload"));
-  // M14 过短需求弃权
   await goHome();
   await setField("input[aria-label='空项目名称']", "弃权测试项目");
   await clickText("新建空项目");
@@ -1333,6 +1321,26 @@ async function scenarioExceptions(): Promise<void> {
   await clickText("开始生成");
   const abstain = await waitText("还差一点信息", 60000);
   await record("M14", abstain, "3 字需求呈现还差一点信息 (弃权人话), 不生成版本", await shot("J-abstain"));
+}
+
+async function scenarioExceptions(): Promise<void> {
+  console.log("\n[场景 J] 异常与边界");
+  await goHome();
+  const longReq = "做一个待办清单应用, 可以添加、完成和删除待办事项, 还要能按日期查看每天的安排, 并且可以给重要的事情加上标记, 方便我一眼就找到最重要的事情, 同时希望界面简单清楚, 家里人打开也能马上会用, 不用学就会操作的那种应用";
+  await setField("textarea[aria-label='描述你想做的应用']", longReq);
+  await clickTextRetry("开始做");
+  const inWs = await waitText("请你确认", 120000);
+  const tailShown = (await bodyText()).includes("不用学就会操作的那种应用");
+  const noOverflow = await cdp.ev<boolean>("document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1");
+  await record("H12", inWs && tailShown && noOverflow, `超长需求 (${longReq.length} 字) 完整呈现且页面无横向溢出`, await shot("J-long-req"));
+  await clickText("全部应用");
+  await setField("textarea[aria-label='描述你想做的应用']", "做一个留言板 <script>alert(1)</script> 带\"引号\"和😀的应用");
+  await clickTextRetry("开始做");
+  const xIn = await waitText("带\"引号\"和😀的应用", 60000);
+  await record("X01", xIn && cdp.dialogs.length === 0, "特殊字符需求原样呈现, 脚本未执行 (无弹窗)", await shot("J-special"));
+  await clickText("全部应用");
+  await checkRapidSubmitIdempotency();
+  await checkReloadRecoveryAndAbstain();
 }
 
 // ---------------- 场景 K: 移动视口主链 ----------------
@@ -1677,18 +1685,14 @@ const ORDER = IS_SIM
   ? ["simrepair"]
   : ["smoke", "home", "examples", "main", "iterate", "publish", "blocked", "anyway", "warnings", "clarify", "rail", "exceptions", "streaming", "autofollow", "destructive", "usage", "isolation", "noauth", "mobile"];
 
-async function main(): Promise<void> {
-  const mainT0 = Date.now();
-  // --only 缺省时跑全量 ORDER: 旧写法在无 --only 时取 argv[0] (node
-  // 路径) 作过滤集, 场景循环零执行却照常打印 DONE 全过 — 静默假绿
-  // (2026-12-15 全链路梳理终局验收实测发现并修复)。
+function resolveOnlyScenarios(): string[] {
   const onlyIdx = process.argv.indexOf("--only");
   const onlyArg = process.argv.find((a) => a.startsWith("--only="))?.slice(7)
     ?? (onlyIdx >= 0 ? process.argv[onlyIdx + 1] : undefined);
-  const only = onlyArg && !onlyArg.startsWith("--") ? onlyArg.split(",") : ORDER;
-  // 主面全量跑从空账本开始: 账上每一条都必须是这一轮跑出来的 — 合并旧账时,
-  // 已改名/删除的编号会带着旧的 pass 留下来充数。只有局部复测 (--only) 与
-  // 接在主面之后的仿真相才合并既有结果, 按编号 upsert。
+  return onlyArg && !onlyArg.startsWith("--") ? onlyArg.split(",") : ORDER;
+}
+
+async function prepareUiFixturesAndLedger(only: string[]): Promise<void> {
   const freshLedger = !IS_SIM && only.length === ORDER.length;
   if (!freshLedger) {
     try {
@@ -1702,8 +1706,18 @@ async function main(): Promise<void> {
   await mkdir(FIXTURES, { recursive: true });
   await writeFile(path.join(FIXTURES, "sample.csv"), "name,amount\n午餐,25\n");
   await writeFile(path.join(FIXTURES, "evil.exe"), "MZ-fake-executable-for-ui-test");
-  const cluster = await startPg({ port: PG_PORT, dataDir: DATA_DIR, logFile: PG_LOG });
-  const procs: ChildProcess[] = [];
+}
+
+async function bootUiStack(adminUrl: string, procs: ChildProcess[]): Promise<void> {
+  const admin = new Client({ connectionString: adminUrl });
+  await admin.connect();
+  try {
+    await admin.query(`create database ${IS_SIM ? "atoms_ui2_sim" : "atoms_ui2"}`);
+  } finally {
+    await admin.end().catch(() => undefined);
+  }
+  const pool = createPool(DB_URL);
+  try { await runMigrations(pool); } finally { await pool.end().catch(() => undefined); }
   const spawnBg = (cmd: string, args: string[], cwd: string, env: Record<string, string>, tag: string) => {
     const p = spawn(cmd, args, { cwd, env: { ...process.env, ...env } });
     p.stdout?.on("data", (d: Buffer) => process.stdout.write(`[${tag}] ${d}`));
@@ -1711,63 +1725,59 @@ async function main(): Promise<void> {
     procs.push(p);
     return p;
   };
+  spawnBg(process.execPath, ["--import", "tsx", SERVER_ENTRY], SERVER_DIR, {
+    DATABASE_URL: DB_URL,
+    MASTER_KEY: Buffer.alloc(32, 7).toString("base64"),
+    PORT: String(HTTP_PORT),
+    PROJECTS_DIR,
+    SANDBOX_PORT_START: SANDBOX_START,
+    SANDBOX_PORT_END: SANDBOX_END,
+    PLATFORM_INTERNAL_URL: BASE,
+    PUBLIC_ORIGIN: WEB,
+    LLM_PROVIDER: "fake",
+    ...(IS_SIM ? { UI_SIM_PROVIDER: PHASE === "sim-flaky" ? "flaky" : "broken" } : {}),
+  }, "server");
+  spawnBg(process.execPath, [path.join(WEB_DIR, "node_modules", "vite", "bin", "vite.js"), "--port", String(WEB_PORT), "--strictPort"], WEB_DIR, {}, "vite");
+  spawnBg(CHROME, [...chromeHeadlessArgs(CHROME), "--remote-debugging-port=" + CDP_PORT, "--remote-debugging-address=127.0.0.1",
+    "--no-sandbox", "--disable-gpu", "--window-size=1440,900", `--user-data-dir=${CHROME_PROFILE}`,
+    "about:blank"], os.tmpdir(), {}, "chrome");
+
+  let healthy = false;
+  for (let i = 0; i < 90 && !healthy; i++) {
+    try {
+      const a = await fetch(`${BASE}/healthz`);
+      const b = await fetch(`${WEB}/`);
+      const c = await fetch(`http://127.0.0.1:${CDP_PORT}/json/version`);
+      healthy = a.ok && b.ok && c.ok;
+    } catch { /* retry */ }
+    if (!healthy) await sleep(700);
+  }
+  if (!healthy) throw new Error("server/web/chrome 未就绪");
+}
+
+async function attachUiCdpSession(): Promise<void> {
+  cdp = new Cdp();
+  await cdp.connect();
+  await cdp.send("Target.setDiscoverTargets", { discover: true });
+  const t = await cdp.send("Target.createTarget", { url: WEB + "/" }) as { targetId?: string };
+  const att = await cdp.send("Target.attachToTarget", { targetId: t.targetId, flatten: true }) as { sessionId?: string };
+  pageSession = att.sessionId;
+  await cdp.send("Page.enable", {}, pageSession);
+  await cdp.send("Runtime.enable", {}, pageSession);
+  await cdp.send("DOM.enable", {}, pageSession);
+  await sleep(1500);
+}
+
+async function main(): Promise<void> {
+  const mainT0 = Date.now();
+  const only = resolveOnlyScenarios();
+  await prepareUiFixturesAndLedger(only);
+  const cluster = await startPg({ port: PG_PORT, dataDir: DATA_DIR, logFile: PG_LOG });
+  const procs: ChildProcess[] = [];
   try {
-    const admin = new Client({ connectionString: cluster.adminUrl });
-    await admin.connect();
-    try {
-      await admin.query(`create database ${IS_SIM ? "atoms_ui2_sim" : "atoms_ui2"}`);
-    } finally {
-      await admin.end().catch(() => undefined);
-    }
-    const pool = createPool(DB_URL);
-    try {
-      await runMigrations(pool);
-    } finally {
-      await pool.end().catch(() => undefined);
-    }
-    spawnBg(process.execPath, ["--import", "tsx", SERVER_ENTRY], SERVER_DIR, {
-      DATABASE_URL: DB_URL,
-      MASTER_KEY: Buffer.alloc(32, 7).toString("base64"),
-      PORT: String(HTTP_PORT),
-      PROJECTS_DIR,
-      SANDBOX_PORT_START: SANDBOX_START,
-      SANDBOX_PORT_END: SANDBOX_END,
-      PLATFORM_INTERNAL_URL: BASE,
-      PUBLIC_ORIGIN: WEB,
-      LLM_PROVIDER: "fake",
-      ...(IS_SIM ? { UI_SIM_PROVIDER: PHASE === "sim-flaky" ? "flaky" : "broken" } : {}),
-    }, "server");
-    // vite 走包内真实 JS 入口 (node_modules/.bin 下是 POSIX shell 垫片, Windows 无法直接 spawn)
-    spawnBg(process.execPath, [path.join(WEB_DIR, "node_modules", "vite", "bin", "vite.js"), "--port", String(WEB_PORT), "--strictPort"], WEB_DIR, {}, "vite");
-    spawnBg(CHROME, [...chromeHeadlessArgs(CHROME), "--remote-debugging-port=" + CDP_PORT, "--remote-debugging-address=127.0.0.1",
-      "--no-sandbox", "--disable-gpu", "--window-size=1440,900", `--user-data-dir=${CHROME_PROFILE}`,
-      "about:blank"], os.tmpdir(), {}, "chrome");
-
-    let healthy = false;
-    for (let i = 0; i < 90 && !healthy; i++) {
-      try {
-        const a = await fetch(`${BASE}/healthz`);
-        const b = await fetch(`${WEB}/`);
-        const c = await fetch(`http://127.0.0.1:${CDP_PORT}/json/version`);
-        healthy = a.ok && b.ok && c.ok;
-      } catch { /* retry */ }
-      if (!healthy) await sleep(700);
-    }
-    if (!healthy) throw new Error("server/web/chrome 未就绪");
+    await bootUiStack(cluster.adminUrl, procs);
     TIMINGS.stackReadyMs = Date.now() - mainT0;
-
-    cdp = new Cdp();
-    await cdp.connect();
-    // OOPIF (预览 iframe) 目标须先开发现, 否则 Target.getTargets 只返回 page 目标
-    await cdp.send("Target.setDiscoverTargets", { discover: true });
-    const t = await cdp.send("Target.createTarget", { url: WEB + "/" }) as { targetId?: string };
-    const att = await cdp.send("Target.attachToTarget", { targetId: t.targetId, flatten: true }) as { sessionId?: string };
-    pageSession = att.sessionId;
-    await cdp.send("Page.enable", {}, pageSession);
-    await cdp.send("Runtime.enable", {}, pageSession);
-    await cdp.send("DOM.enable", {}, pageSession);
-    await sleep(1500);
-
+    await attachUiCdpSession();
     for (const name of ORDER) {
       if (!only.includes(name)) continue;
       try {
@@ -1779,7 +1789,6 @@ async function main(): Promise<void> {
   } finally {
     for (const p of procs) { try { p.kill("SIGTERM"); } catch { /* 已退出 */ } }
     await killByCommandLine(PROJECTS_DIR);
-    // 浏览器的渲染/崩溃上报等子进程按 profile 目录认领清掉 (强杀主进程后可能残留并占住 profile)
     await killByCommandLine(CHROME_PROFILE);
     await cluster.stop().catch(() => undefined);
   }
