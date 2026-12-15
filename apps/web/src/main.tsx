@@ -29,15 +29,20 @@ type Boot =
   | { kind: "error"; message: string }
   | { kind: "ready"; me: MeDTO };
 
-async function bootSession(): Promise<MeDTO> {
-  try {
-    return await api.me();
-  } catch (err) {
-    if (!(err instanceof ApiClientError && err.http === 401)) throw err;
-    const g = await api.guest();
-    setCsrf(g.csrfToken);
-    return await api.me();
+let bootInFlight: Promise<MeDTO> | null = null;
+
+function bootSession(): Promise<MeDTO> {
+  if (!bootInFlight) {
+    // POST /api/auth/guest 幂等复用已有有效会话, 首访静默建访客会话, 避免首屏多余 401 报错
+    bootInFlight = (async () => {
+      const g = await api.guest();
+      setCsrf(g.csrfToken);
+      return await api.me();
+    })().finally(() => {
+      bootInFlight = null;
+    });
   }
+  return bootInFlight;
 }
 
 function App() {

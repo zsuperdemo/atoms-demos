@@ -74,9 +74,25 @@ function runQuiet(cmd, args) {
   });
 }
 
+function runCapture(cmd, args) {
+  return new Promise((resolve) => {
+    // 仅用于同步退出命令 (如 initdb): 不拉起守护进程, 管道不会悬挂, 失败可带出 stderr 尾部。
+    const child = spawn(cmd, args, { stdio: ["ignore", "ignore", "pipe"], env: { ...process.env, LC_ALL: "C" } });
+    let stderr = "";
+    child.stderr?.on("data", (chunk) => { stderr += chunk.toString("utf8"); });
+    child.on("error", (e) => resolve({ code: -1, stderr: e.message }));
+    child.on("close", (code) => resolve({ code: code ?? -1, stderr }));
+  });
+}
+
 function pg(tool, args) {
   const bin = path.join(pgBin(), `${tool}${EXE}`);
   return AS_PG_USER ? runQuiet("runuser", ["-u", PG_USER, "--", bin, ...args]) : runQuiet(bin, args);
+}
+
+function pgCapture(tool, args) {
+  const bin = path.join(pgBin(), `${tool}${EXE}`);
+  return AS_PG_USER ? runCapture("runuser", ["-u", PG_USER, "--", bin, ...args]) : runCapture(bin, args);
 }
 
 /**
@@ -100,8 +116,11 @@ export async function startPgCluster({ port, dataDir, logFile, reset }) {
     const initArgs = ["-D", dataDir, "-U", "postgres", "--auth=trust", "--no-instructions", "-E", "UTF8"];
     // Windows 默认按系统区域取编码 (中文系统为 GBK, 非合法服务端编码), 显式钉 C 区域。
     if (IS_WIN) initArgs.push("--locale=C");
-    const initCode = await pg("initdb", initArgs);
-    if (initCode !== 0) throw new Error(`initdb 失败 (exit ${initCode}): ${dataDir}`);
+    const { code: initCode, stderr: initErr } = await pgCapture("initdb", initArgs);
+    if (initCode !== 0) {
+      const tail = initErr.trim().split("\n").slice(-15).join("\n");
+      throw new Error(`initdb 失败 (exit ${initCode}): ${dataDir}${tail ? `\n${tail}` : ""}`);
+    }
   }
   if (reset || !(await running())) {
     await rm(logFile, { force: true }).catch(() => undefined);

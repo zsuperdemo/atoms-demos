@@ -769,13 +769,15 @@ async function runMainRightPanelChecks(done: boolean): Promise<void> {
   await record("L04", convo, "对话流含用户需求与智能体署名消息");
   await clickText("详细记录");
   const rec = await waitText("原始事件", 15000);
+  // 切换至详细记录会立刻触发一次日志刷新 (按钮文案短暂为「正在刷新…」), 等其 settle 后再断言。
+  const refreshReady = await waitText("刷新输出", 10000);
   const recCodes = await cdp.ev<boolean>(`(() => {
     const t = document.body.innerText;
     return (t.includes('run.created') || t.includes('step.'))
       && !!document.querySelector('.raw-events-box') && !!document.querySelector('.console-box')
       && t.includes('刷新输出') && t.includes('复制日志');
   })()`);
-  await record("R04", rec && recCodes, "详细记录页签双区独立呈现原始事件码、运行输出与刷新/复制按钮");
+  await record("R04", rec && refreshReady && recCodes, "详细记录页签双区独立呈现原始事件码、运行输出与刷新/复制按钮");
   await clickText("版本");
   primaryCounts.version = await countVisiblePrimaryButtons();
   const vcard = await cdp.ev<boolean>(`(() => {

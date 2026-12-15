@@ -169,7 +169,7 @@ export function ProjectListPage({
       <section className="hero" aria-label="一句话做应用">
         <div className="hero-glow" aria-hidden="true" />
         <h1>说一句话, 做出一个应用</h1>
-        <p className="hero-sub">不用懂技术。把你想要的东西说出来, 剩下的交给我们。</p>
+        <p className="hero-sub">不用懂技术，说出你想要的，剩下的交给我们。</p>
         <form
           className="hero-input"
           onSubmit={(e) => {

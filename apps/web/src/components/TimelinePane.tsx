@@ -163,25 +163,60 @@ function TimelineList({
 function useAutoFollow(signal: string, runActive: boolean) {
   const mainRef = useRef<HTMLElement>(null);
   const autoFollowRef = useRef(true);
+  const jumpingRef = useRef(false);
+  const jumpTimerRef = useRef<number | null>(null);
+  const lastScrollTopRef = useRef(0);
   const prevSignalRef = useRef("");
   const [unread, setUnread] = useState(0);
+
+  function clearJumpGuard() {
+    jumpingRef.current = false;
+    if (jumpTimerRef.current !== null) {
+      window.clearTimeout(jumpTimerRef.current);
+      jumpTimerRef.current = null;
+    }
+  }
 
   function scrollToBottom() {
     const el = mainRef.current;
     if (!el) return;
-    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    el.scrollTo({ top: el.scrollHeight, behavior: reduced ? "auto" : "smooth" });
+    jumpingRef.current = true;
     autoFollowRef.current = true;
+    // 同步直落到底, 消除 smooth 动画中间帧触发 onScroll 误判为「用户上滚」的竞态
+    el.scrollTop = el.scrollHeight;
+    lastScrollTopRef.current = el.scrollTop;
     setUnread(0);
+    if (jumpTimerRef.current !== null) window.clearTimeout(jumpTimerRef.current);
+    jumpTimerRef.current = window.setTimeout(() => {
+      jumpingRef.current = false;
+      jumpTimerRef.current = null;
+    }, 250);
   }
 
   function handleScroll() {
     const el = mainRef.current;
     if (!el) return;
-    const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight <= 48;
-    autoFollowRef.current = nearBottom;
-    if (nearBottom) setUnread(0);
+    const top = el.scrollTop;
+    const nearBottom = el.scrollHeight - top - el.clientHeight <= 48;
+    const scrolledUp = top < lastScrollTopRef.current - 4;
+    lastScrollTopRef.current = top;
+    if (nearBottom) {
+      clearJumpGuard();
+      autoFollowRef.current = true;
+      setUnread(0);
+      return;
+    }
+    if (scrolledUp) {
+      clearJumpGuard();
+      autoFollowRef.current = false;
+      return;
+    }
+    if (!jumpingRef.current) {
+      autoFollowRef.current = false;
+    }
   }
+
+  useEffect(() => () => clearJumpGuard(), []);
 
   useEffect(() => {
     if (prevSignalRef.current === signal) return;

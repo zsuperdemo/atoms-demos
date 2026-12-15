@@ -55,6 +55,7 @@ export function DetailedLogPane({
           <button
             type="button"
             className="btn-text"
+            aria-label="刷新输出"
             disabled={refreshingLogs}
             onClick={onRefreshLogs}
           >

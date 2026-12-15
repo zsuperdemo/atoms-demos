@@ -19,15 +19,16 @@
  * 平台配置原样透传。参数: --skip-build 跳过第 3 步。
  * Ctrl+C 退出: 先停平台 (它会清掉全部沙箱子进程), 再停数据库。
  */
-import { spawn } from "node:child_process";
-import { randomBytes } from "node:crypto";
-import { existsSync } from "node:fs";
+import { execFileSync, spawn } from "node:child_process";
+import { createHash, randomBytes } from "node:crypto";
+import { existsSync, realpathSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { startPgCluster } from "./lib/pg-local.mjs";
 
-const repoRoot = fileURLToPath(new URL("..", import.meta.url));
+const repoRoot = path.resolve(fileURLToPath(new URL("..", import.meta.url)));
 const serverDir = path.join(repoRoot, "apps", "server");
 const webDir = path.join(repoRoot, "apps", "web");
 const sharedDir = path.join(repoRoot, "packages", "shared");
@@ -60,6 +61,44 @@ async function masterKey() {
   return key;
 }
 
+/** macOS 下探测目标目录所在挂载卷的文件系统类型 (如 apfs / exfat / msdos)。 */
+function detectDarwinFsType(targetPath) {
+  if (process.platform !== "darwin") return null;
+  try {
+    const resolved = realpathSync(targetPath);
+    const out = execFileSync("mount", [], { encoding: "utf8" });
+    let bestLen = -1;
+    let bestFs = null;
+    for (const line of out.split("\n")) {
+      const m = /^.+?\s+on\s+(.+?)\s+\(([^,)]+)/.exec(line);
+      if (!m) continue;
+      const mountPoint = m[1];
+      const fsType = m[2].toLowerCase();
+      const matched = resolved === mountPoint
+        || (mountPoint === "/" ? resolved.startsWith("/") : resolved.startsWith(`${mountPoint}/`));
+      if (matched && mountPoint.length > bestLen) {
+        bestLen = mountPoint.length;
+        bestFs = fsType;
+      }
+    }
+    return bestFs;
+  } catch {
+    return null;
+  }
+}
+
+function resolvePgDataDir() {
+  const fromEnv = process.env["ATOMS_LOCAL_PG_DIR"]?.trim();
+  if (fromEnv) return { dataDir: path.resolve(fromEnv), relocatedFs: null };
+  const fsType = detectDarwinFsType(stateDir);
+  if (fsType && /^(exfat|msdos|fat\d*)$/.test(fsType)) {
+    const hash = createHash("sha256").update(repoRoot).digest("hex").slice(0, 8);
+    const dataDir = path.join(os.homedir(), "Library", "Application Support", "atoms-demo", `pg-${hash}`);
+    return { dataDir, relocatedFs: fsType };
+  }
+  return { dataDir: path.join(stateDir, "pg"), relocatedFs: null };
+}
+
 async function main() {
   if (!existsSync(path.join(serverDir, "node_modules", "tsx"))) {
     die("依赖未安装: 先在仓库根执行 pnpm install (没有 pnpm 时: npx --yes pnpm@10.28.0 install)");
@@ -71,11 +110,15 @@ async function main() {
   await mkdir(stateDir, { recursive: true });
   const pgPort = Number(process.env["ATOMS_LOCAL_PG_PORT"] ?? "55432");
   const port = process.env["PORT"] ?? "8080";
+  const { dataDir: pgDataDir, relocatedFs } = resolvePgDataDir();
+  if (relocatedFs) {
+    say(`检测到 .atoms-local 位于 ${relocatedFs} 卷 (macOS 侧车文件与 PG initdb 冲突), 数据库目录自动迁至本机 APFS: ${pgDataDir} (密钥与项目文件仍在 .atoms-local)`);
+  }
 
-  say(`启动内置数据库 (127.0.0.1:${pgPort}, 数据在 .atoms-local/pg)`);
+  say(`启动内置数据库 (127.0.0.1:${pgPort}, 数据在 ${pgDataDir})`);
   const cluster = await startPgCluster({
     port: pgPort,
-    dataDir: path.join(stateDir, "pg"),
+    dataDir: pgDataDir,
     logFile: path.join(stateDir, "pg.log"),
     reset: false,
   });
