@@ -2,7 +2,7 @@
   {
     "id": "SMK01",
     "result": "pass",
-    "detail": "金路走通 (生成完成=true, 预览新增=true, 发布=true); 分段ms={\"stackReadyMs\":2184,\"homeMs\":610,\"generateMs\":1421,\"previewMs\":408,\"publishMs\":1225,\"totalMs\":3664}",
+    "detail": "金路走通 (生成完成=true, 预览新增=true, 发布=true); 分段ms={\"stackReadyMs\":2392,\"homeMs\":608,\"generateMs\":1416,\"previewMs\":413,\"publishMs\":1126,\"totalMs\":3563}",
     "shot": "shots/S-smoke-done.png"
   },
   {
@@ -64,7 +64,7 @@
   {
     "id": "X05",
     "result": "pass",
-    "detail": "工作区地址 /projects/237537e8: 后退回工作区=true, 前进回列表=true, 地址直开=true"
+    "detail": "工作区地址 /projects/2663556e: 后退回工作区=true, 前进回列表=true, 地址直开=true"
   },
   {
     "id": "X06",
@@ -155,7 +155,7 @@
   {
     "id": "M07",
     "result": "pass",
-    "detail": "确认方案后构建推进至完成 (途经动手搭建=false)"
+    "detail": "确认方案后构建推进至完成 (途经动手搭建=true)"
   },
   {
     "id": "M08",
@@ -171,7 +171,7 @@
   {
     "id": "M16",
     "result": "pass",
-    "detail": "完成态事实小结 (text='总耗时 0.6 秒 完成 9 步', durOk=true, stepOk=true)"
+    "detail": "完成态事实小结 (text='总耗时 0.9 秒 完成 9 步', durOk=true, stepOk=true)"
   },
   {
     "id": "L03",
@@ -471,7 +471,7 @@
   {
     "id": "X03",
     "result": "pass",
-    "detail": "生成中 (检查员正在逐项检查) 刷新后原地留在工作区 (/projects/6055f89b, 留在原地=true) 并恢复完成, 时间线 30 条, 当前 headline=做好了",
+    "detail": "生成中 (Alex 正在动手搭建) 刷新后原地留在工作区 (/projects/655ad743, 留在原地=true) 并恢复完成, 时间线 29 条, 当前 headline=做好了",
     "shot": "shots/J-reload.png"
   },
   {
@@ -483,7 +483,7 @@
   {
     "id": "N02",
     "result": "pass",
-    "detail": "进度条目: 时间线活捕=true (样例「E Emma 正在写产品计划，已生成约 766 字 刚刚」), 同时可见峰值=2 (折叠上限内), 详细记录含 step.progress=true, 全程完成=true",
+    "detail": "进度条目: 时间线活捕=true (样例「A Alex 正在动手搭建，已生成约 6,239 字 刚刚」), 同时可见峰值=1 (折叠上限内), 详细记录含 step.progress=true, 全程完成=true",
     "shot": "shots/N-streaming.png"
   },
   {
@@ -530,7 +530,7 @@
   {
     "id": "V05",
     "result": "pass",
-    "detail": "移动端 Tray-in-Card (.hero-tray)=true, 对称 2x2 示例卡=true (trayPad=6px, cardW=173/173)"
+    "detail": "移动端 Tray-in-Card (.hero-tray)=true, 对称 2x2 示例卡=true (trayPad=5px, cardW=173/173)"
   },
   {
     "id": "V02",

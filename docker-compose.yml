@@ -3,6 +3,7 @@
 services:
   db:
     image: postgres:16
+    restart: unless-stopped
     environment:
       POSTGRES_USER: atoms
       POSTGRES_PASSWORD: atoms
@@ -16,6 +17,7 @@ services:
       retries: 20
   app:
     build: .
+    restart: unless-stopped
     env_file:
       - path: .env
         required: false
@@ -59,7 +61,7 @@ services:
       db:
         condition: service_healthy
     ports:
-      - "8080:8080"
+      - "${HOST_PORT:-8080}:8080"
     volumes:
       # 生成应用的代码与版本库 (git): 与数据库一样须跨容器重建保留
       - projects:/data/projects

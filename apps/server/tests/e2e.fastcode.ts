@@ -19,7 +19,7 @@ const HTTP_PORT = 18084;
 const BASE = `http://127.0.0.1:${HTTP_PORT}`;
 const PROJECTS_DIR = scratchPath("atoms-projects-e2e-fc");
 const DB_URL = `postgres://postgres@127.0.0.1:${PG_PORT}/atoms_fc`;
-const MODEL = "claude-sonnet-5";
+const MODEL = process.env["LLM_MODEL"]?.trim() || "claude-opus-5-5";
 
 let failures = 0;
 function check(name: string, cond: boolean, detail?: string): void {

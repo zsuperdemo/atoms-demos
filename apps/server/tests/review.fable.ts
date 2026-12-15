@@ -1064,7 +1064,7 @@ async function sectionSettingsAuth(): Promise<void> {
   // F6-8: 空串配置回落默认, 不带病运行
   {
     const s = loadSettings({ ...baseEnv, HOST: "", LLM_MODEL: "  ", PROJECTS_DIR: "" } as NodeJS.ProcessEnv);
-    check("F6-8 空串配置回落默认", s.server.host === "127.0.0.1" && s.llm.model === "claude-haiku-4-5" && s.sandbox.projectsDir === "/tmp/atoms-projects",
+    check("F6-8 空串配置回落默认", s.server.host === "127.0.0.1" && s.llm.model === "claude-opus-5-5" && s.sandbox.projectsDir === "/tmp/atoms-projects",
       JSON.stringify({ host: s.server.host, model: s.llm.model, dir: s.sandbox.projectsDir }));
     let named = false;
     try {

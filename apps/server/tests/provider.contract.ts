@@ -6,7 +6,7 @@
  */
 import { createServer, type Server } from "node:http";
 import { AppError, prdSchema } from "@atoms/shared";
-import { FastCodeProvider } from "../src/agents/fastcode.provider.js";
+import { FastCodeProvider, normalizeFastCodeModel } from "../src/agents/fastcode.provider.js";
 import { createProvider } from "../src/agents/providers.js";
 import { loadSettings } from "../src/config/settings.js";
 
@@ -342,11 +342,85 @@ async function testRegistryAndSettings(): Promise<void> {
     && modelForRole(roleSettings, "emma") === "model-emma-x");
 }
 
+async function testMaxTokensAndLengthGuard(): Promise<void> {
+  const specFixture = {
+    version: 1 as const,
+    core: {
+      appName: "待办事项", entity: { name: "task", label: "任务", table: "tasks", fields: [] },
+      endpoints: [], pages: [],
+      design: { primaryColor: "#13524E", density: "comfortable" as const },
+    },
+    filePlan: [], deps: { packages: [] },
+  };
+  await withStub(
+    (count) => ({
+      status: 200,
+      body: {
+        choices: [{ message: { content: count === 3 ? "<html><body>ok</body></html>" : JSON.stringify(PRD_FIXTURE) } }],
+        usage: { prompt_tokens: 10, completion_tokens: 5 },
+      },
+    }),
+    async (baseUrl, captured) => {
+      const p = new FastCodeProvider({
+        baseUrl, apiKey: "k", model: "claude-opus-5.5",
+        timeouts: { prd: 5_000, spec: 5_000, build: 5_000, iteration: 5_000 },
+      });
+      await p.draftPrd("待办");
+      await p.draftSpec(PRD_FIXTURE as never);
+      await p.draftIterationPrd(PRD_FIXTURE as never, "加标签");
+      await p.draftAppPage(specFixture as never);
+      const mts = captured.map((c) => c.body["max_tokens"]);
+      check("max_tokens 按段传递 (prd/spec/iteration=4096, build=16384)",
+        mts[0] === 4096 && mts[1] === 4096 && mts[2] === 4096 && mts[3] === 16384, JSON.stringify(mts));
+      check("点号别名规范化 claude-opus-5.5 → claude-opus-5-5",
+        captured[0]?.body["model"] === "claude-opus-5-5"
+        && normalizeFastCodeModel("claude-opus-5.5") === "claude-opus-5-5"
+        && normalizeFastCodeModel("model-from-config") === "model-from-config",
+        String(captured[0]?.body["model"]));
+    },
+  );
+  await withStub(
+    () => ({
+      status: 200,
+      body: { choices: [{ message: { content: JSON.stringify(PRD_FIXTURE) }, finish_reason: "length" }] },
+    }),
+    async (baseUrl) => {
+      const p = new FastCodeProvider({
+        baseUrl, apiKey: "k", model: "m",
+        timeouts: { prd: 5_000, spec: 5_000, build: 5_000, iteration: 5_000 },
+      });
+      let code = "";
+      try { await p.draftPrd("待办"); } catch (e) { code = e instanceof AppError ? e.code : "NOT_APPERROR"; }
+      check("非流式 finish_reason=length 抛出 LLM_UPSTREAM", code === "LLM_UPSTREAM", code);
+    },
+  );
+  const sseSrv: Server = createServer((_req, res) => {
+    res.writeHead(200, { "content-type": "text/event-stream" });
+    res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: "{\"version\":1" } }] })}\n\n`);
+    res.write(`data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: "length" }] })}\n\n`);
+    res.end("data: [DONE]\n\n");
+  });
+  await new Promise<void>((r) => sseSrv.listen(0, "127.0.0.1", r));
+  try {
+    const addr = sseSrv.address() as { port: number };
+    const p = new FastCodeProvider({
+      baseUrl: `http://127.0.0.1:${addr.port}/v1`, apiKey: "k", model: "m",
+      timeouts: { prd: 5_000, spec: 5_000, build: 5_000, iteration: 5_000 },
+    });
+    let code = "";
+    try { await p.draftPrd("待办", () => undefined); } catch (e) { code = e instanceof AppError ? e.code : "NOT_APPERROR"; }
+    check("流式 finish_reason=length 抛出 LLM_UPSTREAM", code === "LLM_UPSTREAM", code);
+  } finally {
+    sseSrv.close();
+  }
+}
+
 async function main(): Promise<void> {
   console.log("[contract] FastCodeProvider vs local stub");
   await testBasicAndErrors();
   await testRoleModelsAndTimeouts();
   await testStreamingAndCache();
+  await testMaxTokensAndLengthGuard();
   await testRegistryAndSettings();
   console.log(failures === 0 ? "\nCONTRACT ALL GREEN" : `\nCONTRACT FAILURES: ${failures}`);
   process.exit(failures === 0 ? 0 : 1);

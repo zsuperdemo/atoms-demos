@@ -28,11 +28,11 @@ const PRD_SYSTEM = `你是产品经理 Emma。把用户的一句话需求转成�
 const ITERATE_SYSTEM = `你是产品经理 Emma。用户要迭代一个已存在的应用: 给出现有 PRD 与变更需求, 输出更新后的完整 PRD (只输出一个 JSON 对象, 形状与 PRD 相同, 不要解释文字或代码围栏)。硬性规则: entity.name 必须与现有 PRD 完全一致 (数据连续性); 现有字段默认全部保留, 只按变更需求增改字段; 删除字段或修改字段类型属于破坏性变更, 只有变更需求明确要求时才做 (平台会在交付前单独请用户确认); features 与 acceptance 同步更新以覆盖新增能力。`;
 
 const SPEC_SYSTEM = `你是架构师 Bob。把 PRD 转成结构化 Spec, 只输出一个 JSON 对象, 不要任何解释文字或代码围栏。JSON 形状:
-{"version":1,"core":{"appName":"应用名","entity":{"name":"与PRD实体同名","label":"展示名","table":"数据表名(snake_case)","fields":[与PRD相同的字段数组]},"endpoints":[{"method":"GET|POST|PUT|DELETE","path":"/api/items","purpose":"说明"}],"pages":[{"path":"/","purpose":"说明"}],"design":{"primaryColor":"#RRGGBB","density":"comfortable|compact"}},"filePlan":[{"path":"web/index.html","generator":"alex","dependency":"narrow","purpose":"说明"}],"deps":{"packages":[]}}
-endpoints 必须覆盖 GET/POST/PUT/DELETE 的 /api/items[/:id] 集合; filePlan 1-16 项; deps.packages 必须为空数组。`;
+{"version":1,"core":{"appName":"应用名","entity":{"name":"与PRD实体同名","label":"展示名","table":"数据表名(snake_case)","fields":[与PRD相同的字段数组]},"endpoints":[{"method":"GET|POST|PUT|DELETE","path":"/api/items","purpose":"简短说明(<=60字)"}],"pages":[{"path":"/","purpose":"简短说明(<=60字)"}],"design":{"primaryColor":"#RRGGBB","density":"comfortable|compact"}},"filePlan":[{"path":"web/index.html","generator":"codegen|alex|template","dependency":"narrow|wide","purpose":"说明"}],"deps":{"packages":[]}}
+endpoints 必须覆盖 GET/POST/PUT/DELETE 的 /api/items[/:id] 集合 (1-8项); filePlan 1-16 项且 generator 仅限 codegen/alex/template、dependency 仅限 narrow/wide; deps.packages 必须为空数组。`;
 
 const PAGE_SYSTEM = `你是工程师 Alex。按 Spec 生成单文件 HTML 应用页, 只输出 HTML 全文, 不要解释文字。要求:
-- 页面含标题、实时 KPI 统计条 (记录总数、decimal/integer 字段合计与均值、boolean 完成率进度条)、新增表单 (按 entity.fields 生成输入项, 含 options 时用 input+datalist 保留自由输入)、工具栏 (关键词搜索、状态/分类筛选胶囊、排序与 UTF-8 BOM CSV 一键导出) 与列表区 (空列表提供一键填入示例数据按钮);
+- 页面含标题、实时 KPI 统计条 (记录总数、decimal/integer 字段合计与均值、boolean 完成率进度条)、新增表单 (按 entity.fields 在静态 HTML <form> 中直接写出每个非系统字段对应的输入控件并显式带 name="字段名" 属性, 含 options 时用 input+datalist 保留自由输入, 禁止只靠 JS 运行时动态拼接 name 属性)、工具栏 (关键词搜索、状态/分类筛选胶囊、排序与 UTF-8 BOM CSV 一键导出) 与列表区 (空列表提供一键填入示例数据按钮);
 - 用 fetch 调用相对路径 /api/items 完成 GET 列表 / POST 新增 / PUT 更新 (按 id) / DELETE 删除 (按 id); 列表每行必须提供「编辑」与「删除」两个操作并支持点击布尔徽记一键 PUT 切换: 点编辑把该行数据回填表单, 提交后以 PUT 保存回同一行, 并提供取消编辑回到新增态; 读取表单字段值必须用 form.elements.namedItem(字段名), 禁止 form.elements[字段名] (字段名与集合 API 同名时取不到控件);
 - 响应信封形状为 {data:{items:[...],total,truncated}} 与 {data:{item:{...}}}; 当 truncated 为 true 或列表达 200 条时在表格下方显示截断提示条;
 - 字段展示用 label, 提交用 name; 主色用 Spec 的 design.primaryColor (若主色明度过高导致与白字对比度不足 4.5:1, 自动用深字 #1C2422 保证 AA 对比度); 禁止使用 alert()/confirm(), 错误与成功反馈一律在页面内联提示并禁用提交中按钮防重复点击;
@@ -63,7 +63,7 @@ interface UpstreamUsage {
 }
 
 interface ChatCompletion {
-  choices?: { message?: { content?: string } }[];
+  choices?: { message?: { content?: string }; finish_reason?: string | null }[];
   usage?: UpstreamUsage;
 }
 
@@ -90,6 +90,9 @@ async function parseNonStreamResponse(
     json = (await res.json()) as ChatCompletion | null;
   } catch (e) {
     throw new AppError("LLM_UPSTREAM", `FastCode 响应体读取失败: ${e instanceof Error ? e.name : String(e)}`);
+  }
+  if (json?.choices?.[0]?.finish_reason === "length") {
+    throw new AppError("LLM_UPSTREAM", "FastCode 输出触达长度上限被截断 (finish_reason=length)");
   }
   const content = json?.choices?.[0]?.message?.content;
   if (typeof content !== "string" || content.length === 0) {
@@ -165,10 +168,30 @@ async function readSseStream(
   if (!acc.sawDone || acc.finishReason === null) {
     throw new AppError("LLM_UPSTREAM", `FastCode 流式响应疑似截断 (done=${acc.sawDone}, finishReason=${acc.finishReason ?? "null"})`);
   }
+  if (acc.finishReason === "length") {
+    throw new AppError("LLM_UPSTREAM", "FastCode 流式输出触达长度上限被截断 (finish_reason=length)");
+  }
   if (acc.content.length === 0) {
     throw new AppError("LLM_UPSTREAM", "FastCode 流式响应无内容分片");
   }
   return { content: acc.content, usage: toUsageInfo(model, acc.usage) };
+}
+
+const FASTCODE_MODEL_ALIASES: Record<string, string> = {
+  "claude-opus-5.5": "claude-opus-5-5",
+  "claude-sonnet-5.5": "claude-sonnet-5-5",
+  "claude-haiku-5.5": "claude-haiku-5-5",
+  "claude-sonnet-4.6": "claude-sonnet-4-6",
+};
+
+/** 透明规范化常见点号别名 (如 claude-opus-5.5 → claude-opus-5-5), 其余模型名原样透传。 */
+export function normalizeFastCodeModel(model: string): string {
+  return FASTCODE_MODEL_ALIASES[model] ?? model;
+}
+
+function isTransientTransportError(e: unknown): boolean {
+  return e instanceof AppError && e.code === "LLM_UPSTREAM"
+    && (e.message.includes("fetch failed") || e.message.includes("流式读取失败: TypeError"));
 }
 
 /**
@@ -184,16 +207,34 @@ export class FastCodeProvider implements LLMProviderPort {
   /** 角色模型解析 (B5 可观测): 委托 Settings 侧 resolveRoleModel 单点
    * 实现 (CS-S3), 本类不另写一份同口径逻辑。 */
   modelForRole(role: AgentRole): string {
-    return resolveRoleModel(this.cfg.roleModels ?? {}, this.cfg.model, role);
+    return normalizeFastCodeModel(resolveRoleModel(this.cfg.roleModels ?? {}, this.cfg.model, role));
   }
 
   private async chat(
     system: string, user: string, role: DraftAgentRole, segment: LlmSegment,
     onProgress?: DraftProgress,
   ): Promise<{ content: string; usage: UsageInfo }> {
+    const deadline = Date.now() + this.cfg.timeouts[segment];
+    for (let attempt = 0; attempt < 3; attempt++) {
+      if (attempt > 0) await new Promise((r) => setTimeout(r, 800));
+      const remaining = Math.max(1, deadline - Date.now());
+      try {
+        return await this.chatOnce(system, user, role, segment, remaining, onProgress);
+      } catch (e) {
+        if (attempt < 2 && isTransientTransportError(e) && deadline - Date.now() > 10_000) continue;
+        throw e;
+      }
+    }
+    throw new AppError("LLM_UPSTREAM", "FastCode 传输重试耗尽");
+  }
+
+  private async chatOnce(
+    system: string, user: string, role: DraftAgentRole, segment: LlmSegment,
+    timeoutMs: number, onProgress?: DraftProgress,
+  ): Promise<{ content: string; usage: UsageInfo }> {
     const model = this.modelForRole(role);
     const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), this.cfg.timeouts[segment]);
+    const timer = setTimeout(() => ctrl.abort(), timeoutMs);
     try {
       let res: Response;
       try {
@@ -210,6 +251,7 @@ export class FastCodeProvider implements LLMProviderPort {
               { role: "user", content: user },
             ],
             temperature: 0.2,
+            max_tokens: segment === "build" ? 16_384 : 4_096,
             ...(onProgress ? { stream: true, stream_options: { include_usage: true } } : {}),
           }),
           signal: ctrl.signal,

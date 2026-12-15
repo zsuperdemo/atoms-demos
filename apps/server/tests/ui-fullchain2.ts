@@ -552,7 +552,7 @@ async function checkMobileClarifyAbovePreview(): Promise<boolean> {
   await clickText("移动澄清顺序测试项目");
   await waitText("还没有对话", 20000);
   await setField("textarea[aria-label='说出你想做的应用']", "做个留言板");
-  await clickText("开始生成");
+  await clickTextRetry("开始生成");
   const shown = await waitText("Mike 想先问你一下", 60000);
   if (!shown) return false;
   return cdp.ev<boolean>(`(() => {

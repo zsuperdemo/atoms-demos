@@ -124,7 +124,10 @@ export async function startPgCluster({ port, dataDir, logFile, reset }) {
   }
   if (reset || !(await running())) {
     await rm(logFile, { force: true }).catch(() => undefined);
-    const serverOpts = IS_WIN ? `-p ${port}` : `-p ${port} -k /tmp`;
+    // 临时测试集群 (reset=true) 关闭 fsync/synchronous_commit, 消除 macOS APFS F_FULLFSYNC
+    // 导致的 45s+ checkpoint 阻塞; 持久化本地开发模式 (reset=false) 保持默认完整落盘。
+    const ephemeralOpts = reset ? " -c fsync=off -c full_page_writes=off -c synchronous_commit=off" : "";
+    const serverOpts = `${IS_WIN ? `-p ${port}` : `-p ${port} -k /tmp`}${ephemeralOpts}`;
     const startCode = await pg("pg_ctl", ["-D", dataDir, "-o", serverOpts, "-l", logFile, "-w", "start"]);
     if (startCode !== 0) {
       const tail = await readFile(logFile, "utf8").then((t) => t.split("\n").slice(-15).join("\n")).catch(() => "(无日志)");

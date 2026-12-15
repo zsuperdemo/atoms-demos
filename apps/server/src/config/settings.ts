@@ -22,11 +22,19 @@ export function modelForRole(settings: Settings, role: AgentRole): string {
   return resolveRoleModel(settings.llm.roleModels, settings.llm.model, role);
 }
 
-/** 默认单价表 (记账口径, 元/百万 token): 仅覆盖本项目在用的两个模型,
+/** 默认单价表 (记账口径, 元/百万 token): 覆盖线上 FastCode 可用与兼容模型,
  * 其余模型经 LLM_MODEL_PRICES 配置补入; 禁止在业务代码散落价格字面量 (B5)。 */
 const DEFAULT_MODEL_PRICES: Record<string, { promptPerMillion: number; completionPerMillion: number }> = {
   "claude-haiku-4-5": { promptPerMillion: 7, completionPerMillion: 35 },
+  "claude-haiku-4-5-20251001": { promptPerMillion: 7, completionPerMillion: 35 },
+  "claude-haiku-5-5": { promptPerMillion: 7, completionPerMillion: 35 },
+  "claude-sonnet-4-6": { promptPerMillion: 21, completionPerMillion: 105 },
   "claude-sonnet-5": { promptPerMillion: 21, completionPerMillion: 105 },
+  "claude-sonnet-5-5": { promptPerMillion: 21, completionPerMillion: 105 },
+  "claude-opus-5": { promptPerMillion: 35, completionPerMillion: 175 },
+  "claude-opus-5-5": { promptPerMillion: 35, completionPerMillion: 175 },
+  "claude-opus-5.5": { promptPerMillion: 35, completionPerMillion: 175 },
+  "claude-opus-5-5-high": { promptPerMillion: 35, completionPerMillion: 175 },
 };
 
 /** usage → 记账金额 (元): 表外模型返回 0 (token 记账不受影响)。 */
@@ -284,7 +292,7 @@ function parseLlmSettings(env: NodeJS.ProcessEnv, problems: string[]): Settings[
     provider: strIn(env, "LLM_PROVIDER", "fake"),
     fastcodeBaseUrl,
     fastcodeApiKey: env["FASTCODE_API_KEY"] || null,
-    model: strIn(env, "LLM_MODEL", "claude-haiku-4-5"),
+    model: strIn(env, "LLM_MODEL", "claude-opus-5-5"),
     roleModels: roleModelTable(env, problems),
     timeouts: {
       prd: intIn(env, "LLM_TIMEOUT_PRD_MS", 120_000, 1_000, 900_000, problems),

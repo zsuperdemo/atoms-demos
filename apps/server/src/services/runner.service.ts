@@ -136,20 +136,25 @@ export class RunnerService {
   }
 
   /**
-   * B4 流式进度汇: 供应商增量回调 → step.progress 事件。节流口径:
-   * 累计字数每多 400 字或距上次满 800ms 才发一条 (一条 run 的三个
-   * LLM 步合计至多数十条, 不淹事件流); 只报字数不报原文。
+   * B4 流式进度汇: 供应商增量回调 → step.progress 事件。
+   * 单槽背压 (inFlight) + 600ms 时间窗节流: 防止高速 SSE 分片并发抢占 pg.Pool 与
+   * projects.event_seq 行锁引发连接池耗尽/语句超时; 首片立即上送保证低延迟可见。
    */
   private progressSink(run: RunDTO, stepKey: string, agent: DraftAgentRole): DraftProgress {
     let lastChars = 0;
     let lastAt = 0;
+    let inFlight = false;
     return ({ chars }) => {
+      if (inFlight) return;
       const now = Date.now();
-      if (chars - lastChars < 400 && now - lastAt < 800) return;
+      if (lastAt !== 0 && now - lastAt < 600) return;
+      if (lastAt !== 0 && chars - lastChars < 400 && now - lastAt < 1000) return;
       lastChars = chars;
       lastAt = now;
+      inFlight = true;
       void this.emit(run.projectId, run.id, "step.progress", agent, { stepKey, chars })
-        .catch(() => undefined);
+        .catch(() => undefined)
+        .finally(() => { inFlight = false; });
     };
   }
 

@@ -454,5 +454,34 @@ docs/code-audit/GAP-INVENTORY.md):
 
 ### UNOBSERVED（未实测，如实边界）
 - Docker daemon / 容器沙箱隔离：本机未安装 Docker，镜像与 `docker-compose.yml` 保持静态核对（同构单端口形态已由 `pnpm start` 实测）。
-- 付费真实模型套件 `e2e.fastcode`（`pnpm test:fastcode`）：本轮未重跑（上一次实跑 2 例全绿，单轮 42–79s）。
+- 付费真实模型套件 `e2e.fastcode`（`pnpm test:fastcode`）：本轮未重跑（**已于下节 `claude-opus-5-5` 真实付费全链路验证轮实跑通过并关闭**）。
 - `1470461` 在原生 Windows 与 Linux 上的复跑（本轮全部实测于 macOS；基线 `2ef1f72` 已在 Windows 11 实测）。
+
+## `claude-opus-5-5` 真实付费全链路验证、零密钥审计与文档交付收口轮 (2026-12-15)
+
+本轮在 `1116a40` 基础上完成默认真实大模型升级与生产加固、真实付费 FastCode 后端 E2E + 真实 Chrome 全界面点击冒烟、27 套件 827 项全量回归、全仓与 Git 全历史零密钥审计，以及根目录 `BRIEF.md` 与交付文档全口径对齐（待云主机部署阶段完成 Docker 实跑）。
+
+### 核心变化
+1. **默认模型升级与真实 LLM 运行态加固**：
+   - `apps/server/src/config/settings.ts` 与 `.env.example` 默认模型统一升级为 `LLM_MODEL=claude-opus-5-5`（覆盖全部 5 智能体角色，支持 `LLM_MODEL_MIKE/EMMA/BOB/ALEX/QA` 按角色覆盖），补全 Claude Haiku/Sonnet/Opus 实时单价表（含 `claude-opus-5-5` / `claude-opus-5.5` 35/175 与 `claude-haiku-4-5` 兼容）；
+   - `apps/server/src/agents/fastcode.provider.ts` 新增 `normalizeFastCodeModel` 透明点号别名归一化（`claude-opus-5.5 -> claude-opus-5-5`）、`max_tokens`（16384/4096）+ 非流式/SSE `finish_reason="length"` 截断守卫、瞬时 SSE 传输重试，以及 `SPEC_SYSTEM` 枚举明确化与 `PAGE_SYSTEM` 静态表单 `name` 约束；
+   - `apps/server/src/services/runner.service.ts` 为 `progressSink` 补单槽 `inFlight` 背压 + 600ms 时间窗节流，防止高速 SSE 分片争抢 `pg.Pool` 与 `projects.event_seq` 行锁；
+   - `docker-compose.yml` 增加 `restart: unless-stopped` 与 `${HOST_PORT:-8080}:8080`；`scripts/lib/pg-local.mjs` 在临时测试集群（`reset=true`）关闭 `fsync`/`synchronous_commit` 消除 macOS APFS 45s+ checkpoint 卡顿（本地持久化模式 `reset=false` 保持完整落盘）；
+   - `package.json` 新增 `pnpm test:fastcode:ui` 入口，落地 `apps/server/tests/ui-fastcode.smoke.ts` 真实付费 Chrome 全界面点击测试，并将截图目录改为可配置环境变量/临时工作目录（无本机硬编码路径）。
+2. **交付文档对齐与零密钥安全收口**：
+   - 新增根目录 `BRIEF.md`（与 `README.md` 同级），按飞书第 4 节要求系统呈现实现思路与 5 组关键取舍、当前完成程度与诚实边界、P0–P3 后续扩展优先级及飞书五维逐维实测对照表；
+   - 全量更新 `README.md`、`docs/SUBMISSION.md` 与 `docs/STATUS.md`，消除历史“付费套件未重跑”陈旧注记并统一至最新实测数字。
+
+### 实机验收证据（VERIFIED，2026-12-15）
+- **真实付费 FastCode 后端 E2E（`pnpm test:fastcode`，`claude-opus-5-5`）**：**`FASTCODE E2E ALL GREEN`（2/2 PASS）**，完整日志 `docs/full-audit-20261215/fastcode-paid-smoke-20261215.log`：
+  - `待办清单`：`183.4s`，`succeeded`，QA `pass` 3/3（`smoke=pass, contract=pass, ui=pass, unknownCount=0`），`calls=3`，`promptTokens=11312`，`completionTokens=22371`，`cachedTokens=5138`，`costCny=¥4.31`（`4.310845`），预览 `GET 200` + `POST 201` + 读回 + 沙箱重启持久化 PASS；
+  - `记账本`：`135.3s`，`succeeded`，QA `pass` 3/3，`calls=3`，`promptTokens=11925`，`completionTokens=16596`，`cachedTokens=5790`，`costCny=¥3.32`（`3.321675`），预览 `GET 200` + `POST 201` + 读回 + 沙箱重启持久化 PASS。
+- **真实付费 Chrome 全界面点击冒烟（`pnpm test:fastcode:ui`，`claude-opus-5-5`）**：**`UI FASTCODE SMOKE ALL GREEN`（38/38 PASS，184.5s）**，完整日志同上：
+  - 真实引擎标识 `当前引擎：claude-opus-5-5`（无演示标签）、4 示例卡、空白项目创建、自定义 CRM 需求（`36 / 2000`）、`@` 提及弹层键盘/鼠标、文件上传控件、自动确认开关、Emma 真实计划卡确认、真实 SSE 流式字数递增（`samples=3,12,19,367,395,507`）、上滚暂停与「回到最新」、Bob+Alex+QA 完成（`总耗时 2 分 49 秒 完成 9 步`）、设备切换、`/p/30d77ced-90e4e439f56f3cba/` 预览 iframe 内真实点击 `POST`×2 → `PUT` 编辑 → `DELETE` 删除 → 刷新持久化、`SourceInspector` 5/5 文件切换与复制、48 条事件与运行日志、版本卡与 ZIP 下载（`200`/`PK`）、发布应用与直开 `200 OK`、**顶栏实时估算金额 `访客 今天的使用量约 ¥4.03 / 限额 ¥10.00`（> ¥0.00）**、**0 console / 0 page / 0 401/5xx 报错**。
+- **全量非付费回归（`pnpm test:all`）**：**EXIT 0（`TEST:ALL ALL GREEN`），27 个门/套件、827 项检查（耗时 8m2s）**，完整日志 `docs/full-audit-20261215/testall-macos-v3-20261215.log`（含 `provider.contract` 34/34、`ui-fullchain2` 104/104、`extreme.chaos` 48/48）。
+- **`codespecs` 与 `uispecs` 质量门**：`codespecs.py audit` **Villa 5D Audit: Met | Grade S+ | OP-17 min-dim=100/100（0 HARD，0 SCORED，cycles=0，avg_D=0.01）**；`arch.fitness` **12/12 PASS**；`uispecs` 五工具门全 PASS（`validate_design --strict-contrast` 0 err/0 warn、`slop_scan` 0 FAIL/0 NOTE、`interaction_audit` 100/100、`appearance` 0 collision、`render_check` EXIT 0 / 0 FAIL / 0 WARN，覆盖 `1440×900` 与 `390×844`）。
+- **零密钥安全与卫生审计**：全仓 tracked/untracked 文件、存档日志及 `git log -p --all` 全历史扫描结果为 `0` 真实 API Key（`sk-...`）、`0` 非空 `FASTCODE_API_KEY=`、`0` 服务器口令、`0` `.env` 文件、`0` 私钥块；ExFAT `._*` 侧车文件清理归零。
+
+### UNOBSERVED（未实测，如实边界）
+- Docker daemon / 容器沙箱隔离：本机未安装 Docker，单镜像 `Dockerfile` 与 `docker-compose.yml` 保持静态校验（单端口同构形态已由 `pnpm start` 实测；待云主机部署阶段实跑验证）。
+- 原生 Windows 与 Linux 上的最新提交复跑（本轮实测于 macOS；基线 `2ef1f72` 已在 Windows 11 实测）。

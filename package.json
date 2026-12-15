@@ -15,7 +15,8 @@
     "db:migrate": "pnpm --filter @atoms/server run db:migrate",
     "test:integration": "pnpm --filter @atoms/server run test:integration",
     "test:all": "node scripts/test-all.mjs",
-    "test:fastcode": "pnpm --filter @atoms/server run test:e2e-fastcode"
+    "test:fastcode": "pnpm --filter @atoms/server run test:e2e-fastcode",
+    "test:fastcode:ui": "pnpm --filter @atoms/server exec node --import tsx tests/ui-fastcode.smoke.ts"
   },
   "pnpm": {
     "onlyBuiltDependencies": [

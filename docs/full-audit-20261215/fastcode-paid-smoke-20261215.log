@@ -1,0 +1,118 @@
+=== [1/2] pnpm test:fastcode (model=claude-opus-5-5) ===
+
+> atoms-demo@0.1.0 test:fastcode /Volumes/DATA/atoms-demos
+> pnpm --filter @atoms/server run test:e2e-fastcode
+
+
+> @atoms/server@0.1.0 test:e2e-fastcode /Volumes/DATA/atoms-demos/apps/server
+> tsx tests/e2e.fastcode.ts
+
+migrations applied: 0001_init.sql, 0002_p1.sql, 0003_alignment.sql, 0004_p2.sql, 0005_cleanup.sql, 0006_no_password_hash.sql, 0007_files_ext_jpeg.sql, 0008_scan_severity.sql, 0009_finding_ledger.sql
+[server] [server] listening on http://127.0.0.1:18084
+
+[fastcode case] 待办清单 (model=claude-opus-5-5)
+  PASS run 终态成功 (succeeded/_with_issues)
+  INFO 总耗时 183.4s, 终态 succeeded
+  PASS PRD 工件经 prdSchema 校验通过
+  PASS Spec 工件经 specSchema 校验通过
+  PASS QA 报告工件存在
+  INFO QA 报告: {"checks":[{"name":"smoke","verdict":"pass","evidence":"首页 200 含应用名; 样本行 #1 写入并在列表读回"},{"name":"contract","verdict":"pass","evidence":"信封 {data:{items}} 形状成立; 样本行 6 字段类型与 Spec 一致"},{"name":"ui","verdict":"pass","evidence":"应用名、全字段输入项与主色 token 均在首页检出"}],"status":"pass","version":1,"failCount":0,"pass
+  PASS usage 落账 (calls>=3, promptTokens>0)
+  INFO usage: {"calls":3,"model":"claude-opus-5-5","byModel":{"claude-opus-5-5":{"calls":3,"costCny":4.310845,"cachedTokens":5138,"promptTokens":11312,"completionTokens":22371}},"costCny":4.310845,"cachedTokens":5138,"promptTokens":11312,"completionTokens":22371}
+  PASS 预览 URL 存在
+  INFO 版本卡 testResult: {"detail":{"ui":"pass","smoke":"pass","contract":"pass"},"status":"pass","unknownCount":0}
+  PASS 预览首页 200
+  PASS 预览内 POST 数据 201
+  PASS 预览内读回样本行
+  PASS 沙箱重启 200
+  PASS 沙箱重启后数据仍在
+
+[fastcode case] 记账本 (model=claude-opus-5-5)
+  PASS run 终态成功 (succeeded/_with_issues)
+  INFO 总耗时 135.3s, 终态 succeeded
+  PASS PRD 工件经 prdSchema 校验通过
+  PASS Spec 工件经 specSchema 校验通过
+  PASS QA 报告工件存在
+  INFO QA 报告: {"checks":[{"name":"smoke","verdict":"pass","evidence":"首页 200 含应用名; 样本行 #1 写入并在列表读回"},{"name":"contract","verdict":"pass","evidence":"信封 {data:{items}} 形状成立; 样本行 5 字段类型与 Spec 一致"},{"name":"ui","verdict":"pass","evidence":"应用名、全字段输入项与主色 token 均在首页检出"}],"status":"pass","version":1,"failCount":0,"pass
+  PASS usage 落账 (calls>=3, promptTokens>0)
+  INFO usage: {"calls":3,"model":"claude-opus-5-5","byModel":{"claude-opus-5-5":{"calls":3,"costCny":3.321675,"cachedTokens":5790,"promptTokens":11925,"completionTokens":16596}},"costCny":3.321675,"cachedTokens":5790,"promptTokens":11925,"completionTokens":16596}
+  PASS 预览 URL 存在
+  INFO 版本卡 testResult: {"detail":{"ui":"pass","smoke":"pass","contract":"pass"},"status":"pass","unknownCount":0}
+  PASS 预览首页 200
+  PASS 预览内 POST 数据 201
+  PASS 预览内读回样本行
+  PASS 沙箱重启 200
+  PASS 沙箱重启后数据仍在
+[server:err] [db] pool idle client error (swallowed, pool self-heals): terminating connection due to administrator command
+[db] pool idle client error (swallowed, pool self-heals): terminating connection due to administrator command
+[db] pool idle client error (swallowed, pool self-heals): terminating connection due to administrator command
+[db] pool idle client error (swallowed, pool self-heals): terminating connection due to administrator command
+[db] pool idle client error (swallowed, pool self-heals): terminating connection due to administrator command
+[db] pool idle client error (swallowed, pool self-heals): terminating connection due to administrator command
+[db] pool idle client error (swallowed, pool self-heals): terminating connection due to administrator command
+
+FASTCODE E2E ALL GREEN
+
+
+=== [2/2] pnpm test:fastcode:ui (model=claude-opus-5-5) ===
+
+> atoms-demo@0.1.0 test:fastcode:ui /Volumes/DATA/atoms-demos
+> pnpm --filter @atoms/server exec node --import tsx tests/ui-fastcode.smoke.ts
+
+[ui-fastcode] starting real paid Chrome smoke (model=claude-opus-5-5)
+[server] [server] listening on http://127.0.0.1:18089
+
+[1] Home Page (Real FastCode Mode)
+  PASS 首页正常加载
+  PASS 引擎标识显示真实模型且非演示模式 — 当前引擎：claude-opus-5-5
+  PASS 4 张示例卡可见 — count=4
+  PASS 创建空白项目并呈现在列表
+  PASS 首页输入框字数统计准确 — 写完点右边的按钮, 马上开始做 ⌘↵ 36 / 2000
+  PASS 点击首页「开始做」发起真实生成
+
+[2] Workspace Left Rail & Mention / Upload / Auto-Approve
+  PASS 跳转至工作区路由
+  PASS 工作区引擎标识含真实模型且非演示模式 — 当前引擎：claude-opus-5-5
+  PASS 左侧团队 5 名成员胶囊完整呈现 — chips=5
+  PASS 参考文件上传控件就绪可用
+  PASS @ 提及弹层打开/方向键切换/Esc 关闭 — mention-opt-mike -> mention-opt-emma
+  PASS 自动确认开关可来回切换
+
+[3] Real LLM Streaming, Emma Plan Card & Bob+Alex+QA Completion
+  PASS Emma 真实 PRD 计划确认卡渲染
+  PASS 计划确认卡含功能清单、人话验收与反馈框 — feat=true acc=true input=true
+  PASS 点击「确认, 开始搭建」继续真实搭建
+  PASS 观测到真实 LLM 流式字数递增进度 — samples=3,12,19,367,395,507
+  PASS 时间线上滚暂停自动跟随并点击「回到最新」恢复
+  PASS Bob + Alex + QA 真实全流程完成 (succeeded) — 做好了
+  PASS 完成摘要呈总耗时与步数 — 总耗时 2 分 49 秒 完成 9 步
+
+[4] Preview Device Modes & Real Clicks Inside LLM-Generated App Iframe
+  PASS 预览视口切换 (电脑/平板/手机)
+  PASS 预览 iframe 真实应用就绪
+  PASS iframe 内真实填表新增第 1 条记录 (POST)
+  PASS iframe 内真实填表新增第 2 条记录并更新列表/KPI
+  PASS iframe 内点击行「编辑」并保存修改 (PUT)
+  PASS iframe 内点击行「删除」移除记录 (DELETE)
+  PASS 刷新预览后 PostgreSQL 数据持久化仍在
+  INFO desktop screenshot saved -> /Users/apple/.gemini/antigravity-cli/brain/242a4968-66a0-4733-b866-2180ef4bee36/scratch/fastcode-paid-desktop.png
+
+[5] Detailed Records (SourceInspector / Logs) & Version / Publish
+  PASS 详细记录页 SourceInspector 加载全部 5 个源码文件
+  PASS 切换源码文件标签正确更新代码内容
+  PASS 点击「复制源码」显示反馈提示
+  PASS 原始事件与运行输出正常呈现 — events=48, logsLen=7
+  PASS 版本页展示第 1 版卡片
+  PASS 版本卡「查看源码」直达源码查看器
+  PASS 下载代码 ZIP 返回 200 且含 PK 文件头 — {"status":200,"isPk":true}
+  PASS 点击「发布应用」成功并产出发布地址 — /p/30d77ced-90e4e439f56f3cba/
+
+[6] Top-Bar Cost Readout (> ¥0.00) & Direct Published App + Mobile View
+  PASS 顶栏实时用量金额严格大于 ¥0.00 — 访客 今天的使用量约 ¥4.03 / 限额 ¥10.00
+  PASS 直开已发布应用 URL 返回 200 OK — 200 /p/30d77ced-90e4e439f56f3cba/
+  PASS 直开已发布应用完整渲染持久化记录
+  INFO mobile screenshot saved -> /Users/apple/.gemini/antigravity-cli/brain/242a4968-66a0-4733-b866-2180ef4bee36/scratch/fastcode-paid-mobile.png
+  PASS 全链路零 console/page/401/5xx 报错 — console=0 page=0 http=0
+
+SUMMARY: 38 passed, 0 failed in 184.5s
+UI FASTCODE SMOKE ALL GREEN
