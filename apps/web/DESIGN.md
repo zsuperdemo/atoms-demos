@@ -29,8 +29,9 @@ colors:
   on-error: "#FFFFFF"
   error-container: "#F9E8E4"
   error-on-inverse: "#F0A49C"
+  warning-container: "#FBF0DC"
 color-area:
-  neutral: 0.34
+  neutral: 0.335
   surface: 0.30
   surface-raised: 0.14
   inverse-surface: 0.11
@@ -38,6 +39,7 @@ color-area:
   primary: 0.03
   tertiary: 0.02
   primary-container: 0.015
+  warning-container: 0.005
   error: 0.005
 typography:
   h1:
@@ -101,7 +103,7 @@ motion:
   duration-slow: 300ms
   duration-celebrate: 550ms
   easing-standard: "cubic-bezier(0.2, 0, 0, 1)"
-  easing-spring-celebrate: "linear(0.000, 0.054 5%, 0.179 10%, 0.335 15%, 0.494 20%, 0.639 25%, 0.762 30%, 0.858 35%, 0.930 40%, 0.980 45%, 1.012 50%, 1.029 55%, 1.037 60%, 1.038 65%, 1.035 70%, 1.030 75%, 1.023 80%, 1.017 85%, 1.012 90%, 1.008 95%, 1.004 100%)"
+  easing-celebrate: "linear(0.000, 0.054 5%, 0.179 10%, 0.335 15%, 0.494 20%, 0.639 25%, 0.762 30%, 0.858 35%, 0.930 40%, 0.980 45%, 1.012 50%, 1.029 55%, 1.037 60%, 1.038 65%, 1.035 70%, 1.030 75%, 1.023 80%, 1.017 85%, 1.012 90%, 1.008 95%, 1.004 100%)"
   stagger-step: 45ms
 deprecated: {}
 components:
@@ -149,6 +151,18 @@ components:
     typography: "{typography.body-sm}"
     rounded: "{rounded.none}"
     padding: 8px
+  publish-live:
+    backgroundColor: "{colors.primary}"
+    textColor: "{colors.on-inverse}"
+    typography: "{typography.body-sm}"
+    rounded: "{rounded.lg}"
+    padding: 16px
+  warning-banner:
+    backgroundColor: "{colors.warning-container}"
+    textColor: "{colors.on-surface}"
+    typography: "{typography.body-sm}"
+    rounded: "{rounded.md-lg}"
+    padding: 16px
 ---
 
 ## Overview
@@ -253,6 +267,7 @@ components:
 - on-surface-2: 正文与次级之间的中间文字步 — 弱标题、表单标签。出处: on-surface 与 on-surface-muted 之间的插值步 (同 F-UI-17 补登记)。
 - error-container: 错误提示的浅底容器 — 发布拦截面底。出处: error 的浅染派生 (同 F-UI-17 补登记)。
 - error-on-inverse: 深青暗面上的错误文字 — 左栏错误提示专用 (浅底 error 在深面对比不足)。出处: error 色相带的浅步 (同 F-UI-17 补登记)。
+- warning-container: 琥珀浅底警示容器 — 发布提醒清单、待复扫清单与部分未查清状态提示带底色 (#1C2422 正文实测 13.7:1, #9B5A0E 警示字实测 4.78:1, 均过 AA 4.5:1)。出处: tertiary 琥珀色相带的极浅微染步 (UI-01 补登记)。
 语义色组 (五态; 独立成组, 与主色拉开色相距离且同明度带; 状态一律配图标与文字, 不只靠颜色 — better-accessibility):
 | 状态 | 值 | OKLCH H | OKLCH L | 呈现 |
 | --- | --- | --- | --- | --- |
@@ -285,7 +300,7 @@ components:
 ## Typography
 
 字体: IBM Plex Sans + Noto Sans SC 命名栈 (本轮不引外部字体文件, 离线可渲染; 栈内缺失时回落系统无衬线)。数字与时间用 IBM Plex Mono 等宽栈并开 tabular-nums。
-字阶: 标题两档 (h1 32px / h2 22px), 正文两档 (body-md 15px / body-sm 13px), 标签一档 (label-caps 12px); 正文下限 13px, 辅助下限 12px, 字重下限 400。层级由字重与颜色承担, 不靠字号堆叠。
+字阶: 标题两档 (h1 36px / h2 22px), 正文两档 (body-md 15px / body-sm 13px), 标签一档 (label-caps 12px); 正文下限 13px, 辅助下限 12px, 字重下限 400。层级由字重与颜色承担, 不靠字号堆叠。
 中文行高: 正文 1.65, 标题 1.3–1.35; 中文标题字距为正值小量 (0.01em 起), 与拉丁紧缩方向相反。
 
 ## Layout
@@ -312,7 +327,7 @@ elevation 四档用途: raised — 卡片、示例卡、版本卡 (带顶部 1px
 
 时长阶梯 (front matter motion 段为真源): micro 级颜色变化 120ms (duration-fast) / 退场 150ms (duration-exit, 退场短于入场) / 状态变化 200ms (duration-base) / 面板与尺寸变化 300ms (duration-slow) / 庆祝时刻 550ms (duration-celebrate, 登记例外)。
 曲线角色: easing-standard cubic-bezier(0.2, 0, 0, 1) 是全站唯一常规曲线 — 入场、退场、状态变化共用, 退场靠更短时长区分而非换曲线 (affectui 一条主缓动的纪律; 与其 --aui-ease 同族)。逐属性分曲线只许一处: 浮层入场时 transform 走 standard、opacity 走 linear (shifty 逐属性缓动)。
-弹簧的 CSS 等价: CSS 无真弹簧。常规面用 cubic-bezier(0.2, 0, 0, 1) 作 ζ=1 (临界阻尼、无过冲) 的替身 (better-motion 口径)。唯一过冲面为发布成功徽记的弹出: ζ=0.72 (bounce 0.28, 在 Apple 一次性庆祝上限 0.3 内; 理论过冲 3.8%), 以 linear() 采样点列近似 (token easing-spring-celebrate, 采样近似而非弹簧本体, 550ms 落定), 只许用于发布成功徽记一处签名时刻 (2026-12-15 全链路梳理 F-UI-22 收口: 完成态版本标记未用弹簧, 许可面随实现收为一处)。
+弹簧的 CSS 等价: CSS 无真弹簧。常规面用 cubic-bezier(0.2, 0, 0, 1) 作 ζ=1 (临界阻尼、无过冲) 的替身 (better-motion 口径)。唯一过冲面为发布成功徽记的弹出: ζ=0.72 (bounce 0.28, 在 Apple 一次性庆祝上限 0.3 内; 理论过冲 3.8%), 以 linear() 采样点列近似 (token easing-celebrate, 采样近似而非弹簧本体, 550ms 落定), 只许用于发布成功徽记一处签名时刻 (2026-12-15 全链路梳理 F-UI-22 收口: 完成态版本标记未用弹簧, 许可面随实现收为一处)。
 交错: 步进 token stagger-step 45ms, 非均匀取 45/90 交替, 只投三处低频入场 — 时间线初始批量回放 (上限 6 条, 总偏移上限 270ms)、示例条目、项目条目; 实时单条到达不交错 (anime stagger 分布设计 + affectui 交错入场)。
 
 ### 状态过渡规范
@@ -343,7 +358,7 @@ elevation 四档用途: raised — 卡片、示例卡、版本卡 (带顶部 1px
 | 流式字数 | 进度事件 | ola 速度连续补间 300ms | 数字平滑跟随 | 随事件, 运行结束停在终值 |
 | 提及浮层 | 输入 @ | 入场 200ms: transform standard 曲线 + opacity linear, transform-origin 在浮层底边 (从输入框长出) | 浮层浮现 + float 阴影 + 玻璃面 | 关闭即消失, 无退场动画 (移除不承载信息) |
 | 计划确认卡 | 计划就绪 | 入场 250ms: 淡入 + 上移 8px + 缩放 0.98→1 (大面入场缩放下限) | 卡片落定 + modal 阴影 | 单次 |
-| 发布成功 | 发布完成 | 徽记以 easing-spring-celebrate 弹出 (550ms); 对勾描边生长 300ms 后填充落定 (描边→填充序) | 徽记弹出 + 对勾画成 + 结果面淡入 | 一次性庆祝, 不循环、不呼吸 |
+| 发布成功 | 发布完成 | 徽记以 easing-celebrate 弹出 (550ms); 对勾描边生长 300ms 后填充落定 (描边→填充序) | 徽记弹出 + 对勾画成 + 结果面淡入 | 一次性庆祝, 不循环、不呼吸 |
 | 破坏性确认面 | 破坏性变更检出 | 与计划卡同入场规范 | 卡片落定 | 单次 |
 
 ### prefers-reduced-motion 降级面
