@@ -91,8 +91,7 @@ docker compose up --build   # 打开 http://localhost:8080
 
 ### 模型供应商
 
-默认 `LLM_PROVIDER=fake`：确定性演示替身，不调用真实模型、零费用、产物
-可复现（首页会标明「演示模式」，接入真实模型后该标识消失）。切真实模型：`.env` 设
+默认 `LLM_PROVIDER=fake`：内置 **5 套基准模板 + 16 领域语义合成引擎**（支持 CRM/预约/课程/设备工单/订单/招聘/报销等 16 领域、上传 CSV 表头与样本行强类型推断、中英文自由描述子句解析），纯函数确定性输出、不调用真实模型、零费用、产物可复现（首页与工作区会标明「演示模式」，接入真实模型后切换为真实引擎标识）。切真实模型：`.env` 设
 `LLM_PROVIDER=fastcode` 与 `FASTCODE_API_KEY`，可选 `LLM_MODEL` 与按角色
 覆盖 `LLM_MODEL_MIKE/EMMA/BOB/ALEX/QA`。
 
@@ -101,16 +100,16 @@ docker compose up --build   # 打开 http://localhost:8080
 ```text
 一句话需求 (可 @Mike/@Emma/@Bob/@Alex 指定本轮主导, 缺省 Mike 路由)
   -> Mike 路由 (含澄清回合: 需求过短先提问, 可回答或跳过)
-  -> Emma 生成 PRD -> 计划确认面 (PRD/Spec 双摘要同屏, 一次确认, 可分项驳回;
+  -> Emma 生成 PRD -> 计划确认面 (PRD/Spec 双摘要同屏, 一次确认, 可分项驳回并支持「按修改意见重拟」一键重启新轮;
      审批超时自动释放项目名额, 不锁死项目)
   -> Bob 生成 Spec (核心/文件计划/依赖三段)
-  -> 确定性 codegen + Alex 页面生成 -> 子进程沙箱启动
+  -> 确定性 codegen + Alex 页面生成 (含实时 KPI 统计带、搜索/布尔筛选工具栏、行内切换与 CSV 导出) -> 子进程沙箱启动
   -> QA 三探针取证合成三态判定 (pass/fail/abstain, abstain 单列不压成 fail)
-  -> git 成版本 (版本卡: 描述/分支/测试结果/预览链接四要素)
-  -> 工作区三栏: 对话与时间线 (SSE 流式) / 计划确认 / 预览 (设备切换 + Console)
+  -> git 成版本 (版本卡: 描述/分支/测试结果/预览链接四要素 + 任意版本只读源码检视器与 zip 导出)
+  -> 工作区三栏: 对话与时间线 (SSE 流式) / 计划确认 / 预览 (设备切换 + Console + 源码检视)
   -> 对话迭代 (在当前版本基线上增量加字段, 既有数据不动)
   -> 版本回滚 (仅代码面, 数据不动, 回滚点即新对话锚点)
-  -> 代码导出 (任何一版都可下载 zip, 旧版不必先回滚)
+  -> 代码导出与在线源码检视 (任何一版都可只读检视源码或下载 zip, 旧版不必先回滚)
   -> 基础发布 (安全扫描门: 只有 critical 级发现默认拦截, Resolve All 复扫或
      带理由的 Publish Anyway 放行, 全部决策落 security_scans 账)
 ```
@@ -134,16 +133,16 @@ cd apps/server && node --import tsx tests/<套件>.ts   # 单跑某一个套件
 `test:all` 自己起停数据库与浏览器，不需要预先准备任何服务（要求本机有
 PostgreSQL 二进制 — `pnpm install` 带来的 embedded-postgres 即可 — 与
 Chrome/Chromium，位置特殊时用 `CHROME_BIN` 指定）。Windows、macOS 与 Linux 同一条命令；
-最新单次全绿实测为 **26 个门/套件、759 项检查全绿**（含 `ui-fullchain2` 100/100），逐套件
+最新单次全绿实测为 **27 个门/套件、823 项检查全绿**（含 `ui-fullchain2` 104/104、`extreme.chaos` 48/48；`codespecs` **Villa 5D Grade S+ 100/100**，`code_design_lint` **0 HARD / 0 SCORED**；`uispecs` 五工具门全绿，8 维视觉审评全部 **≥ 9.1/10**），逐套件
 检查数与完整日志见 `docs/SUBMISSION.md`「全量回归」、`docs/STATUS.md` 末节与
-`docs/full-audit-20261215/testall-macos-20261215.log`。
+`docs/full-audit-20261215/testall-macos-v2-20261215.log`。
 
 | 套件 | 验什么 |
 |---|---|
-| arch.fitness | 架构适应度：依赖方向、env/日志/HMAC 单点等 11 条规则 |
+| arch.fitness | 架构适应度：依赖方向、env/日志/HMAC 单点、`.codespecs.json` 传递分层策略与零 `._*` 卫生等 12 条规则 |
 | settings.unit | 配置校验（端口段交叉、界面产物目录、闲置回收时长等） |
 | qa.synth / scan.unit | QA 三态合成；安全扫描规则、分级与放行治理 |
-| page.render / codegen.snapshot | 生成页渲染（字段类型、日期呈现）；codegen 字节级确定性 |
+| page.render / codegen.snapshot | 16 领域与 CSV 语义合成、生成应用实时 KPI/搜索/CSV 工作台渲染（22 项）；codegen 字节级确定性（11 项） |
 | provider.contract | 供应商契约与按角色分模型 |
 | pool.unit | 连接池故障注入与自愈 |
 | preview.unit | 预览反代：访问键、地址桥接、隔离头、按需唤醒、闲置回收、界面托管 |
@@ -152,9 +151,10 @@ Chrome/Chromium，位置特殊时用 `CHROME_BIN` 指定）。Windows、macOS �
 | runner.gaps | 记账、修复回路、失败出口等缺口回归 |
 | e2e / e2e-p2 / e2e-p3 | 五样例端到端；迭代、回滚、代码导出、发布门；@ 指定主导 |
 | preview.browser | 真实 Chrome：发布地址直开、不透明源、越权读写被拦、平台强杀重启后就地恢复 |
-| ui-fullchain2 | 真实 Chrome 全界面逐点行为驱动（主面 98 + 两路修复仿真各 1 = 100 点），点位清单见 docs/ui-fullchain2/ |
+| ui-fullchain2 | 真实 Chrome 全界面逐点行为驱动（主面 102 + 两路修复仿真各 1 = 104 点），点位清单见 docs/ui-fullchain2/ |
 | review.fable | 代码审查发现项的回归 |
-| wave2.regressions | 深度缺陷与对齐回归：ExFAT `._*` 免疫、>200 行分页与 QA 冒烟、澄清/参考文件/修复上下文接线、SQL 保留字、发布前 `publishDiff` 与引擎标识 |
+| wave2.regressions | 深度缺陷与 Wave 2 契约回归（25 项）：ExFAT `._*` 免疫、>200 行分页、任意版本源码接口、语义合成工作台、$C^1$ Hermite 动力学、`publishDiff` 等 |
+| extreme.chaos | 混沌与极端边界套件（48 项）：并发竞态压测、并发 AppData CRUD、沙箱 `SIGKILL` 故障注入与单飞恢复、长尾/对抗模糊与 SSE 背压、程序化 `codegen`/`scan` 12/12 变异检验 |
 
 ## 目录
 
@@ -165,6 +165,6 @@ packages/shared  共享契约
 template/     生成应用模板
 docs/         STATUS.md 状态账 / HIGHLIGHTS.md 亮点与难点 /
               SUBMISSION.md 提交说明（飞书五维对照）/ state-machine.md 状态机转移表 /
-              LESSONS-GUARD.md 防错清单 / ui-fullchain2/ 100点界面验收证据 /
+              LESSONS-GUARD.md 防错清单 / ui-fullchain2/ 104点界面验收证据 /
               full-audit-20261215/anyone-feishu-atoms-alignment.md 深度对齐总账
 ```

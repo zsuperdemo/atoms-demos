@@ -426,3 +426,33 @@ docs/code-audit/GAP-INVENTORY.md):
 - 付费真实模型套件 `e2e.fastcode`（`pnpm test:fastcode`）：本轮未重跑（上一次实跑 2 例全绿）。
 - `e28ceab` 在原生 Windows 与 Linux 上的复跑（本轮全部实测于 macOS；前置 `2ef1f72` 已在 Windows 11 实测）。
 - Hover 态对比度与像素级文字遮挡采样（`render_check` 当前核未覆盖项）。
+
+## 结构升维与 Villa S+ 锻造轮 (2026-12-15, commit 1470461)
+
+本轮在 `e28ceab` 基础上围绕「产品体验结构升维 + 全仓 Villa 5D Grade S+ 100/100 治理 + 混沌/并发/变异实证补齐 + 视觉与 E2E 零毛刺清零」推进（提交链 `7b000c7` / `02e7fe8` / `b18bfc9` / `94bcb1b` / `86454cf` / `1470461`），并由独立只读验收方在 `1470461` 单次全绿签收。
+
+### 核心升维与变化
+1. **架构与治理满格（`7b000c7` / `b18bfc9` / `02e7fe8` / `94bcb1b`）**：
+   - 新增根目录 `.codespecs.json`（`enforce_transitive: true`）并入 `arch.fitness` 第 12 条规则（含 `apps/` 与 `packages/` 零 `._*` 卫生检查）；补齐 `docs/entropy/ADR-LOG.md` ADR 权衡文法；
+   - 系统化拆分后端、前端与全部测试文件中的超长函数与高复杂度块，全仓 104 个代码文件在 `code_design_lint.py` 达成 **0 HARD、0 SCORED**，`codespecs.py audit` 跃升至 **Villa 5D Grade S+ 100/100**（五维全部 100/100，`avg_D=0.01`，`cycles=0`）。
+2. **产品能力与生成应用工作台升维（`b18bfc9` / `02e7fe8`）**：
+   - 语义合成引擎升级（`fake-domains.ts` + `fake-page.ts`）：保持 5 套基准模板 100% 兼容的同时扩展 16 套常见业务领域模板、上传 CSV 表头与样本行强类型推断、中英文自由描述与修订子句解析；生成应用内置实时 KPI 统计带（`#kpiStrip`）、搜索/布尔筛选工具栏（`#toolbar`）、枚举 `datalist`、行内布尔切换与一键 CSV 导出；
+   - 任意版本只读源码检视器：新增 `GET /api/projects/:id/versions/:ver/files` 与 `SourceInspector.tsx`，支持从版本卡直达详细记录页签切换检视与复制任意历史/当前版本源码；
+   - 一键按修改意见重拟：计划确认面新增「按修改意见重拟」闭环（取消当前轮并携意见自动拉起新轮）；前端多产物投影统一改用 `.filter(...).at(-1)`；
+   - 光学触感工作台与 $C^1$ Hermite 动力学：新增 Tray-in-Card 输入托盘（半透明 `--tray-wash` + 透明 `.kbd-hint` 兼顾光学质感与 RC14 零嵌套卡门禁）、顶光材质层级、深色精密设备框、$C^1$ 速度连续三次 Hermite 补间（`createHermite1D`）及慢启动 `app-boot-title` 防 RC6 溢出。
+3. **混沌工程与全链路浏览器验收扩围（`94bcb1b` / `86454cf` / `1470461`）**：
+   - 新增 `apps/server/tests/extreme.chaos.ts`（48 项），覆盖并发竞态、并发 AppData CRUD、沙箱 `SIGKILL` 故障注入与单飞恢复、长尾/对抗模糊与 SSE 慢消费者背压、程序化 `codegen`/`scan` 12/12 变异检验；
+   - `ui-fullchain2` 新增 `A12`（生成应用 KPI/搜索/CSV 工作台）、`R17`（只读版本源码检视器）、`M04c`（按修改意见重拟）、`V05`（390px 移动 Tray-in-Card 与对称 2×2 示例卡）4 点，并修复 `waitPublishLive`（等待 `.publish-live` 挂载而非早匹配 SSE 时间线文案）与 `clickTextRetry("开始生成")` 竞态断言。
+
+### 实机验收证据（独立只读复核 `1470461`）
+- **单次全量回归（`pnpm test:all`）**：**EXIT 0（`TEST:ALL ALL GREEN`），27 个门/套件，823 项 PASS 检查**（耗时 7m16s），完整日志存档 `docs/full-audit-20261215/testall-macos-v2-20261215.log`：
+  - 静态门 5/5：`shared build` / `typecheck shared` / `typecheck server` / `typecheck web` / `check-tokens`；
+  - 套件 22/22：`arch.fitness` **12** / `settings.unit` 22 / `qa.synth` 6 / `scan.unit` 33 / `page.render` **22** / `codegen.snapshot` 11 / `provider.contract` 30 / `pool.unit` 2 / `preview.unit` 85 / `sandbox.pool` 29 / `integration` 20 / `runner.gaps` 39 / `e2e` 132 / `e2e-p2` 81 / `e2e-p3` 14 / `preview.browser` 15 / `ui-fullchain2 (main)` **102** + `(sim-flaky)` **1** + `(sim-broken)` **1**（合计 **104/104**）/ `review.fable` 93 / `wave2.regressions` **25** / `extreme.chaos` **48**。
+- **一键启动与自定义 CRM 端到端实测（`scripts/start-local.mjs`，macOS ExFAT）**：自动迁库至 APFS，`/readyz` 200；输入自由需求「做一个客户线索跟进系统，记录客户姓名、预算金额、签约日期和是否重点跟进」合成 6 字段 `leads` schema（非通用兜底），`/versions/1/files` 返回全量 5 文件，预览含 `#kpiStrip`/`#toolbar`/`导出 CSV`；写入 2 条线索（总额 `247000`）经 `SIGTERM` 停机再 `--skip-build` 重启后完整读回 2 条，退出后零孤儿进程。
+- **`codespecs` 满格门禁**：`code_design_lint.py` **Met（exit 0，104 files，0 HARD，0 SCORED）**；`codespecs.py audit` **Villa 5D Audit: Met | Grade S+ | OP-17 min-dim=100/100（5/5 active dimensions）**（`architecture_layering=100 cycles=0`、`security_reliability=100`、`complexity_maintainability=100 avg_D=0.01`、`governance_specs=100`、`ui_craft=100`）。
+- **`uispecs` 五工具门 + 8 维看图审评**：`validate_design.py --strict-contrast` 双 PASS（0 err / 0 warn）；`slop_scan.py`（20 files，**0 FAIL / 0 WARN / 0 NOTE**）；`interaction_audit.py`（**Met | 100/100 | 0 HARD, 0 SCORED**）；`render_check.py` **EXIT 0（0 FAIL，0 WARN）**（桌面 `1440×900` 与移动 `390×844` 双 PASS，含 `RC6`、`RC14 nested-cards`、0 初始 401）；8 维视觉审评全部 **≥ 9.1/10**（Focus `9.4` / Hierarchy `9.3` / Rhythm `9.1` / Direction `9.5` / Color `9.4` / Craft `9.4` / States `9.3` / Mobile `9.2`，Signature Moment Pass）。
+
+### UNOBSERVED（未实测，如实边界）
+- Docker daemon / 容器沙箱隔离：本机未安装 Docker，镜像与 `docker-compose.yml` 保持静态核对（同构单端口形态已由 `pnpm start` 实测）。
+- 付费真实模型套件 `e2e.fastcode`（`pnpm test:fastcode`）：本轮未重跑（上一次实跑 2 例全绿，单轮 42–79s）。
+- `1470461` 在原生 Windows 与 Linux 上的复跑（本轮全部实测于 macOS；基线 `2ef1f72` 已在 Windows 11 实测）。

@@ -1,9 +1,9 @@
-# `anyone` × 飞书五维 × `atoms.dev` 全链路深度对齐总账（2026-12-15，`e28ceab`）
+# `anyone` × 飞书五维 × `atoms.dev` 全链路深度对齐总账（2026-12-15，`e28ceab` → `1470461`）
 
 - **时间**：2026-12-15
-- **基线与终态**：基线 `2ef1f72`（Windows 11 预览反代轮） → 终态 `e28ceab`（macOS 外置 ExFAT 卷实机全绿验收）
-- **方法论**：`anyone` 四步循环（发现问题 → 理解问题 → 解决问题 → 总结智慧提升）+ `codespecs`（结构与质量门）+ `uispecs`（设计系统与 8 维视觉门）
-- **实测总日志**：`docs/full-audit-20261215/testall-macos-20261215.log`
+- **演进链路**：基线 `2ef1f72`（Windows 11 预览反代轮） → Wave 1 `e28ceab`（macOS 外置 ExFAT 卷 0 HARD 验收） → **Wave 2 结构升维终态 `1470461`（Villa 5D Grade S+ 100/100 · 27 门 823 项全绿）**
+- **方法论**：`anyone` 四步循环（发现问题 → 理解问题 → 解决问题 → 总结智慧提升）+ `codespecs`（Villa 5D 架构与质量门）+ `uispecs`（设计系统与 8 维视觉门）
+- **实测总日志**：Wave 1 `docs/full-audit-20261215/testall-macos-20261215.log`（759 项）；**Wave 2 终态 `docs/full-audit-20261215/testall-macos-v2-20261215.log`（27 门/套件，823 项 PASS，exit 0）**
 
 ---
 
@@ -63,6 +63,19 @@
 | **`pnpm start` macOS ExFAT 启动与持久化** | `initdb` `file_copy` 崩溃 | **自动迁库 APFS + 跨重启持久化 PASS** | **零配置跨平台闭环** |
 | **仓内文档矛盾与断表** | 14 处数字/表文/排版矛盾 | **0 处残留（全部同步 `e28ceab`）** | **清零** |
 
+### 3.1b Wave 2 结构升维三代记分牌（`2ef1f72` → `e28ceab` → `1470461`）
+
+| 关键维度 | 基线 `2ef1f72` | Wave 1 `e28ceab` | **Wave 2 终态 `1470461`（独立只读复核）** |
+|---|---:|---:|---|
+| **`codespecs.py audit`（Villa 5D）** | Grade D（min-dim=0，14H/38S） | Grade D（min-dim=0，0H/50S） | **Grade S+（100/100，5/5 维全满，0 HARD / 0 SCORED，104 files）** |
+| **`pnpm test:all` 全量回归** | 25 门/套件，711 项 | 26 门/套件，759 项 | **27 门/套件，823 项 PASS（exit 0，7m16s）** |
+| **`ui-fullchain2` 真实 Chrome** | 88 / 88 | 100 / 100 | **104 / 104**（新增 `A12`/`R17`/`M04c`/`V05`） |
+| **混沌/并发/SIGKILL/变异防线** | 未覆盖（原 VERDICT §4 待探） | 未覆盖 | **`extreme.chaos` 48 / 48 PASS**（含 12/12 变异全检出） |
+| **架构与生成应用覆盖** | `arch.fitness` 11 / `page.render` 10 | `arch.fitness` 11 / `page.render` 16 | **`arch.fitness` 12**（含 `.codespecs.json` 传递分层）/ **`page.render` 22**（16 领域 + CSV + KPI/搜索/CSV 工作台） |
+| **`uispecs` 5 工具门 + 8 维视觉** | 4 WARN / `template` FAIL | 0 FAIL / 0 WARN，全 ≥ 8.5 | **全 5 工具 PASS（`render_check` 0 FAIL / 0 WARN），全 8 维 ≥ 9.1/10**（Focus 9.4 / Hierarchy 9.3 / Rhythm 9.1 / Direction 9.5 / Color 9.4 / Craft 9.4 / States 9.3 / Mobile 9.2） |
+
+> 诚实边界（UNOBSERVED）：Docker daemon 本机缺失（仅静态核对）；付费 `e2e.fastcode` 本轮未重跑（上次基线 2/2 PASS）。Wave 2 新增 3 条实战教训（**H7–H9**：RC14 半透明托盘解耦、前端多产物 `.at(-1)` 投影、E2E `waitPublishLive` DOM 挂载防 SSE 竞态）已同步蒸馏至 `docs/LESSONS-GUARD.md`。
+
 ### 3.2 飞书 5 维评估逐维对账
 
 | 飞书评估维度（原文） | 本轮核心补强 | 终态实测锚点 |
@@ -117,21 +130,21 @@
 ### 5.2 第 2 节三段说明定稿（直接复制粘贴）
 
 #### 实现思路与关键取舍
-> Atoms 的本质不是单一代码生成输入框，而是把研发团队的组织结构本体化为「具名 AI 员工 + 结构化契约流水线 + 可运行验证与发布治理闭环」。本项目按 DDD 单向分层（`routes → services → repos/ports`）与状态机先立最小可运行内核，再围绕真实工程痛点逐层加固，关键取舍有四点：
-> 1. **确定性 codegen 与 LLM 表达层解耦**：数据库 schema、增量 DDL、运行时骨架和元数据由纯函数确定性生成（同 Spec 两次字节一致），LLM 聚焦需求/PRD、架构 Spec 与页面交互，把持久化与迭代兼容性从概率问题变成确定性工程问题。
-> 2. **独立三态 QA（pass / fail / abstain）+ 有界自动修复**：引入独立检查员执行 `smoke / contract / ui` 三探针，`abstain` 单列传播不压成 `fail`，`fail` 时携带具体失败证据触发至多 1 轮自动修复，防静默吞错也防死循环。
+> Atoms 的本质不是单一代码生成输入框，而是把研发团队的组织结构本体化为「具名 AI 员工 + 结构化契约流水线 + 可运行验证与发布治理闭环」。本项目按 DDD 单向分层（`routes → services → repos/ports` + `.codespecs.json` 传递分层门禁）与状态机先立最小可运行内核，再围绕真实工程痛点逐层加固至 **Villa 5D Grade S+ 100/100（0 HARD / 0 SCORED）**，关键取舍有四点：
+> 1. **确定性 codegen 与 LLM 表达层解耦**：数据库 schema、增量 DDL、运行时骨架和元数据由纯函数确定性生成（同 Spec 两次字节一致），内置 5 套基准 + 16 领域 + CSV 表头语义合成与实时 KPI/搜索/CSV 生成应用工作台，LLM 聚焦需求/PRD、架构 Spec 与页面交互，把持久化与迭代兼容性从概率问题变成确定性工程问题。
+> 2. **独立三态 QA（pass / fail / abstain）+ 有界自动修复 + 混沌防线**：引入独立检查员执行 `smoke / contract / ui` 三探针，`abstain` 单列传播不压成 `fail`，`fail` 时携带具体失败证据触发至多 1 轮自动修复；辅以 `extreme.chaos` 48 项实测验证并发竞态、并发 AppData CRUD、沙箱 `SIGKILL` 单飞恢复、长尾模糊/SSE 背压与 12/12 程序化变异检出。
 > 3. **同源反代 `/p/<id>-<hmac>/` + CSP sandbox + 常驻空白沙箱池**：地址不随端口、版本或平台重启漂移；浏览器侧用不透明源阻断生成页访问平台会话/接口；预热空白沙箱池将构建启动压至 16–64ms 并验证零串扰。
-> 4. **严守范围护栏**：严格落实「无需注册功能」，打开即用静默访客会话；主动不做增长 4 Agent、Race Mode、支付、自定义域名与公开分享，把算力与工程精力聚焦在主链可靠性、安全发布门与 100 点真实浏览器验收。
+> 4. **严守范围护栏**：严格落实「无需注册功能」，打开即用静默访客会话；主动不做增长 4 Agent、Race Mode、支付、自定义域名与公开分享，把算力与工程精力聚焦在主链可靠性、安全发布门、光学触感与 $C^1$ Hermite 动力学体验，以及 104 点真实浏览器验收。
 
 #### 当前完成程度（哪些做了，哪些没做）
-> **已完成（经 macOS 实机单次全量回归验证：26 个门/套件 759 项全绿，`ui-fullchain2` 真实 Chrome 100/100 通过，`codespecs` 0 HARD，`uispecs` 8 维视觉审评全部 ≥ 8.5）**：
-> - **核心全链**：免注册静默访客 → 需求路由与短需求澄清 → PRD/Spec 双摘要同屏一次确认（含功能清单、人话验收标准与附意见分项驳回、超时自动释放项目名额）→ 确定性 codegen + Alex 页面生成 → 子进程沙箱与常驻池 → QA 三态探针与自动修复 → git 成版 → 工作区三栏流式实时协作（SSE 断线续传、团队芯片实时状态、时间线智能跟随、完成态耗时与步数小结）。
-> - **真实交互与持久化**：生成应用支持完整 CRUD（内联成功/错误提示、防连点、>200 行分页与截断提示），数据写入项目专属 PostgreSQL schema，页面刷新、沙箱重启、平台重启后数据完整保留。
-> - **六项延展与治理能力**：① 对话增量迭代 + 破坏性迁移确认门；② 单代码面版本回滚（数据不动、对话流落锚点）；③ 任意版本 zip 代码导出；④ 发布前相对线上版本的结构化差异对比（`publishDiff`）；⑤ **应用发布 + 五类四级安全扫描门**（数据访问越界/自有凭据/编码变体/高熵串/常见令牌，仅 `critical` 阻断，支持 `Resolve All` 复扫与必选理由 `Publish Anyway`、`scan_finding_ledger` 待复扫自动销账、误报 baseline 与模板层 SAST）；⑥ `@Mike/@Emma/@Bob/@Alex` 指定本轮主导与按角色分模型配置；另支持 `pnpm start` 一条命令零配置启动（内置 PG，Windows 11 与 macOS ExFAT 均实测通过）。
+> **已完成（经 macOS 实机单次全量回归验证：27 个门/套件 823 项全绿，`ui-fullchain2` 真实 Chrome 104/104 通过，`extreme.chaos` 48/48 通过，`codespecs` Villa 5D Grade S+ 100/100 [0 HARD / 0 SCORED]，`uispecs` 五工具门全绿且 8 维视觉审评全部 ≥ 9.1/10）**：
+> - **核心全链**：免注册静默访客 → 需求路由与短需求澄清 → PRD/Spec 双摘要同屏一次确认（含功能清单、人话验收标准、附意见分项驳回与一键「按修改意见重拟」、超时自动释放项目名额）→ 16 领域 + CSV 语义合成 + 确定性 codegen + Alex 页面生成 → 子进程沙箱与常驻池 → QA 三态探针与自动修复 → git 成版 → 工作区三栏光学触感流式实时协作（Tray-in-Card 输入托盘、$C^1$ Hermite 动力学、SSE 断线续传、团队芯片实时状态、时间线智能跟随、完成态耗时与步数小结）。
+> - **真实交互与持久化**：生成应用内置实时 KPI 统计带、搜索/布尔筛选工具栏、行内勾选、一键 CSV 导出与完整 CRUD（内联成功/错误提示、防连点、>200 行分页与截断提示），数据写入项目专属 PostgreSQL schema，页面刷新、沙箱重启、平台重启后数据完整保留（含自定义 6 字段 CRM 线索系统在 macOS ExFAT 卷自动迁库 APFS 后的跨重启持久化实测）。
+> - **六项延展与治理能力**：① 对话增量迭代 + 破坏性迁移确认门；② 单代码面版本回滚（数据不动、对话流落锚点）；③ **任意版本只读源码检视器（`app.json`/`db/schema.sql`/`web/index.html` 等一键切换与复制）** 与任意版本 zip 代码导出；④ 发布前相对线上版本的结构化差异对比（`publishDiff`）；⑤ **应用发布 + 五类四级安全扫描门**（数据访问越界/自有凭据/编码变体/高熵串/常见令牌，仅 `critical` 阻断，支持 `Resolve All` 复扫与必选理由 `Publish Anyway`、`scan_finding_ledger` 待复扫自动销账、误报 baseline 与模板层 SAST）；⑥ `@Mike/@Emma/@Bob/@Alex` 指定本轮主导与按角色分模型配置；另支持 `pnpm start` 一条命令零配置启动（内置 PG，Windows 11 与 macOS ExFAT 均实测通过）。
 >
 > **未做项与诚实边界**：
 > - **明确按范围裁剪不做**：登录注册（符合题目「无需注册功能」）、公开分享链路、自定义域名/DNS、Race Mode、增长类 4 Agent（Iris/Sarah/Adrian/David）、支付接入、数据分析/广告归因面板、离线压测评测平台。
-> - **形态与环境边界**：沙箱当前为本机子进程 + 浏览器侧 CSP sandbox 不透明源隔离，未做每应用独立容器沙箱；本机无 Docker daemon，单镜像 `Dockerfile` 仅做静态核对（同一单端口形态已由 `pnpm start` 实测）；默认 `LLM_PROVIDER=fake` 方便零费复现，真实大模型能力经自建 FastCode 中转接入（已验证 2 例真实 E2E 全绿）。
+> - **形态与环境边界**：沙箱当前为本机子进程 + 浏览器侧 CSP sandbox 不透明源隔离，未做每应用独立容器沙箱；本机无 Docker daemon，单镜像 `Dockerfile` 仅做静态核对（同一单端口形态已由 `pnpm start` 实测）；默认 `LLM_PROVIDER=fake` 方便零费复现（支持 5 基准 + 16 领域 + CSV 表头确定性语义合成），真实大模型能力经自建 FastCode 中转接入（付费套件 `e2e.fastcode` 本轮未重跑，此前基线 2 例全绿）。
 
 #### 如果继续投入时间，你会如何扩展，以及优先级判断
 > 1. **P0（公网生产化与真模型常驻验证）**：完成 HTTPS 单镜像云端部署并默认接入真实模型网关，实跑 Docker 构建与真模型回归，让自由需求输入具备完整生产体验。

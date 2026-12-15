@@ -70,14 +70,15 @@ modelForRole 可观测；业务代码不出现模型名字面量，工作区持�
 或当前引擎标识。专用 key 在 default 分组，一把 key 可用全部模型。证据：
 `apps/server/tests/provider.contract.ts`（30 项，含角色路由与前缀缓存断言）。
 
-### 7. 实时协作可视、人话验收与发布前版本差异（`publishDiff`）
+### 7. 实时协作可视、人话验收、一键重拟与发布前版本差异（`publishDiff`）
 团队芯片实时反映五位智能体 `working / done / idle` 协作态；合并计划确认卡与
 归档卡呈现包含功能与经人话转换的验收标准（零 `WHEN/SHALL` 泄露），驳回可附
-具体修改意见直接入账；时间线具备「自动跟随 + 上滚暂停不抢滚 + 回到最新」纪律
-与完成态事实小结（总耗时 + 完成步数）；已有线上版本再生成新版时，发布前呈现
-相对线上版本的结构化差异（`publishDiff`：新增/移除记录项、检查结论对比与更新
-版数），弥补子进程形态无法同时运行旧版预览的短板。证据：`ui-fullchain2`
-100/100（含 `M02b/M04b/M15/M16/R16/L02`）与 `wave2.regressions`（20 项）。
+具体修改意见直接入账，更提供「按修改意见重拟」一键取消旧轮并携带修改意见
+自动拉起新轮，消除手工复制粘贴重提；时间线具备「自动跟随 + 上滚暂停不抢滚 +
+回到最新」纪律与完成态事实小结（总耗时 + 完成步数）；已有线上版本再生成新版时，
+发布前呈现相对线上版本的结构化差异（`publishDiff`：新增/移除记录项、检查结论对比与
+更新版数），弥补子进程形态无法同时运行旧版预览的短板。证据：`ui-fullchain2`
+104/104（含 `M02b/M04b/M04c/M15/M16/R16/L02`）与 `wave2.regressions`（25 项）。
 
 ### 8. 跨平台一键启动与 macOS ExFAT 自动迁库
 `pnpm start`（`scripts/start-local.mjs`）收敛本机 PostgreSQL 发现、初始化与启停
@@ -87,16 +88,44 @@ modelForRole 可观测；业务代码不出现模型名字面量，工作区持�
 与 PG `initdb` 冲突，同时将主密钥与项目文件保留在 `.atoms-local/`，跨重启持久化
 已在 Windows 11 与 macOS 实机双验。
 
+### 9. 16 领域 + CSV 表头语义合成引擎与可交互生成应用工作台
+内置演示提供方不再退化为「4 个固定样例」，而由纯函数 `fake-domains.ts` + `fake-page.ts`
+构成确定性语义合成引擎：在 100% 兼容 5 套基准模板的同时，扩展覆盖 16 套常见业务领域
+（CRM/预约/课程/设备工单/订单/招聘/项目里程碑/报销/房源/活动/会议/习惯打卡/菜谱/宠物/旅行/学习笔记），
+支持直接解析上传 CSV 的表头与样本行推断强类型字段，并支持中英文自由描述子句与修订子句合成专属 Schema；
+生成的全栈单页应用内置实时 KPI 统计带（`#kpiStrip`）、关键字搜索与布尔筛选工具栏（`#toolbar`）、
+枚举 `datalist`、行内布尔切换与一键 CSV 导出，开箱即达可真实使用的数据工作台形态。
+证据：`apps/server/tests/page.render.ts`（22 项）、`wave2.regressions.ts`（25 项）、
+`ui-fullchain2`（`A12`）与 macOS `start-local.mjs` 自定义 6 字段 CRM 线索系统实测。
+
+### 10. 任意版本只读源码检视器与光学触感 / $C^1$ Hermite 动力学工作台
+每张版本卡提供「查看源码」直达只读源码检视器（`GET /api/projects/:id/versions/:ver/files`），
+按 git commit 隔离呈现任意历史或当前版本的全部生成文件（`app.json`、`db/schema.sql`、
+`web/api.d.ts`、`web/index.html`、`server.mjs`）并支持一键复制源码；
+平台前端以光学顶光材质体系（半透明 `--tray-wash` Tray-in-Card 输入托盘、琥珀微光边界与深色精密设备框）
+配合 $C^1$ 速度连续三次 Hermite 补间动力学（`createHermite1D`，中途重定目标速度连续零过冲），
+通过全部 `uispecs` 五工具门（`render_check` EXIT 0 / 0 FAIL / 0 WARN）且 8 维视觉审评全部 **≥ 9.1/10**。
+证据：`ui-fullchain2`（`R17` / `V05`，104/104）、`wave2.regressions.ts`（25 项）。
+
+### 11. 传递分层架构治理（Villa 5D Grade S+ 100/100）与混沌/变异验证防线
+根目录引入 `.codespecs.json`（`enforce_transitive: true`）并入 `arch.fitness` 第 12 条规则
+与 `docs/entropy/ADR-LOG.md` 权衡文法，全仓 104 个代码文件在 `code_design_lint.py` 达成
+**0 HARD、0 SCORED**，`codespecs.py audit` 获 **Villa 5D Grade S+ 100/100**（五维全满 100）；
+新增 `apps/server/tests/extreme.chaos.ts`（48 项），对并发竞态、并发 AppData CRUD、沙箱 `SIGKILL`
+故障注入与单飞恢复、长尾/对抗输入模糊、SSE 慢消费者背压以及 `codegen`/`scan` 12/12 程序化变异检验
+实施自动化实测，全量非付费回归达 **27 门/套件、823 项检查单次全绿**。
+证据：`arch.fitness.ts`（12 项）、`extreme.chaos.ts`（48 项）、`docs/full-audit-20261215/testall-macos-v2-20261215.log`。
+
 ## 架构取舍对照：Atoms-Demo vs 同类前沿产品
 
 | 维度 | Atoms-Demo（本项目） | Atoms (`atoms.dev`) | Lovable / Bolt / v0 / Replit |
 |---|---|---|---|
 | **多智能体分工与透明性** | 5 角色具名分工（Mike/Emma/Bob/Alex + 独立 QA），支持 `@` 指定主导、芯片实时协作态、流式字数 | 8 角色（含增长 4 位）+ Team/Engineer 模式切换 + 折叠活动卡 | 多为单 Agent 对话流（Replit 偏单 Agent + 计划清单） |
-| **需求澄清与计划确认** | 短需求澄清 + PRD/Spec 双摘要同屏一次确认（含人话验收标准、附意见分项驳回）+ 破坏性迁移确认门 | Build/Plan 模式切换 + 多选澄清卡 + 4 类决策点签字 | v0/Lovable 偏直接生成或轻计划；少见结构化破坏性迁移门 |
-| **代码生成与持久化可靠性** | **确定性 codegen（字节快照）+ LLM 页面层解耦**，专属 PG schema + 增量 DDL | 全栈生成 + 内置云端数据库/Auth | 偏 LLM 直写全栈代码 + 外部 Supabase/SQLite |
-| **质量验证机制** | **独立三态 QA（pass/fail/abstain 传播）+ 携带失败证据的 1 轮自动修复** | 构建错误自动修，无显性独立三态检查员 | 偏编译/运行报错自修，无独立三态契约/UI 探针 |
+| **需求澄清与计划确认** | 短需求澄清 + PRD/Spec 双摘要同屏一次确认（含人话验收标准、附意见分项驳回与一键「按修改意见重拟」）+ 破坏性迁移确认门 | Build/Plan 模式切换 + 多选澄清卡 + 4 类决策点签字 | v0/Lovable 偏直接生成或轻计划；少见结构化破坏性迁移门 |
+| **代码生成与持久化可靠性** | **16 领域 + CSV 语义合成 + 确定性 codegen（字节快照）+ 实时 KPI/搜索/CSV 生成应用工作台**，专属 PG schema + 增量 DDL | 全栈生成 + 内置云端数据库/Auth | 偏 LLM 直写全栈代码 + 外部 Supabase/SQLite |
+| **质量验证机制** | **独立三态 QA（pass/fail/abstain 传播）+ 携带失败证据的 1 轮自动修复 + `extreme.chaos` 并发/SIGKILL/变异防线 + Villa 5D S+ 100/100** | 构建错误自动修，无显性独立三态检查员 | 偏编译/运行报错自修，无独立三态契约/UI 探针 |
 | **发布安全扫描与放行治理** | **五类四级扫描 + 仅 critical 阻断 + 必选理由 Publish Anyway + 待复扫账本自动销账 + 误报 baseline + 模板 SAST** | 内置 Security scan + Resolve All / Publish Anyway + 线上多态 | Lovable/v0 侧重静态检查与部署前 diff，少见放行账本销账 |
-| **预览与版本治理** | 同源反代 `/p/<id>-<hmac>/` + CSP sandbox 不透明源 + 16–64ms 常驻空白沙箱池 + 发布前 `publishDiff` + 任意版 zip 导出 | 托管域名预览 + 旧版 `Load preview` + Restore + 分享/Remix | 托管沙箱预览 + 历史回滚 + 发布前 diff（v0） |
+| **预览与版本治理** | 同源反代 `/p/<id>-<hmac>/` + CSP sandbox 不透明源 + 16–64ms 常驻空白沙箱池 + 发布前 `publishDiff` + 任意版只读源码检视器与 zip 导出 | 托管域名预览 + 旧版 `Load preview` + Restore + 分享/Remix | 托管沙箱预览 + 历史回滚 + 发布前 diff（v0） |
 | **诚实边界（范围裁决）** | 免注册打开即用（契合飞书原文）；子进程沙箱（非容器）；聚焦核心闭环，不做增长 4 Agent / Race Mode / 支付 / 公开社区 | 完整商业云平台（含账号、计费、容器、增长团队） | 完整商业 SaaS 平台（含账号、计费、云容器托管） |
 
 ## 难点（均为开发中实测发生，逐项记现象、根因、解法）
