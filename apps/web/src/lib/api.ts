@@ -1,6 +1,7 @@
 import type {
   ApprovalDTO, ArtifactDTO, FileDTO, MeDTO, MessageDTO, ProjectDetailDTO,
   ProjectSummaryDTO, PublishAnywayReason, PublishResultDTO, RunDTO, UserDTO, VersionDTO,
+  VersionFilesResponseDTO,
 } from "@atoms/shared";
 
 // 平台 API 客户端: 会话靠 Cookie (credentials: include), 写操作带 X-Atoms-CSRF。
@@ -108,6 +109,9 @@ export const api = {
     call<{ preview: { status: string; url: string } }>("POST", `/api/projects/${id}/sandbox/restart`),
   /** 某一版代码的下载地址 (zip; 浏览器直接当链接用, 会话 cookie 随同源请求带上)。 */
   versionExportUrl: (id: string, no: number) => `/api/projects/${id}/versions/${no}/export`,
+  /** 某一版生成代码的只读文件列表。 */
+  versionFiles: (id: string, no: number) =>
+    call<VersionFilesResponseDTO>("GET", `/api/projects/${id}/versions/${no}/files`),
   rollbackVersion: (id: string, no: number) =>
     call<{ version: VersionDTO }>("POST", `/api/projects/${id}/versions/${no}/rollback`),
   // 发布门: blocked 以 409 + data 返回 (业务结果非异常), 故单独解析不走 call 的抛错路径

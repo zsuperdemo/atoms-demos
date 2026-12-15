@@ -86,6 +86,11 @@ spacing:
   section: 48px
 elevation:
   flat: "none"
+  card-rest: "inset 0 1px 0 rgba(255, 255, 255, 0.8), 0 1px 2px rgba(19, 60, 55, 0.05)"
+  tray-recess: "inset 0 1px 2px rgba(19, 60, 55, 0.08), inset 0 -1px 0 rgba(255, 255, 255, 0.7)"
+  hero-rest: "inset 0 1px 0 rgba(255, 255, 255, 0.88), 0 4px 14px rgba(19, 60, 55, 0.08), 0 1px 2px rgba(19, 60, 55, 0.06)"
+  btn-primary-rest: "inset 0 1px 0 rgba(255, 255, 255, 0.42), 0 1px 2px rgba(42, 23, 3, 0.14), 0 4px 12px rgba(155, 90, 14, 0.16)"
+  btn-primary-press: "inset 0 1px 2px rgba(42, 23, 3, 0.22)"
   raised: "0 1px 2px rgba(19, 60, 55, 0.07), 0 6px 18px rgba(19, 60, 55, 0.08)"
   overlay: "0 12px 32px rgba(19, 60, 55, 0.16)"
   float: "0 8px 24px rgba(19, 60, 55, 0.14), 0 2px 6px rgba(19, 60, 55, 0.08)"
@@ -315,9 +320,17 @@ components:
 
 ## Elevation & Depth
 
-深度口径: 纵深靠多层阴影承担, 结构分隔保留 1px 边框; 边界三级 — 面板外缘最明确 (outline), 面板内区块次之, 列表行以 outline-variant 逐行可辨。
-elevation 四档用途: raised — 卡片、示例卡、版本卡 (带顶部 1px 高光内阴影); float — 浮动菜单 (提及浮层); overlay — 设备框与重要浮层; modal — 确认类大卡片与对话框。光源与玻璃面的完整口径见「动效与光影体系」节。
-设备框: 圆角 18px、2px 深青描边、overlay 阴影、顶部居中听筒刻线, 构成「一台真设备」的质感。
+深度口径: 统一正上方顶光向量 L=(0, -1, 0.6) (x=0, 180° 垂直入射), 全部阴影向下投射、全部表面高光落在顶部 1px 倒角边。纵深靠多层阴影承担, 结构分隔保留 1px 边框; 边界三级 — 面板外缘最明确 (outline), 面板内区块次之, 列表行以 outline-variant 逐行可辨。
+elevation 档位用途:
+- tray-recess: 首页入口大输入框外侧沉降托盘 (Tray-in-Card), 5px 内边距同心圆角托起主输入面。
+- hero-rest: 沉降托盘内的主输入卡面, 顶部 1px 白色高光 + 双层向下微影。
+- card-rest: Clean Precision 静置表面 (示例卡、项目卡), 保障非悬停触摸屏与静置视图的可辨物理质感, hover 时升至 float 档。
+- btn-primary-rest / btn-primary-press: 琥珀主按钮的顶光倒角静置与按下阻尼内陷态。
+- raised: 抬升徽记与已发布结果面 (带顶部 1px 高光内阴影)。
+- float: 浮动菜单 (提及浮层) 与卡片悬停抬升态。
+- overlay: 设备框与重要浮层。
+- modal: 确认类大卡片与对话框。
+设备框: 圆角 18px、2px 深青描边、overlay 阴影、顶部居中听筒刻线与只读浏览器地址状态条, 构成「一台真设备」的质感。
 
 ## 动效与光影体系 (2026-12-15 增补, 来源: docs/ui-motion/DISTILL.md 14 库蒸馏)
 
@@ -448,3 +461,4 @@ Design Highlights (最易漏的决定):
 | 2026-12-14 | 琥珀三值换库内定版 | tertiary #E8930C → #E6891D; accent-text-light #9A5200 → #9B5A0E; accent-text-dark #F5B04C → #FFB340 | 按选色来源口径改取技能库 palak-pastels.md Amber Glow 阶梯 700/900/500 步, 对比实测 6.51 / 5.17 / 7.49 均不低于原值口径 | 定调人 (本轮施工) |
 | 2026-12-15 | 动效与光影体系增补 | 无动效体系成文 → 新增「动效与光影体系」节 + motion/elevation token 增补 (duration-exit/celebrate、easing-spring-celebrate、stagger-step、float 档) + glass-model none → overlay-only (仅提及浮层一处) | X 帖 14 库深读蒸馏 (docs/ui-motion/DISTILL.md) 的落地设计面; 零新增依赖, 强度档维持低, 庆祝时刻为唯一越帽登记例外 | 定调人 (本轮施工) |
 | 2026-12-15 | 全链路梳理回写 (F-UI-17/18/22/24、B23) | colors 补登记 inverse-raised / on-inverse-muted / on-surface-2 / error-container / error-on-inverse 五键 + elevation 补 ring 档; 阶段刻度完成态登记「深青填充」→「成功绿点 + 连接线浅深青填充」; 弹簧许可「两处」→「一处 (发布成功徽记)」; spinner 降级登记「静态省略号文案」→「静态环」; 降级面补三面清单 (CSS / JS / blur) | 五项均为登记与实现分叉: 实现已经用户截图验收且形态自洽, 分叉在登记侧, 按实证回写登记侧并留痕; token 补登记使 check-tokens 双向差集可全覆盖 | 定调人 (全链路梳理施工) |
+| 2026-12-15 | 光学触感与对称栅格升级 | 新增 elevation 光学五档 (card-rest / tray-recess / hero-rest / btn-primary-rest / btn-primary-press); 入口区采用沉降托盘嵌卡 (Tray-in-Card); 示例区改 4 列/2 列对称 CSS Grid; 示例卡与项目卡改 Clean Precision 静置底边与顶光微影; 粗指针设备主要控件统一 44px 触控高度 | 统一顶光向量 L=(0,-1,0.6) 与双材质质感, 消除窄屏 2+1+1 不对称折行并补齐触摸屏静置示能 | 定调人 (Stage 2 web-craft) |

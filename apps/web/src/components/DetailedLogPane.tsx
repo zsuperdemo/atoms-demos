@@ -1,12 +1,23 @@
 import { useState } from "react";
-import type { EventEnvelope } from "@atoms/shared";
+import type { EventEnvelope, VersionDTO } from "@atoms/shared";
+import { SourceInspector } from "./SourceInspector.js";
 
 export function DetailedLogPane({
+  projectId,
+  versions,
+  latestVersionNo,
+  inspectVersionNo,
+  onSelectInspectVersion,
   events,
   logs,
   refreshingLogs,
   onRefreshLogs,
 }: {
+  projectId: string;
+  versions: VersionDTO[];
+  latestVersionNo: number | null;
+  inspectVersionNo: number | null;
+  onSelectInspectVersion: (no: number) => void;
   events: EventEnvelope[];
   logs: string[];
   refreshingLogs: boolean;
@@ -30,7 +41,15 @@ export function DetailedLogPane({
 
   return (
     <div className="tab-panel" role="tabpanel" id="panel-records" aria-labelledby="tab-records">
-      <p className="small muted">这里是给懂技术的人看的原始记录, 平时不用看。</p>
+      <p className="small muted">这里是给懂技术的人看的源码与原始记录, 平时不用看。</p>
+
+      <SourceInspector
+        projectId={projectId}
+        versions={versions}
+        latestVersionNo={latestVersionNo}
+        selectedVersionNo={inspectVersionNo}
+        onSelectVersion={onSelectInspectVersion}
+      />
 
       <div className="records-head">
         <div className="section-label">原始事件（<span className="mono">{events.length}</span> 条）</div>

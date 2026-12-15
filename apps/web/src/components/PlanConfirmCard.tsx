@@ -76,6 +76,112 @@ function DestructiveBody({ changes }: { changes: DestructiveChangeDTO[] }) {
   );
 }
 
+function ApprovalContent({
+  kind,
+  prd,
+  spec,
+  destructiveChanges,
+}: {
+  kind: ApprovalDTO["kind"];
+  prd?: PrdShape;
+  spec?: SpecShape;
+  destructiveChanges: DestructiveChangeDTO[];
+}) {
+  if (kind === "destructive_migration") return <DestructiveBody changes={destructiveChanges} />;
+  if (kind === "prd") {
+    return (
+      <>
+        {prd && <PrdDetails prd={prd} />}
+        <div className="approval-sub">
+          <div className="plan-label">搭建方案</div>
+          {spec ? <SpecSummary spec={spec} /> : (
+            <p className="approval-body muted">
+              方案还在写。你确认这份计划后, 方案写好会按这次确认直接开始搭建, 不用再确认一次。
+            </p>
+          )}
+        </div>
+      </>
+    );
+  }
+  if (!spec) return null;
+  return (
+    <>
+      <SpecSummary spec={spec} />
+      <div className="approval-sub">
+        <div className="plan-label">做好后会这样检查</div>
+        <ul className="plan-list">
+          <li>检查应用能否正常打开并显示页面</li>
+          <li>检查填写记录后能否正确保存并展示</li>
+          {(prd?.acceptance ?? []).slice(0, 4).map((line, i) => (
+            <li key={i}>{humanizeAcceptance(line)}</li>
+          ))}
+        </ul>
+      </div>
+    </>
+  );
+}
+
+function RejectFeedbackSection({
+  kind,
+  hasPrdArtifact,
+  busy,
+  onReject,
+  onRevise,
+}: {
+  kind: ApprovalDTO["kind"];
+  hasPrdArtifact: boolean;
+  busy: boolean;
+  onReject: (target: "prd" | "spec" | undefined, feedback: string | undefined) => void;
+  onRevise?: (target: "prd" | "spec" | undefined, feedback: string) => void;
+}) {
+  const [feedback, setFeedback] = useState("");
+  const isDestructive = kind === "destructive_migration";
+  const defaultTarget = kind === "spec" ? "spec" : kind === "prd" ? "prd" : undefined;
+  const trimmed = feedback.trim();
+
+  function submitReject(target?: "prd" | "spec") {
+    onReject(target, trimmed || undefined);
+    setFeedback("");
+  }
+
+  function submitRevise() {
+    if (!trimmed || !onRevise) return;
+    onRevise(defaultTarget, trimmed);
+    setFeedback("");
+  }
+
+  return (
+    <div className="approval-reject-box">
+      {!isDestructive && (
+        <input
+          type="text"
+          className="approval-reject-input"
+          maxLength={500}
+          value={feedback}
+          onChange={(e) => setFeedback(e.target.value)}
+          placeholder="说说哪里不对，比如：把金额改成整数、多加一个备注（可不填）"
+          aria-label="修改意见（可选）"
+        />
+      )}
+      <div className="row-gap">
+        {!isDestructive && trimmed.length > 0 && onRevise && (
+          <button type="button" className="btn-secondary" disabled={busy} onClick={submitRevise}>
+            按修改意见重拟
+          </button>
+        )}
+        <button type="button" className="btn-text" disabled={busy} onClick={() => submitReject(defaultTarget)}>
+          {isDestructive ? "不删这些, 其他照做" : "这份不对, 重写"}
+        </button>
+        {kind === "spec" && hasPrdArtifact && (
+          <button type="button" className="btn-text" disabled={busy} onClick={() => submitReject("prd")}>
+            计划也要改
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
 const APPROVAL_TITLES: Record<ApprovalDTO["kind"], string> = {
   prd: "产品计划",
   spec: "搭建方案",
@@ -91,6 +197,7 @@ export function PlanConfirmCard({
   busy,
   isPrimary,
   onDecide,
+  onRevise,
 }: {
   pendingApproval: ApprovalDTO;
   prd?: PrdShape;
@@ -100,52 +207,19 @@ export function PlanConfirmCard({
   busy: boolean;
   isPrimary: boolean;
   onDecide: (decision: "approve" | "reject", target?: "prd" | "spec", feedback?: string) => void;
+  onRevise?: (target: "prd" | "spec" | undefined, feedback: string) => void;
 }) {
-  const [feedback, setFeedback] = useState("");
   const isDestructive = pendingApproval.kind === "destructive_migration";
-  const defaultTarget = pendingApproval.kind === "spec"
-    ? "spec"
-    : pendingApproval.kind === "prd"
-      ? "prd"
-      : undefined;
-
-  function submitReject(target?: "prd" | "spec") {
-    const trimmed = feedback.trim();
-    onDecide("reject", target, trimmed || undefined);
-    setFeedback("");
-  }
-
   return (
     <section className="approval-card" aria-label="请你确认">
       <div className="approval-eyebrow">请你确认</div>
       <h3>{APPROVAL_TITLES[pendingApproval.kind]}</h3>
-      {pendingApproval.kind === "prd" && prd && <PrdDetails prd={prd} />}
-      {pendingApproval.kind === "prd" && (
-        <div className="approval-sub">
-          <div className="plan-label">搭建方案</div>
-          {spec ? <SpecSummary spec={spec} /> : (
-            <p className="approval-body muted">
-              方案还在写。你确认这份计划后, 方案写好会按这次确认直接开始搭建, 不用再确认一次。
-            </p>
-          )}
-        </div>
-      )}
-      {pendingApproval.kind === "spec" && spec && (
-        <>
-          <SpecSummary spec={spec} />
-          <div className="approval-sub">
-            <div className="plan-label">做好后会这样检查</div>
-            <ul className="plan-list">
-              <li>检查应用能否正常打开并显示页面</li>
-              <li>检查填写记录后能否正确保存并展示</li>
-              {(prd?.acceptance ?? []).slice(0, 4).map((line, i) => (
-                <li key={i}>{humanizeAcceptance(line)}</li>
-              ))}
-            </ul>
-          </div>
-        </>
-      )}
-      {isDestructive && <DestructiveBody changes={destructiveChanges} />}
+      <ApprovalContent
+        kind={pendingApproval.kind}
+        prd={prd}
+        spec={spec}
+        destructiveChanges={destructiveChanges}
+      />
       {pendingApproval.deadlineAt && (
         <p className="small muted">
           请在 <span className="mono">{new Date(pendingApproval.deadlineAt).toLocaleTimeString()}</span> 前确认
@@ -159,39 +233,13 @@ export function PlanConfirmCard({
       >
         {isDestructive ? "确认, 照新方案做" : "确认, 开始搭建"}
       </button>
-      <div className="approval-reject-box">
-        {!isDestructive && (
-          <input
-            type="text"
-            className="approval-reject-input"
-            maxLength={500}
-            value={feedback}
-            onChange={(e) => setFeedback(e.target.value)}
-            placeholder="说说哪里不对，比如：把金额改成整数、多加一个备注（可不填）"
-            aria-label="修改意见（可选）"
-          />
-        )}
-        <div className="row-gap">
-          <button
-            type="button"
-            className="btn-text"
-            disabled={busy}
-            onClick={() => submitReject(defaultTarget)}
-          >
-            {isDestructive ? "不删这些, 其他照做" : "这份不对, 重写"}
-          </button>
-          {pendingApproval.kind === "spec" && hasPrdArtifact && (
-            <button
-              type="button"
-              className="btn-text"
-              disabled={busy}
-              onClick={() => submitReject("prd")}
-            >
-              计划也要改
-            </button>
-          )}
-        </div>
-      </div>
+      <RejectFeedbackSection
+        kind={pendingApproval.kind}
+        hasPrdArtifact={hasPrdArtifact}
+        busy={busy}
+        onReject={(target, fb) => onDecide("reject", target, fb)}
+        onRevise={onRevise}
+      />
     </section>
   );
 }

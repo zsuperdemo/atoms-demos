@@ -1,4 +1,4 @@
-import { StrictMode, useEffect, useState } from "react";
+import { StrictMode, useCallback, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import type { MeDTO, ProjectSummaryDTO } from "@atoms/shared";
 import { ErrorBoundary } from "./components/ErrorBoundary.js";
@@ -45,22 +45,32 @@ function bootSession(): Promise<MeDTO> {
   return bootInFlight;
 }
 
-function App() {
-  const [boot, setBoot] = useState<Boot>({ kind: "loading" });
+function useAppRoute() {
   const [route, setRoute] = useState<Route>(() => parseRoute(window.location.pathname));
-  const [opened, setOpened] = useState<ProjectSummaryDTO | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
 
-  function navigate(next: Route, mode: "push" | "replace" = "push") {
+  const navigate = useCallback((next: Route, mode: "push" | "replace" = "push") => {
     const path = pathOf(next);
     if (path !== window.location.pathname) {
       if (mode === "replace") window.history.replaceState(null, "", path);
       else window.history.pushState(null, "", path);
     }
     setRoute(next);
-  }
+  }, []);
 
-  async function start() {
+  useEffect(() => {
+    const onPop = () => setRoute(parseRoute(window.location.pathname));
+    window.addEventListener("popstate", onPop);
+    return () => window.removeEventListener("popstate", onPop);
+  }, []);
+
+  return { route, navigate };
+}
+
+function useSessionBoot() {
+  const [boot, setBoot] = useState<Boot>({ kind: "loading" });
+
+  const reload = useCallback(async () => {
+    setBoot({ kind: "loading" });
     try {
       const me = await bootSession();
       setCsrf(me.csrfToken);
@@ -68,17 +78,21 @@ function App() {
     } catch {
       setBoot({ kind: "error", message: "服务暂不可用, 请稍后刷新重试" });
     }
-  }
-
-  useEffect(() => {
-    void start();
-    const onPop = () => setRoute(parseRoute(window.location.pathname));
-    window.addEventListener("popstate", onPop);
-    return () => window.removeEventListener("popstate", onPop);
   }, []);
 
-  const ready = boot.kind === "ready";
-  const wantedId = route.kind === "workspace" ? route.projectId : null;
+  useEffect(() => {
+    void reload();
+  }, [reload]);
+
+  return { boot, reload };
+}
+
+function useWorkspaceProject(
+  ready: boolean,
+  wantedId: string | null,
+  onInvalid: (msg: string) => void,
+) {
+  const [opened, setOpened] = useState<ProjectSummaryDTO | null>(null);
   const project = opened && opened.id === wantedId ? opened : null;
 
   useEffect(() => {
@@ -89,35 +103,53 @@ function App() {
       .catch((err) => {
         if (stale) return;
         const gone = err instanceof ApiClientError && (err.http === 404 || err.http === 403);
-        setNotice(gone
+        onInvalid(gone
           ? "这个应用在这里打不开: 它可能已经不在了, 或者不是在这个浏览器里做的。"
           : "应用没有打开成功, 请稍后再试。");
-        navigate({ kind: "projects" }, "replace");
       });
     return () => { stale = true; };
-  }, [ready, wantedId, project]);
+  }, [ready, wantedId, project, onInvalid]);
 
   useEffect(() => {
     document.title = project ? `${project.name} - ${PRODUCT_NAME}` : PRODUCT_NAME;
   }, [project]);
 
-  if (boot.kind === "loading") return <p className="muted app-boot">加载中…</p>;
+  return { project, setOpened };
+}
+
+function BootErrorView({ message, onRetry }: { message: string; onRetry: () => void }) {
+  return (
+    <main className="app-boot">
+      <h1 className="sr-only">{PRODUCT_NAME}</h1>
+      <p className="error-text" role="alert">{message}</p>
+      <button type="button" className="btn-secondary" onClick={onRetry}>
+        重新加载
+      </button>
+    </main>
+  );
+}
+
+function App() {
+  const { boot, reload } = useSessionBoot();
+  const { route, navigate } = useAppRoute();
+  const [notice, setNotice] = useState<string | null>(null);
+
+  const handleInvalidProject = useCallback((msg: string) => {
+    setNotice(msg);
+    navigate({ kind: "projects" }, "replace");
+  }, [navigate]);
+
+  const wantedId = route.kind === "workspace" ? route.projectId : null;
+  const { project, setOpened } = useWorkspaceProject(boot.kind === "ready", wantedId, handleInvalidProject);
+
+  if (boot.kind === "loading") {
+    return <main className="app-boot" aria-busy="true"><h1 className="sr-only">{PRODUCT_NAME}</h1><p className="muted">加载中…</p></main>;
+  }
   if (boot.kind === "error") {
-    return (
-      <div className="app-boot">
-        <p className="error-text" role="alert">{boot.message}</p>
-        <button
-          type="button"
-          className="btn-secondary"
-          onClick={() => { setBoot({ kind: "loading" }); void start(); }}
-        >
-          重新加载
-        </button>
-      </div>
-    );
+    return <BootErrorView message={boot.message} onRetry={() => void reload()} />;
   }
   if (route.kind === "workspace") {
-    if (!project) return <p className="muted app-boot">正在打开应用…</p>;
+    if (!project) return <main className="app-boot" aria-busy="true"><h1 className="sr-only">{PRODUCT_NAME}</h1><p className="muted">正在打开应用…</p></main>;
     return (
       <WorkspacePage
         key={project.id}

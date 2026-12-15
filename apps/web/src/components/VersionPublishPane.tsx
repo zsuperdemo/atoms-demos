@@ -142,18 +142,139 @@ function PublishBlockedCard({
   );
 }
 
+function PublishStatusSection({
+  detail,
+  celebrate,
+  onCelebrateDone,
+  busy,
+  publishBtnClass,
+  onPublish,
+}: {
+  detail: ProjectDetailDTO | null;
+  celebrate: boolean;
+  onCelebrateDone: () => void;
+  busy: boolean;
+  publishBtnClass: string;
+  onPublish: (confirmAnyway: boolean, versionNo?: number) => void;
+}) {
+  if (!detail?.publish) {
+    return (
+      <>
+        <p className="small muted">发布前会先做一次安全检查, 通过了才能发布。</p>
+        <button
+          type="button"
+          className={publishBtnClass}
+          disabled={busy || !detail?.latestVersionNo}
+          onClick={() => onPublish(false)}
+        >
+          发布应用
+        </button>
+      </>
+    );
+  }
+  const hasNewerThanLive = detail.latestVersionNo !== null && detail.latestVersionNo > detail.publish.versionNo;
+  const liveVer = detail.versions.find((v) => v.no === detail.publish!.versionNo);
+  const nextVer = hasNewerThanLive ? detail.versions.find((v) => v.no === detail.latestVersionNo) : undefined;
+  return (
+    <>
+      <div className={`publish-live${celebrate ? " celebrate" : ""}`}>
+        <PublishBadge celebrate={celebrate} onDone={onCelebrateDone} />
+        <div>
+          <div className="live-title">已经发布成功</div>
+          <p className="small">
+            第 <span className="mono">{detail.publish.versionNo}</span> 版：
+            {detail.publish.url
+              ? <a href={detail.publish.url} target="_blank" rel="noreferrer">打开应用</a>
+              : "（没有地址）"}
+            <span className="muted mono"> {new Date(detail.publish.publishedAt).toLocaleString()}</span>
+          </p>
+          {hasNewerThanLive && (
+            <button type="button" className={publishBtnClass} disabled={busy} onClick={() => onPublish(false)}>
+              发布第 <span className="mono">{detail.latestVersionNo}</span> 版
+            </button>
+          )}
+        </div>
+      </div>
+      {hasNewerThanLive && (
+        <PublishDiffCard publishDiff={detail.publishDiff} liveVer={liveVer} nextVer={nextVer} />
+      )}
+    </>
+  );
+}
+
+function PublishAlertsSection({
+  detail,
+  publishBlocked,
+  publishWarnings,
+  anywayReason,
+  anywayNote,
+  busy,
+  onReasonChange,
+  onNoteChange,
+  onPublish,
+}: {
+  detail: ProjectDetailDTO | null;
+  publishBlocked: { versionNo: number; findings: ScanFindingDTO[] } | null;
+  publishWarnings: ScanFindingDTO[] | null;
+  anywayReason: PublishAnywayReason | null;
+  anywayNote: string;
+  busy: boolean;
+  onReasonChange: (r: PublishAnywayReason) => void;
+  onNoteChange: (note: string) => void;
+  onPublish: (confirmAnyway: boolean, versionNo?: number) => void;
+}) {
+  return (
+    <>
+      {detail?.scanAlert && (
+        <div className="publish-blocked" role="alert">
+          <p>已经发布的版本里发现了 {detail.scanAlert.criticalCount} 处严重问题, 建议尽快处理。</p>
+          <p className="small muted">应用还在正常提供服务, 不会自动下线; 处理后重新发布即可。</p>
+        </div>
+      )}
+      {detail && detail.openFindings.length > 0 && (
+        <div className="publish-warnings" role="status">
+          <p>有 {detail.openFindings.length} 处问题等着处理 (之前发布时先放行了):</p>
+          <FindingList items={detail.openFindings} />
+          <p className="small muted">处理掉之后, 下次发布检查时会自动从这份清单里划掉。</p>
+        </div>
+      )}
+      {publishBlocked && (
+        <PublishBlockedCard
+          blocked={publishBlocked}
+          anywayReason={anywayReason}
+          anywayNote={anywayNote}
+          busy={busy}
+          onReasonChange={onReasonChange}
+          onNoteChange={onNoteChange}
+          onRecheck={() => onPublish(false)}
+          onConfirmAnyway={() => onPublish(true, publishBlocked.versionNo)}
+        />
+      )}
+      {publishWarnings && (
+        <div className="publish-warnings" role="status">
+          <p>发布成功，另外有 {publishWarnings.length} 处需要留意：</p>
+          <FindingList items={publishWarnings} />
+          <p className="small muted">这些问题没有拦住这次发布，建议之后处理掉。</p>
+        </div>
+      )}
+    </>
+  );
+}
+
 function VersionCardItem({
   projectId,
   version,
   isLatest,
   busy,
   onRollback,
+  onInspectCode,
 }: {
   projectId: string;
   version: VersionDTO;
   isLatest: boolean;
   busy: boolean;
   onRollback: (no: number) => void;
+  onInspectCode: (no: number) => void;
 }) {
   return (
     <div className={`version-card${isLatest ? " latest" : ""}`}>
@@ -173,6 +294,9 @@ function VersionCardItem({
             打开这一版
           </a>
         )}
+        <button type="button" className="btn-text" onClick={() => onInspectCode(version.no)}>
+          查看源码
+        </button>
         <a className="btn-text linklike" href={api.versionExportUrl(projectId, version.no)} download>
           下载代码
         </a>
@@ -206,6 +330,7 @@ export function VersionPublishPane({
   onNoteChange,
   onPublish,
   onRollback,
+  onInspectCode,
 }: {
   projectId: string;
   detail: ProjectDetailDTO | null;
@@ -221,100 +346,31 @@ export function VersionPublishPane({
   onNoteChange: (note: string) => void;
   onPublish: (confirmAnyway: boolean, versionNo?: number) => void;
   onRollback: (no: number) => void;
+  onInspectCode: (no: number) => void;
 }) {
-  const hasNewerThanLive = !!detail?.publish
-    && detail.latestVersionNo !== null
-    && detail.latestVersionNo > detail.publish.versionNo;
-  const liveVer = detail?.publish
-    ? detail.versions.find((v) => v.no === detail.publish!.versionNo)
-    : undefined;
-  const nextVer = hasNewerThanLive
-    ? detail!.versions.find((v) => v.no === detail!.latestVersionNo)
-    : undefined;
   const publishBtnClass = isPublishPrimary ? "primary" : "btn-secondary";
-
   return (
     <div className="tab-panel" role="tabpanel" id="panel-version" aria-labelledby="tab-version">
       <div className="section-label">发布</div>
-      {detail?.publish ? (
-        <>
-          <div className={`publish-live${celebrate ? " celebrate" : ""}`}>
-            <PublishBadge celebrate={celebrate} onDone={onCelebrateDone} />
-            <div>
-              <div className="live-title">已经发布成功</div>
-              <p className="small">
-                第 <span className="mono">{detail.publish.versionNo}</span> 版：
-                {detail.publish.url
-                  ? <a href={detail.publish.url} target="_blank" rel="noreferrer">打开应用</a>
-                  : "（没有地址）"}
-                <span className="muted mono"> {new Date(detail.publish.publishedAt).toLocaleString()}</span>
-              </p>
-              {hasNewerThanLive && (
-                <button
-                  type="button"
-                  className={publishBtnClass}
-                  disabled={busy}
-                  onClick={() => onPublish(false)}
-                >
-                  发布第 <span className="mono">{detail.latestVersionNo}</span> 版
-                </button>
-              )}
-            </div>
-          </div>
-          {hasNewerThanLive && (
-            <PublishDiffCard publishDiff={detail.publishDiff} liveVer={liveVer} nextVer={nextVer} />
-          )}
-        </>
-      ) : (
-        <>
-          <p className="small muted">发布前会先做一次安全检查, 通过了才能发布。</p>
-          <button
-            type="button"
-            className={publishBtnClass}
-            disabled={busy || !detail?.latestVersionNo}
-            onClick={() => onPublish(false)}
-          >
-            发布应用
-          </button>
-        </>
-      )}
-
-      {detail?.scanAlert && (
-        <div className="publish-blocked" role="alert">
-          <p>已经发布的版本里发现了 {detail.scanAlert.criticalCount} 处严重问题, 建议尽快处理。</p>
-          <p className="small muted">应用还在正常提供服务, 不会自动下线; 处理后重新发布即可。</p>
-        </div>
-      )}
-
-      {detail && detail.openFindings.length > 0 && (
-        <div className="publish-warnings" role="status">
-          <p>有 {detail.openFindings.length} 处问题等着处理 (之前发布时先放行了):</p>
-          <FindingList items={detail.openFindings} />
-          <p className="small muted">处理掉之后, 下次发布检查时会自动从这份清单里划掉。</p>
-        </div>
-      )}
-
-      {publishBlocked && (
-        <PublishBlockedCard
-          blocked={publishBlocked}
-          anywayReason={anywayReason}
-          anywayNote={anywayNote}
-          busy={busy}
-          onReasonChange={onReasonChange}
-          onNoteChange={onNoteChange}
-          onRecheck={() => onPublish(false)}
-          onConfirmAnyway={() => onPublish(true, publishBlocked.versionNo)}
-        />
-      )}
-
-      {publishWarnings && (
-        <div className="publish-warnings" role="status">
-          <p>发布成功，另外有 {publishWarnings.length} 处需要留意：</p>
-          <FindingList items={publishWarnings} />
-          <p className="small muted">这些问题没有拦住这次发布，建议之后处理掉。</p>
-        </div>
-      )}
-
+      <PublishStatusSection
+        detail={detail}
+        celebrate={celebrate}
+        onCelebrateDone={onCelebrateDone}
+        busy={busy}
+        publishBtnClass={publishBtnClass}
+        onPublish={onPublish}
+      />
+      <PublishAlertsSection
+        detail={detail}
+        publishBlocked={publishBlocked}
+        publishWarnings={publishWarnings}
+        anywayReason={anywayReason}
+        anywayNote={anywayNote}
+        busy={busy}
+        onReasonChange={onReasonChange}
+        onNoteChange={onNoteChange}
+        onPublish={onPublish}
+      />
       <div className="section-label" style={{ marginTop: "var(--space-6)" }}>全部版本</div>
       {detail && detail.versions.length > 0 ? (
         detail.versions.map((v) => (
@@ -325,6 +381,7 @@ export function VersionPublishPane({
             isLatest={detail.latestVersionNo === v.no}
             busy={busy}
             onRollback={onRollback}
+            onInspectCode={onInspectCode}
           />
         ))
       ) : (

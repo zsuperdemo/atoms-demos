@@ -113,6 +113,25 @@ function useEventStream(projectId: string, onNewEvent: (env: EventEnvelope) => v
   }, [projectId]);
 }
 
+async function fetchWorkspaceSnapshot(projectId: string, fallbackRunId: string | null) {
+  const [detail, messages, files] = await Promise.all([
+    api.projectDetail(projectId),
+    api.projectMessages(projectId),
+    api.listFiles(projectId),
+  ]);
+  const rid = detail.activeRun?.id ?? detail.lastRunId ?? fallbackRunId;
+  const runDetail = rid ? await api.getRun(projectId, rid) : null;
+  return { detail, messages: messages.items, files: files.items, runDetail };
+}
+
+function useBatchDelays(timeline: TimelineEntry[]): Map<number, number> | null {
+  const batchDelaysRef = useRef<Map<number, number> | null>(null);
+  if (batchDelaysRef.current === null && timeline.length > 0) {
+    batchDelaysRef.current = new Map(timeline.slice(0, 6).map((t, i) => [t.seq, staggerDelayMs(i)]));
+  }
+  return batchDelaysRef.current;
+}
+
 /** 工作区数据同步、SSE 订阅、状态派生与时间线构造 */
 export function useWorkspaceData(projectId: string) {
   const [detail, setDetail] = useState<ProjectDetailDTO | null>(null);
@@ -134,22 +153,16 @@ export function useWorkspaceData(projectId: string) {
     if (gate.running) { gate.pending = true; return; }
     gate.running = true;
     try {
-      const [d, m, f] = await Promise.all([
-        api.projectDetail(projectId),
-        api.projectMessages(projectId),
-        api.listFiles(projectId),
-      ]);
-      setDetail(d);
-      setMessages(m.items);
-      setFiles(f.items);
+      const snap = await fetchWorkspaceSnapshot(projectId, runIdRef.current);
+      setDetail(snap.detail);
+      setMessages(snap.messages);
+      setFiles(snap.files);
       setError(null);
       const blocked = publishBlockedRef.current;
-      if (blocked && d.latestVersionNo !== blocked.versionNo) setPublishBlocked(null);
-      const rid = d.activeRun?.id ?? d.lastRunId ?? runIdRef.current;
-      if (rid) {
-        const rd = await api.getRun(projectId, rid);
-        runIdRef.current = rd.run.id;
-        setRunDetail(rd);
+      if (blocked && snap.detail.latestVersionNo !== blocked.versionNo) setPublishBlocked(null);
+      if (snap.runDetail) {
+        runIdRef.current = snap.runDetail.run.id;
+        setRunDetail(snap.runDetail);
       }
     } catch (err) {
       setError(err instanceof ApiClientError ? err.message : "加载失败, 请刷新页面重试");
@@ -176,15 +189,12 @@ export function useWorkspaceData(projectId: string) {
   }, [status, refresh]);
 
   const timeline = useMemo(() => buildTimeline(events), [events]);
-  const batchDelaysRef = useRef<Map<number, number> | null>(null);
-  if (batchDelaysRef.current === null && timeline.length > 0) {
-    batchDelaysRef.current = new Map(timeline.slice(0, 6).map((t, i) => [t.seq, staggerDelayMs(i)]));
-  }
+  const batchDelays = useBatchDelays(timeline);
   const runActive = activeRun !== null && !TERMINAL.includes(activeRun.status);
 
   return {
     detail, messages, events, files, runDetail, activeRun, status,
-    curStage, runActive, timeline, batchDelays: batchDelaysRef.current,
+    curStage, runActive, timeline, batchDelays,
     publishBlocked, setPublishBlocked, celebrate, setCelebrate,
     error, setError, refresh, runIdRef,
   };
