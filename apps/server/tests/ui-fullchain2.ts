@@ -612,6 +612,145 @@ async function scenarioAutoFollow(): Promise<void> {
   }
 }
 
+async function checkOneClickReviseFlow(resubmit: () => Promise<boolean>): Promise<void> {
+  const ready = await resubmit();
+  if (!ready) { await record("M04c", false, "重拟前置计划确认面未出现"); return; }
+  const oldRunId = await cdp.ev<string | null>(`(async () => {
+    const m = /^\\/projects\\/([0-9a-f]{8})/.exec(location.pathname);
+    if (!m) return null;
+    const d = await (await fetch('/api/projects/' + m[1] + '/detail')).json();
+    return d?.data?.activeRun?.id ?? d?.data?.lastRunId ?? null;
+  })()`);
+  const fb = "加一个来源字段";
+  await setField("input[aria-label='修改意见（可选）']", fb);
+  await sleep(250);
+  const clicked = await clickTextRetry("按修改意见重拟", 10000);
+  let newRunId: string | null = null;
+  const t0 = Date.now();
+  while (Date.now() - t0 < 60000) {
+    const cur = await cdp.ev<string | null>(`(async () => {
+      const m = /^\\/projects\\/([0-9a-f]{8})/.exec(location.pathname);
+      if (!m) return null;
+      const d = await (await fetch('/api/projects/' + m[1] + '/detail')).json();
+      return d?.data?.activeRun?.id ?? null;
+    })()`).catch(() => null);
+    if (cur && cur !== oldRunId) { newRunId = cur; break; }
+    await sleep(400);
+  }
+  const newCard = !!newRunId && await waitApprovalCard(90000);
+  const checkRes = await cdp.ev<{ oldCancelled: boolean; reqHasFb: boolean; cardHasFb: boolean }>(`(async () => {
+    const m = /^\\/projects\\/([0-9a-f]{8})/.exec(location.pathname);
+    if (!m || !${JSON.stringify(oldRunId)} || !${JSON.stringify(newRunId)}) {
+      return { oldCancelled: false, reqHasFb: false, cardHasFb: false };
+    }
+    const o = await (await fetch('/api/projects/' + m[1] + '/runs/' + ${JSON.stringify(oldRunId)})).json();
+    const n = await (await fetch('/api/projects/' + m[1] + '/runs/' + ${JSON.stringify(newRunId)})).json();
+    const txt = document.querySelector('.approval-card')?.innerText ?? '';
+    return {
+      oldCancelled: o?.data?.run?.status === 'cancelled',
+      reqHasFb: String(n?.data?.run?.requirement ?? '').includes(${JSON.stringify(fb)}),
+      cardHasFb: txt.includes('来源') || txt.includes(${JSON.stringify(fb)}),
+    };
+  })()`);
+  await record("M04c", clicked && newCard && checkRes.oldCancelled && checkRes.reqHasFb && checkRes.cardHasFb,
+    `按修改意见重拟: 点击=${clicked}, 旧轮取消=${checkRes.oldCancelled}, 自动起新轮并融入意见=${checkRes.reqHasFb && checkRes.cardHasFb}`,
+    await shot("B-revise-feedback"));
+  if (newCard) {
+    await clickTextRetry("这份不对, 重写");
+    await waitHeadline("已经停下来了", 60000);
+  }
+}
+
+async function checkSourceInspectorFlow(): Promise<void> {
+  const clicked = await cdp.ev<boolean>(`(() => {
+    const card = document.querySelector('.version-card');
+    const btn = card && [...card.querySelectorAll('button')].find((b) => b.innerText.includes('查看源码'));
+    if (!btn) return false;
+    btn.click();
+    return true;
+  })()`);
+  const switched = clicked && await waitText("生成源码与数据结构", 15000);
+  let loaded = false;
+  const t0 = Date.now();
+  while (Date.now() - t0 < 20000 && !loaded) {
+    loaded = await cdp.ev<boolean>("!!document.querySelector('.source-code-box') && document.querySelectorAll('.source-pill').length >= 3").catch(() => false);
+    if (!loaded) await sleep(300);
+  }
+  const pills = await cdp.ev<string[]>("[...document.querySelectorAll('.source-pill')].map((b) => b.innerText.trim())");
+  const hasCopy = await cdp.ev<boolean>("[...document.querySelectorAll('.source-inspector button')].some((b) => b.innerText.includes('复制源码'))");
+  const hasCore = ["app.json", "db/schema.sql", "web/index.html"].every((p) => pills.includes(p));
+  await clickText("db/schema.sql", undefined, true);
+  await sleep(300);
+  const schemaText = await cdp.ev<string>("document.querySelector('.source-code-box')?.innerText ?? ''");
+  await clickText("web/index.html", undefined, true);
+  await sleep(300);
+  const htmlText = await cdp.ev<string>("document.querySelector('.source-code-box')?.innerText ?? ''");
+  const onRecordsTab = await cdp.ev<boolean>("document.querySelector('#tab-records')?.getAttribute('aria-selected') === 'true'");
+  await record("R17", switched && loaded && onRecordsTab && hasCore && hasCopy && /create table/i.test(schemaText) && /<html|<!doctype html/i.test(htmlText),
+    `查看源码检视器: 切至详细记录=${onRecordsTab}, 核心文件=${hasCore} (${pills.join(",")}), 复制源码按钮=${hasCopy}`,
+    await shot("B-source-inspector"));
+  await clickText("版本");
+  await sleep(400);
+}
+
+async function checkGeneratedAppKpiToolbar(s: string): Promise<void> {
+  const beforeKpi = await cdp.ev<string>("document.querySelector('#kpiStrip')?.innerText ?? ''", s);
+  await setField("input[name='item']", "晚餐聚餐", s);
+  await setField("input[name='amount']", "44.5", s);
+  await setField("input[name='category']", "餐饮", s);
+  await setField("input[name='spent_on']", "2026-12-15", s);
+  await cdp.ev<boolean>("(() => { const b = document.querySelector('form button[type=submit]'); if (b) { b.click(); return true; } return false; })()", s);
+  const row2Ok = await waitText("晚餐聚餐", 20000, s);
+  const afterKpi = await cdp.ev<string>("document.querySelector('#kpiStrip')?.innerText ?? ''", s);
+  const kpiUpdated = beforeKpi.includes("共 1 条") && afterKpi.includes("共 2 条") && afterKpi.includes("70");
+  await setField("#searchInput", "晚餐聚餐", s);
+  await sleep(300);
+  const filtered = await cdp.ev<{ count: number; text: string }>(`(() => {
+    const rows = [...document.querySelectorAll('#rows tr')];
+    return { count: rows.length, text: rows.map((r) => r.innerText).join(' ') };
+  })()`, s);
+  await setField("#searchInput", "", s);
+  await sleep(300);
+  const restored = await cdp.ev<number>("document.querySelectorAll('#rows tr').length", s);
+  const hasExport = await cdp.ev<boolean>("!!document.querySelector('#toolbar #exportCsvBtn') && document.querySelector('#exportCsvBtn').innerText.includes('导出 CSV')", s);
+  const searchOk = filtered.count === 1 && filtered.text.includes("晚餐聚餐") && !filtered.text.includes("午餐") && restored === 2;
+  await record("A12", row2Ok && kpiUpdated && searchOk && hasExport,
+    `生成应用实时工作台: KPI统计动态更新=${kpiUpdated}, 工具栏搜索过滤=${searchOk}, 导出CSV按钮=${hasExport}`,
+    await shot("E-kpi-toolbar"));
+}
+
+async function checkMobileSymmetryAndTray(): Promise<void> {
+  const layout = await cdp.ev<{
+    trayOk: boolean;
+    twoCol: boolean;
+    equalWidth: boolean;
+    detail: string;
+  }>(`(() => {
+    const tray = document.querySelector('.hero-tray');
+    const inp = document.querySelector('.hero-tray .hero-input');
+    const cards = [...document.querySelectorAll('.example-grid .example-card')];
+    if (!tray || !inp || cards.length !== 4) {
+      return { trayOk: false, twoCol: false, equalWidth: false, detail: 'missing elements: cards=' + cards.length };
+    }
+    const tr = tray.getBoundingClientRect();
+    const ir = inp.getBoundingClientRect();
+    const trayOk = tr.width >= ir.width + 6 && tr.height >= ir.height + 6 && ir.left > tr.left && ir.top > tr.top;
+    const rs = cards.map((c) => c.getBoundingClientRect());
+    const row1Same = Math.abs(rs[0].top - rs[1].top) <= 2;
+    const row2Same = Math.abs(rs[2].top - rs[3].top) <= 2;
+    const twoRows = rs[2].top > rs[0].bottom;
+    const equalWidth = Math.abs(rs[0].width - rs[1].width) <= 2 && Math.abs(rs[2].width - rs[3].width) <= 2;
+    return {
+      trayOk,
+      twoCol: row1Same && row2Same && twoRows,
+      equalWidth,
+      detail: 'trayPad=' + Math.round(ir.left - tr.left) + 'px, cardW=' + Math.round(rs[0].width) + '/' + Math.round(rs[1].width),
+    };
+  })()`);
+  await record("V05", layout.trayOk && layout.twoCol && layout.equalWidth,
+    `移动端 Tray-in-Card (.hero-tray)=${layout.trayOk}, 对称 2x2 示例卡=${layout.twoCol && layout.equalWidth} (${layout.detail})`);
+}
+
 // ---------------- 场景 A: 首页基础 ----------------
 async function scenarioHomeBasics(): Promise<void> {
   console.log("\n[场景 A] 首页基础");
@@ -700,6 +839,7 @@ async function runMainApprovalFlow(): Promise<boolean> {
   await record("M04", rejPrd && rejPrdMsg, "驳回计划后本轮收口, 呈现没有通过与可重新提交说明", await shot("B-reject-prd"));
   const fbSaved = await verifyRejectedFeedbackPersisted(rejectFb);
   await record("M04b", fbSaved, `驳回时填写修改意见并落库 (${rejectFb}, persisted=${fbSaved})`);
+  await checkOneClickReviseFlow(resubmit);
   const rePrd = await resubmit();
   if (!rePrd) { await record("M03", false, "驳回后重新提交未再达计划确认面"); return false; }
   await clickTextRetry("确认, 开始搭建");
@@ -850,6 +990,7 @@ async function runMainRightPanelChecks(done: boolean): Promise<void> {
   })()`);
   await record("L04", convo, "对话流含用户需求与智能体署名消息");
   await checkRightPanelTabsAndZip();
+  await checkSourceInspectorFlow();
   await checkTabKeyboardAndDeviceToggle();
 }
 
@@ -878,7 +1019,11 @@ async function runGeneratedAppCrudChecks(): Promise<void> {
   if (!hasEdit) {
     await record("A04", false, "生成应用行内无「编辑」按钮, 与计划承诺的新增/查看/编辑/删除不符 (editingId 为未接线死代码)");
   } else {
-    await clickText("编辑", s);
+    await cdp.ev<boolean>(`(() => {
+      const tr = [...document.querySelectorAll('#rows tr')].find((r) => r.innerText.includes('买牛奶'));
+      const b = tr && [...tr.querySelectorAll('button')].find((x) => x.innerText.includes('编辑'));
+      if (b) { b.click(); return true; } return false;
+    })()`, s);
     await sleep(400);
     const btnAfterEdit = await cdp.ev<string>("document.querySelector('form button[type=submit]')?.innerText ?? ''", s);
     await setField("input[name='title']", "买牛奶和鸡蛋", s);
@@ -1043,8 +1188,10 @@ async function scenarioPublishBlocked(): Promise<void> {
     const t = await bodyText(s);
     // G-02 后日期为本地可读格式 (2026年12月15日), 不再呈现 ISO 原始串
     await record("A09", rowOk && t.includes("25.5") && t.includes("2026年12月15日"), "记账本金额小数与日期录入后正确显示 (日期本地可读格式)", await shot("E-ledger-row"));
+    await checkGeneratedAppKpiToolbar(s);
   } else {
     await record("A09", false, "记账本预览 iframe 未就绪");
+    await record("A12", false, "记账本预览 iframe 未就绪");
   }
   const leak = await plantLeak(pid);
   await clickText("版本");
@@ -1351,6 +1498,7 @@ async function scenarioMobile(): Promise<void> {
   const noOverflow = await cdp.ev<boolean>("document.documentElement.scrollWidth <= 391");
   const cardsVisible = await cdp.ev<boolean>("[...document.querySelectorAll('.example-card')].length === 4");
   await record("V01", noOverflow && cardsVisible, "移动首页无横向溢出, 四张示例卡呈现", await shot("K-mobile-home"));
+  await checkMobileSymmetryAndTray();
   await cdp.ev<boolean>(`(() => {
     const hit = [...document.querySelectorAll('.example-card')].find((c) => c.innerText.includes('待办清单'));
     if (hit) { hit.click(); return true; } return false;

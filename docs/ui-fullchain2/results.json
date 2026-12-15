@@ -2,7 +2,7 @@
   {
     "id": "SMK01",
     "result": "pass",
-    "detail": "金路走通 (生成完成=true, 预览新增=true, 发布=true); 分段ms={\"stackReadyMs\":2194,\"homeMs\":609,\"generateMs\":1416,\"previewMs\":409,\"publishMs\":1230,\"totalMs\":3664}",
+    "detail": "金路走通 (生成完成=true, 预览新增=true, 发布=true); 分段ms={\"stackReadyMs\":2184,\"homeMs\":610,\"generateMs\":1421,\"previewMs\":408,\"publishMs\":1225,\"totalMs\":3664}",
     "shot": "shots/S-smoke-done.png"
   },
   {
@@ -64,7 +64,7 @@
   {
     "id": "X05",
     "result": "pass",
-    "detail": "工作区地址 /projects/bf0c4805: 后退回工作区=true, 前进回列表=true, 地址直开=true"
+    "detail": "工作区地址 /projects/237537e8: 后退回工作区=true, 前进回列表=true, 地址直开=true"
   },
   {
     "id": "X06",
@@ -123,6 +123,12 @@
     "id": "M04b",
     "result": "pass",
     "detail": "驳回时填写修改意见并落库 (请把优先级改成整数, persisted=true)"
+  },
+  {
+    "id": "M04c",
+    "result": "pass",
+    "detail": "按修改意见重拟: 点击=true, 旧轮取消=true, 自动起新轮并融入意见=true",
+    "shot": "shots/B-revise-feedback.png"
   },
   {
     "id": "M03",
@@ -204,6 +210,12 @@
     "detail": "每张版本卡都有「下载代码」(2/2), 下载得到 zip (200 application/zip)"
   },
   {
+    "id": "R17",
+    "result": "pass",
+    "detail": "查看源码检视器: 切至详细记录=true, 核心文件=true (app.json,db/schema.sql,web/api.d.ts,web/index.html,server.mjs), 复制源码按钮=true",
+    "shot": "shots/B-source-inspector.png"
+  },
+  {
     "id": "K01",
     "result": "pass",
     "detail": "页签键盘漫游 (右/右回绕/End/Home/左回绕): tab-records → tab-preview → tab-records → tab-preview → tab-records"
@@ -211,7 +223,7 @@
   {
     "id": "R02",
     "result": "pass",
-    "detail": "设备切换至手机后预览框变窄 (486→320, aria-pressed=true)"
+    "detail": "设备切换至手机后预览框变窄 (478→320, aria-pressed=true)"
   },
   {
     "id": "A01",
@@ -324,6 +336,12 @@
     "result": "pass",
     "detail": "记账本金额小数与日期录入后正确显示 (日期本地可读格式)",
     "shot": "shots/E-ledger-row.png"
+  },
+  {
+    "id": "A12",
+    "result": "pass",
+    "detail": "生成应用实时工作台: KPI统计动态更新=true, 工具栏搜索过滤=true, 导出CSV按钮=true",
+    "shot": "shots/E-kpi-toolbar.png"
   },
   {
     "id": "R09",
@@ -453,7 +471,7 @@
   {
     "id": "X03",
     "result": "pass",
-    "detail": "生成中 (检查员正在逐项检查) 刷新后原地留在工作区 (/projects/47d2156d, 留在原地=true) 并恢复完成, 时间线 29 条, 当前 headline=做好了",
+    "detail": "生成中 (检查员正在逐项检查) 刷新后原地留在工作区 (/projects/6055f89b, 留在原地=true) 并恢复完成, 时间线 30 条, 当前 headline=做好了",
     "shot": "shots/J-reload.png"
   },
   {
@@ -465,7 +483,7 @@
   {
     "id": "N02",
     "result": "pass",
-    "detail": "进度条目: 时间线活捕=true (样例「A Alex 正在动手搭建，已生成约 8,264 字 刚刚」), 同时可见峰值=1 (折叠上限内), 详细记录含 step.progress=true, 全程完成=true",
+    "detail": "进度条目: 时间线活捕=true (样例「E Emma 正在写产品计划，已生成约 766 字 刚刚」), 同时可见峰值=2 (折叠上限内), 详细记录含 step.progress=true, 全程完成=true",
     "shot": "shots/N-streaming.png"
   },
   {
@@ -508,6 +526,11 @@
     "result": "pass",
     "detail": "移动首页无横向溢出, 四张示例卡呈现",
     "shot": "shots/K-mobile-home.png"
+  },
+  {
+    "id": "V05",
+    "result": "pass",
+    "detail": "移动端 Tray-in-Card (.hero-tray)=true, 对称 2x2 示例卡=true (trayPad=6px, cardW=173/173)"
   },
   {
     "id": "V02",

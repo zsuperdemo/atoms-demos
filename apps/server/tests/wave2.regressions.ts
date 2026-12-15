@@ -9,6 +9,7 @@ import { randomUUID } from "node:crypto";
 import { mkdtemp, mkdir, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import pg from "pg";
 import { AppError, type Prd, type RunDTO, type Spec, type VersionDTO } from "@atoms/shared";
 import { createPool } from "../src/db/pool.js";
@@ -38,7 +39,7 @@ import { createApp } from "../src/http/app.js";
 import { loadSettings } from "../src/config/settings.js";
 import { DeterministicFakeProvider } from "../src/agents/fake.provider.js";
 import { DeterministicQaJudge } from "../src/agents/qa.js";
-import { scratchPath, startPg, tmpLog } from "./pg-env.js";
+import { REPO_ROOT, scratchPath, startPg, tmpLog } from "./pg-env.js";
 
 let failures = 0;
 function check(name: string, cond: boolean, detail = ""): void {
@@ -330,7 +331,98 @@ function buildWave2HttpHarness(db: ReturnType<typeof createPool>, dbUrl: string,
       },
     } as never,
   });
-  return { app, brokenApp, runsRepo };
+  return { app, brokenApp, runsRepo, appDataRepo };
+}
+
+async function verifyVersionFilesEndpoint(
+  app: ReturnType<typeof createApp>,
+  appDataRepo: AppDataRepo,
+  cookie: string,
+  pid: string,
+  wd: string,
+): Promise<void> {
+  const projDir = path.join(wd, pid);
+  const appDir = path.join(projDir, "app");
+  await mkdir(path.join(appDir, "db"), { recursive: true });
+  await mkdir(path.join(appDir, "web"), { recursive: true });
+  const writeSnapshot = async (tag: string) => {
+    await writeFile(path.join(appDir, "app.json"), JSON.stringify({ name: `v-${tag}` }));
+    await writeFile(path.join(appDir, "db", "schema.sql"), `create table items_${tag} (id serial primary key);`);
+    await writeFile(path.join(appDir, "web", "api.d.ts"), `export interface Item { id: number; tag: "${tag}"; }\n`);
+    await writeFile(path.join(appDir, "web", "index.html"), `<!doctype html><html><body>${tag}</body></html>`);
+    await writeFile(path.join(appDir, "server.mjs"), `export const version = "${tag}";\n`);
+    return gitCommitAll(projDir, `commit ${tag}`);
+  };
+  const sha1 = await writeSnapshot("one");
+  await appDataRepo.createVersion({
+    projectId: pid, commitSha: sha1, migrationNo: 1, runId: null,
+    summary: "第一版", branch: "main", testResult: { status: "pass" }, previewUrl: null,
+  });
+  const sha2 = await writeSnapshot("two");
+  await appDataRepo.createVersion({
+    projectId: pid, commitSha: sha2, migrationNo: 2, runId: null,
+    summary: "第二版", branch: "main", testResult: { status: "pass" }, previewUrl: null,
+  });
+
+  const requiredPaths = ["app.json", "db/schema.sql", "web/api.d.ts", "web/index.html", "server.mjs"];
+  const r2 = await app.request(`/api/projects/${pid}/versions/2/files`, { headers: { cookie } });
+  const b2 = (await r2.json()) as { data?: { versionNo?: number; files?: { path: string; content: string }[] } };
+  const paths2 = (b2.data?.files ?? []).map((f) => f.path);
+  const html2 = b2.data?.files?.find((f) => f.path === "web/index.html")?.content ?? "";
+  check("Wave2 GET /versions/2/files 返回当前版全部核心源码文件",
+    r2.status === 200 && b2.data?.versionNo === 2 && requiredPaths.every((p) => paths2.includes(p)) && html2.includes("two"),
+    JSON.stringify({ status: r2.status, paths2 }));
+
+  const r1 = await app.request(`/api/projects/${pid}/versions/1/files`, { headers: { cookie } });
+  const b1 = (await r1.json()) as { data?: { versionNo?: number; files?: { path: string; content: string }[] } };
+  const paths1 = (b1.data?.files ?? []).map((f) => f.path);
+  const html1 = b1.data?.files?.find((f) => f.path === "web/index.html")?.content ?? "";
+  check("Wave2 GET /versions/1/files 返回历史版源码快照且内容隔离",
+    r1.status === 200 && b1.data?.versionNo === 1 && requiredPaths.every((p) => paths1.includes(p)) && html1.includes("one"),
+    JSON.stringify({ status: r1.status, paths1 }));
+
+  const r404 = await app.request(`/api/projects/${pid}/versions/999/files`, { headers: { cookie } });
+  check("Wave2 GET /versions/999/files 对未知版本号返回 404", r404.status === 404, `status=${r404.status}`);
+}
+
+async function testHermiteDynamicsAndSynthesis(): Promise<void> {
+  const provider = new DeterministicFakeProvider();
+  const prd = (await provider.draftPrd("做一个客户线索跟进系统，记录客户姓名、预算金额、签约日期和是否重点跟进")).value as Prd;
+  const spec = (await provider.draftSpec(prd)).value as unknown as Spec;
+  const html = (await provider.draftAppPage(spec)).value.content;
+  check("Wave2 语义合成+生成页契约 (#kpiStrip/#toolbar/搜索/CSV/内联布尔)",
+    prd.entity.name === "lead" && prd.entity.fields.length >= 5
+      && html.includes('id="kpiStrip"') && html.includes('id="toolbar"')
+      && html.includes('id="searchInput"') && html.includes('id="exportCsvBtn"') && html.includes("badge-toggle"));
+
+  const modUrl = pathToFileURL(path.join(REPO_ROOT, "apps", "web", "src", "lib", "useTweenedNumber.ts")).href;
+  const { createHermite1D } = (await import(modUrl)) as {
+    createHermite1D: (initial: number, durationMs?: number) => {
+      get(nowMs?: number): number;
+      vel(nowMs?: number): number;
+      set(next: number, nowMs?: number): void;
+      snap(next: number, nowMs?: number): void;
+      settled(nowMs?: number): boolean;
+    };
+  };
+  const h = createHermite1D(0, 200);
+  h.set(100, 1000);
+  let noOvershoot = true;
+  for (let t = 1000; t <= 1200; t += 10) {
+    const v = h.get(t);
+    if (v < -1e-6 || v > 100 + 1e-6) noOvershoot = false;
+  }
+  const midPos = h.get(1080);
+  const midVel = h.vel(1080);
+  h.set(200, 1080);
+  const posAfter = h.get(1080);
+  const velAfter = h.vel(1080);
+  const c0Ok = Math.abs(posAfter - midPos) < 1e-6;
+  const c1Ok = Math.abs(velAfter - midVel) < 1e-4;
+  const settleOk = h.settled(1280) && h.get(1280) === 200 && h.vel(1280) === 0;
+  check("Wave2 createHermite1D 中途重定目标 C0/C1 连续、零过冲、精确落定",
+    noOvershoot && c0Ok && c1Ok && settleOk,
+    `noOvershoot=${noOvershoot} c0=${c0Ok} c1=${c1Ok} settle=${settleOk}`);
 }
 
 async function verifyWave2PublishDiff(runsRepo: RunsRepo, pid: string): Promise<void> {
@@ -364,7 +456,7 @@ async function verifyWave2PublishDiff(runsRepo: RunsRepo, pid: string): Promise<
 async function testHttpBoundariesAndDiff(db: ReturnType<typeof createPool>, dbUrl: string): Promise<void> {
   const wd = await mkdtemp(path.join(tmpdir(), "atoms-http-reg-"));
   try {
-    const { app, brokenApp, runsRepo } = buildWave2HttpHarness(db, dbUrl, wd);
+    const { app, brokenApp, runsRepo, appDataRepo } = buildWave2HttpHarness(db, dbUrl, wd);
     const g = await app.request("/api/auth/guest", {
       method: "POST",
       headers: { "x-forwarded-for": "not-an-ip:12345" },
@@ -399,6 +491,7 @@ async function testHttpBoundariesAndDiff(db: ReturnType<typeof createPool>, dbUr
     check("UPLOAD_MAX_FILE_BYTES 超限文件返回 422 VALIDATION_FAILED", upRes.status === 422, `status=${upRes.status}`);
 
     await verifyWave2PublishDiff(runsRepo, pid);
+    await verifyVersionFilesEndpoint(app, appDataRepo, cookie, pid, wd);
 
     const dbDown = await brokenApp.request("/api/projects", { headers: { cookie } });
     const dbDownBody = (await dbDown.json()) as { error?: { code?: string } };
@@ -433,6 +526,7 @@ async function main(): Promise<void> {
     await testPipelineAgentIntelligence();
     await testReservedSqlAndPagination(db);
     await testHttpBoundariesAndDiff(db, dbUrl);
+    await testHermiteDynamicsAndSynthesis();
   } finally {
     await db?.end().catch(() => undefined);
     await cluster.stop().catch(() => undefined);

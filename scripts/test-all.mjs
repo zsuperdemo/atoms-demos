@@ -56,6 +56,7 @@ const SUITES = [
   { name: "ui-fullchain2 (sim-broken)", file: "ui-fullchain2", env: { UI2_PHASE: "sim-broken" } },
   "review.fable",
   "wave2.regressions",
+  "extreme.chaos",
 ];
 
 function run(cmd, args, cwd, env = {}, timeoutMs = SUITE_TIMEOUT_MS) {
