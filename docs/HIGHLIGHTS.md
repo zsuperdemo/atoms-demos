@@ -21,7 +21,8 @@ apps/server/tests/qa.synth.ts（6 项）；状态机文档 docs/state-machine.md
 ### 2. 确定性 codegen
 同一份 Spec 两次生成的全部文件字节一致，以内容哈希钉住快照：生成结果可
 复现、可 diff、可回滚，不依赖模型当次发挥。迭代时增量 DDL 同样确定性派生
-（只补新增列）。证据：apps/server/tests/codegen.snapshot.ts（8 项）。
+（只补新增列），并对 PostgreSQL 保留字表名/列名统一双引号转义。证据：
+`apps/server/tests/codegen.snapshot.ts`（11 项）。
 
 ### 3. 审批超时名额释放
 PRD/Spec 审批点带截止时间，超时自动释放项目单活跃名额：项目不被一单未决
@@ -57,15 +58,46 @@ apps/server/tests/preview.browser.ts（15 项，真实 Chrome：发布地址直�
 （清除问题后复扫通过）与 Publish Anyway（必须选理由：稍后修 / 误报 /
 紧急；被放行的发现入待复扫清单或误报 baseline，修复后复扫自动销账）；
 clean / warnings / blocked / resolved / publish_anyway 全部决策写入
-security_scans 账可查。证据：apps/server/tests/scan.unit.ts（4 项）；
-apps/server/tests/e2e-p2.ts 场景 B（34 项中的发布段）。
+security_scans 账可查；当扫描存在 `incomplete` 覆盖缺口时严守 fail-closed，
+禁止自动销账 `open` 发现，并补齐模板层 SAST 预检门。证据：
+`apps/server/tests/scan.unit.ts`（33 项）；
+`apps/server/tests/e2e-p2.ts` 场景 B（81 项中的发布与治理段）。
 
 ### 6. 按角色分模型
 LLM 模型按智能体角色配置（LLM_MODEL_MIKE/EMMA/BOB/ALEX/QA，缺省回落
 LLM_MODEL），FastCodeProvider 按方法把调用路由到对应角色模型，
-modelForRole 可观测；业务代码不出现模型名字面量。专用 key 在 default
-分组，一把 key 可用全部模型。证据：
-apps/server/tests/provider.contract.ts（17 项，含角色路由断言）。
+modelForRole 可观测；业务代码不出现模型名字面量，工作区持续透明展示演示模式
+或当前引擎标识。专用 key 在 default 分组，一把 key 可用全部模型。证据：
+`apps/server/tests/provider.contract.ts`（30 项，含角色路由与前缀缓存断言）。
+
+### 7. 实时协作可视、人话验收与发布前版本差异（`publishDiff`）
+团队芯片实时反映五位智能体 `working / done / idle` 协作态；合并计划确认卡与
+归档卡呈现包含功能与经人话转换的验收标准（零 `WHEN/SHALL` 泄露），驳回可附
+具体修改意见直接入账；时间线具备「自动跟随 + 上滚暂停不抢滚 + 回到最新」纪律
+与完成态事实小结（总耗时 + 完成步数）；已有线上版本再生成新版时，发布前呈现
+相对线上版本的结构化差异（`publishDiff`：新增/移除记录项、检查结论对比与更新
+版数），弥补子进程形态无法同时运行旧版预览的短板。证据：`ui-fullchain2`
+100/100（含 `M02b/M04b/M15/M16/R16/L02`）与 `wave2.regressions`（20 项）。
+
+### 8. 跨平台一键启动与 macOS ExFAT 自动迁库
+`pnpm start`（`scripts/start-local.mjs`）收敛本机 PostgreSQL 发现、初始化与启停
+于单一模块 `scripts/lib/pg-local.mjs`，零外部依赖即可单端口跑通界面、API 与预览；
+在 macOS 检测到工作区位于 ExFAT/FAT 卷时，自动把 PGDATA 迁至本机 APFS
+（`~/Library/Application Support/atoms-demo/pg-<hash>`）避开 AppleDouble `._*`
+与 PG `initdb` 冲突，同时将主密钥与项目文件保留在 `.atoms-local/`，跨重启持久化
+已在 Windows 11 与 macOS 实机双验。
+
+## 架构取舍对照：Atoms-Demo vs 同类前沿产品
+
+| 维度 | Atoms-Demo（本项目） | Atoms (`atoms.dev`) | Lovable / Bolt / v0 / Replit |
+|---|---|---|---|
+| **多智能体分工与透明性** | 5 角色具名分工（Mike/Emma/Bob/Alex + 独立 QA），支持 `@` 指定主导、芯片实时协作态、流式字数 | 8 角色（含增长 4 位）+ Team/Engineer 模式切换 + 折叠活动卡 | 多为单 Agent 对话流（Replit 偏单 Agent + 计划清单） |
+| **需求澄清与计划确认** | 短需求澄清 + PRD/Spec 双摘要同屏一次确认（含人话验收标准、附意见分项驳回）+ 破坏性迁移确认门 | Build/Plan 模式切换 + 多选澄清卡 + 4 类决策点签字 | v0/Lovable 偏直接生成或轻计划；少见结构化破坏性迁移门 |
+| **代码生成与持久化可靠性** | **确定性 codegen（字节快照）+ LLM 页面层解耦**，专属 PG schema + 增量 DDL | 全栈生成 + 内置云端数据库/Auth | 偏 LLM 直写全栈代码 + 外部 Supabase/SQLite |
+| **质量验证机制** | **独立三态 QA（pass/fail/abstain 传播）+ 携带失败证据的 1 轮自动修复** | 构建错误自动修，无显性独立三态检查员 | 偏编译/运行报错自修，无独立三态契约/UI 探针 |
+| **发布安全扫描与放行治理** | **五类四级扫描 + 仅 critical 阻断 + 必选理由 Publish Anyway + 待复扫账本自动销账 + 误报 baseline + 模板 SAST** | 内置 Security scan + Resolve All / Publish Anyway + 线上多态 | Lovable/v0 侧重静态检查与部署前 diff，少见放行账本销账 |
+| **预览与版本治理** | 同源反代 `/p/<id>-<hmac>/` + CSP sandbox 不透明源 + 16–64ms 常驻空白沙箱池 + 发布前 `publishDiff` + 任意版 zip 导出 | 托管域名预览 + 旧版 `Load preview` + Restore + 分享/Remix | 托管沙箱预览 + 历史回滚 + 发布前 diff（v0） |
+| **诚实边界（范围裁决）** | 免注册打开即用（契合飞书原文）；子进程沙箱（非容器）；聚焦核心闭环，不做增长 4 Agent / Race Mode / 支付 / 公开社区 | 完整商业云平台（含账号、计费、容器、增长团队） | 完整商业 SaaS 平台（含账号、计费、云容器托管） |
 
 ## 难点（均为开发中实测发生，逐项记现象、根因、解法）
 
@@ -86,7 +118,7 @@ apps/server/tests/provider.contract.ts（17 项，含角色路由断言）。
   原样透传；探针按 JS number 臆测期望类型，把合法读回误判为契约失败——
   校验方拿错了规范形，不是被验方出错。
 - 解法：探针期望形按线面传输规范形派生（整数 = number 或整数字符串，
-  小数 = number 或十进制字符串），校准后 P1 E2E 96 项全绿。
+  小数 = number 或十进制字符串），校准后 P1 E2E 当轮 96 项全绿（现已扩至 132 项）。
   纪律沉淀：docs/LESSONS-GUARD.md G5。
 
 ### 难点 3：浏览器写操作被 Origin 校验全量拒绝

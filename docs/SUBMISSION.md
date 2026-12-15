@@ -1,125 +1,96 @@
-# 提交说明（对照笔试要求）
+# 提交说明（对照飞书笔试原文与五维评估）
 
-项目：Atoms-Demo —— 一句话需求经多智能体协作生成可运行全栈应用的平台。
-需求来源：DeepWisdom ROOT 全栈岗位笔试（飞书文档；2026-12-14 复核时该
-链接已需登录才能阅读，本文逐条对照以仓库内此前转录的要求为准，
-评估维度的原文措辞未能再次核对）。
+项目：**Atoms-Demo** —— 一句话需求经多智能体协作生成可运行全栈应用的平台。  
+需求来源：DeepWisdom ROOT / AI Native 全栈工程师岗位笔试（飞书原件已于 2026-12-15 通过公开链接逐字核验；参考文档站 `https://support.mgx.dev/en` → `https://help.atoms.dev/en`）。  
+全链路深度对齐总账（含 `anyone` 四步循环量化对比与飞书副本更新文案）见 `docs/full-audit-20261215/anyone-feishu-atoms-alignment.md`。
 
-## 硬性要求逐条对照
+---
 
-### 1. 真实交互
-生成应用不是静态展示页：预览中可对实体做新增、查看、编辑、删除，
-请求经生成应用运行时打到平台内部数据 API 并落库；平台工作区本身
-（对话、审批确认、澄清回答、停止、回滚、发布）全部为真实接口交互。
-证据：
-- apps/server/tests/e2e.ts：五样例逐例含预览 POST 写入与 GET 读回检查
-  （96 项全绿）；
-- docs/ui-check/03-workspace-done.png：浏览器实拍，右侧预览中待办应用
-  可交互（表单与列表渲染自真实数据面）；
-- apps/server/tests/e2e.fastcode.ts：真实模型模式下同样完成预览交互。
+## 一、飞书五维评估逐维对照表
 
-### 2. 数据持久化（不限方案，本项目用 Postgres）
-平台数据（用户、会话、项目、run、事件、版本、部署、扫描账）与生成
-应用数据（项目专属 PG schema）全部落 Postgres；页面刷新与沙箱重启
-后数据仍在，端到端逐例双验，并以 PG 直查作为第二取证面。
-证据：
-- apps/server/tests/e2e.ts：每例含「沙箱重启后数据仍在」与「PG 直查
-  行在」检查；
-- apps/server/tests/e2e-p2.ts：迭代加字段后旧数据行原样保留、回滚后
-  数据行不动（45 项全绿）；
-- docs/STATUS.md：持久化口径与形态差异登记。
+飞书笔试原件第 3 节明确的评估维度共 **5 维**（以下逐维对照已实测证据与诚实边界）：
 
-### 3. 至少一个 AI Agent 驱动的核心功能（本项目为多 Agent 全链）
-核心链本身就是多智能体管线：Mike 路由（含澄清回合与弃权出口）、
-Emma 生成 PRD、Bob 生成 Spec、Alex 编码生成、QA 独立三态判定，
-智能体之间以结构化契约（Zod schema）传递产物。供应商经端口抽象：
-确定性替身用于可复现测试，自建 FastCode 中转用于真实智能
-（按角色可分模型）。
-证据：
-- packages/shared/src/agents.ts：PRD/Spec/QA 报告契约定义；
-- apps/server/tests/e2e.fastcode.ts：真实模式 2 例全程走完（模型
-  claude-sonnet-5，PRD/Spec 经 schema 校验，QA 三项全 pass，用量落账）；
-- apps/server/tests/provider.contract.ts：供应商契约与角色路由（28 项）。
+| 评估维度（飞书原文） | 核心关注点 | 本项目已实测证据（VERIFIED，`e28ceab`） | 诚实边界 / 未验项 |
+|---|---|---|---|
+| **1. 完成度** | 功能完整性、稳定性与基本工程质量 | 全链跑通：免注册静默访客 → 澄清回合 → 双摘要同屏一次确认（含功能清单、人话验收标准与驳回意见）→ 确定性 codegen + 页面生成 → 子进程沙箱与常驻池 → QA 三态探针与自动修复 1 轮 → git 成版 → 对话迭代 → 破坏性迁移确认门 → 版本回滚 → zip 代码导出 → 五类四级安全扫描发布门与放行治理账本 → `@` 指定主导。**26 个门/套件、759 项检查单次全绿**（`docs/full-audit-20261215/testall-macos-20261215.log`）；独立审查坐实 76 项全修；`codespecs` `code_design_lint` **0 HARD**。 | Docker daemon 未在本机安装（镜像仅静态校验，单端口同构形态已由 `pnpm start` 实测）；付费真实模型套件 `e2e.fastcode` 本轮未重跑（此前基线 2 例全绿，单轮 42–79s）。 |
+| **2. 工程思维** | 任务拆解、技术选型、复杂度控制与取舍能力 | 严格单向分层（`routes → services → repos/ports`）+ 11 条 `arch.fitness` 架构适应度门禁；确定性 codegen（字节级快照）与 LLM 页面层解耦；QA 三态弃权传播（`abstain` 单列不压成 `fail`）；`docs/state-machine.md` 16 态逐类终态可达性证明与审批超时名额释放；`docs/extreme/VERDICT.md` 以实测证伪伪需求；同源反代 `/p/<id>-<hmac>/` + CSP sandbox 不透明源隔离；macOS ExFAT 自动迁库到 APFS 的跨平台自愈设计。 | 子进程沙箱而非每应用一容器（已在下方诚实登记）；不越界堆叠登录/支付/增长 Agent 等范围外能力。 |
+| **3. 用户体验** | 交互是否清晰、流程是否顺畅、是否“可用” | 100% 契合飞书「无需注册功能」，打开即用；`calm-workbench` 三栏明暗分区 + `DESIGN.md` 单点真源；普通视图零技术术语；双摘要同屏一次确认 + 驳回可附修改意见；团队芯片实时展示谁在工作/谁已完成；时间线自动跟随且上滚暂停不抢滚 + 完成态总耗时与步数事实小结；发布前结构化呈现相对线上版本的变更差异（`publishDiff`）；全站触控 ≥40px、完整 WAI-ARIA 键盘可达性、全屏单琥珀主按钮；**`ui-fullchain2` 100/100 真实浏览器全过**，`uispecs` 五工具门全绿，8 维视觉审评全部 **≥ 8.5**。 | 默认 `LLM_PROVIDER=fake` 演示模式对自由需求落确定性模板（首页与工作区均诚实标明「演示模式」）；接真实大模型需配置 `FASTCODE_API_KEY`。 |
+| **4. 创新性** | 是否有亮点设计、独特视角或可扩展潜力 | ① **组织本体化多智能体契约 + 独立三态 QA**：同类参考产品均无显性独立三态检查员与 `abstain` 传播；② **发布前五类四级安全扫描与放行治理闭环**：数据访问越界/自有凭据/编码变体/高熵串/常见令牌，仅 `critical` 阻断，支持 `Resolve All` 与必选理由的 `Publish Anyway`、`scan_finding_ledger` 待复扫自动销账、误报 baseline 及 fail-closed 保护；③ **同源反代 + CSP sandbox + 根绝对路径注入桥接 + 16–64ms 常驻空白沙箱池**。详见 `docs/HIGHLIGHTS.md`。 | 评测口径诚实标注为带验证器的单次通过（pass@2），未宣称多次一致率 pass^k。 |
+| **5. 可交付性** | 文档清晰度、可运行程度、整体完成质量 | `pnpm install && pnpm start` 一条命令零配置启动（自带 PG、主密钥、构建、迁移、单端口托管），已在 Windows 11 与 macOS（含外置 ExFAT 卷自动迁库跨重启持久化）实测通过；`Dockerfile` 单镜像单端口就绪；`README.md`、`SUBMISSION.md`、`HIGHLIGHTS.md`、`STATUS.md`、`state-machine.md`、`LESSONS-GUARD.md` 全部与实测对齐；另附 2 分 58 秒产品介绍视频 `docs/submission-video/atoms-demo-intro.mp4` 作为可选加分展示素材。 | **公网在线可测试链接**需在目标云主机部署并填入飞书回收通道；飞书副本第 4 节 GitHub 链接须核对为 `https://github.com/zsuperdemo/atoms-demos`。 |
 
-## 加分项对照
+---
 
-- 流式输出：平台事件落库后经 SSE 推送，工作区时间线实时呈现每个
-  阶段与智能体动作；断线以 Last-Event-Id（?after= 同等语义）按 seq
-  续传不重复。证据：apps/server/tests/e2e.ts 的 SSE 续传检查；
-  docs/ui-check/03-workspace-done.txt 的时间线实录。
-- 优秀 UI/UX：工作区按 calm-workbench 定调施工（主色 #13524E、
-  IBM Plex 字体、高密度、阶段刻度），生成应用有模板 DESIGN.md
-  约束与主色 token 机检。交付前以真实浏览器走查终检：项目列表、
-  工作区、@ 指定浮层、版本卡、发布门共 20 项检查全绿，证据在
-  docs/ui-check/（截图 + DOM 文本）。
-- 多 Agent 协作：见硬性要求 3；另支持 @ 指定本轮主导智能体
-  （@Mike/@Emma/@Bob/@Alex，被指定者担任路由与解说）。
-  证据：apps/server/tests/e2e-p3.ts（14 项全绿）。
-- 用 Atoms 官方 SDK：飞书给出的 atoms.dev/docs/sdk 链接实测 404，
-  帮助中心无 SDK 公开文档，故未采用；结论与销项记录见原型对齐
-  附录（目标工作区 goals/atoms-demo/files/Atoms-原型对齐附录.md）。
+## 二、飞书建议说明文档三段正文
 
-## 未做项（如实列明）
+### 1. 实现思路与关键取舍
 
-- 沙箱隔离强度：生成应用以平台的子进程运行（独立工作目录、端口
-  账本、进程归属登记、只监听本机回环），不是容器级隔离；生成应用
-  数据面经平台内部 API 访问（按项目 HMAC 令牌），不直连数据库。
-  浏览器一侧的隔离已做实：应用经平台反代对外，响应带 CSP sandbox，
-  页面落在不透明源，读不到平台会话、调不动平台接口（真实浏览器
-  套件 apps/server/tests/preview.browser.ts 逐项验）。每应用一个容器
-  的形态未落地，如实登记，不以子进程形态冒充。
-- 线上项目链接尚未形成：需要一台公网主机与域名，属提交人决策。
-  部署形态已备好——仓库根 Dockerfile 为单镜像（界面 + API + 生成应用
-  预览同一端口），`docker compose up --build` 即起；预览与发布地址已
-  改为平台同源反代路径，不再依赖本机回环端口，部署后可直接对外访问。
-- Docker 镜像与 compose 未在本机实跑：本开发机无 Docker。与镜像
-  同一套单端口形态已由 `pnpm start`（内置数据库的一键启动）在
-  Windows 11 上实测，含真实浏览器全流程；镜像构建本身（依赖安装、
-  alpine 下的原生依赖）未经验证，首次构建如有问题以构建日志为准。
-- 修复回路已实现（2026-12-15 梳理 G-03 落地）：QA 判 fail 时 run 进
-  repairing 状态回修复环节，修复后重新构建与复检，轮次有上限，耗尽
-  才终局；合成失败注入实证见 docs/STATUS.md 的 SIM1/SIM2 记录。
-- 范围外不做（定案与用户令）：自定义域名、分享链接、数据库浏览、
-  多供应商实现、Race Mode、增长类智能体（Iris/Sarah/Adrian/David）、
-  支付接入、GitHub OAuth、登录/注册界面（打开即用，静默访客会话）。
-- 介绍视频：仓库内已有产品介绍视频
-  docs/submission-video/atoms-demo-intro.mp4（2 分 58 秒，画面为真实
-  界面录屏，旁白为合成语音，旁白稿与数字出处见同目录 README.md）。
-  若要求提交人本人出镜或本人讲解，需提交人自行录制替换。
+- **核心判断（先立骨，再长肉）**：Atoms 的本质不是单一代码生成输入框，而是把研发团队组织结构落成「具名智能体角色 + 结构化契约流水线 + 可运行验证与发布闭环」。因此本项目从一开始就避开“单次 prompt 直接吐全栈代码”的脆弱路径，采用 **DDD 分层 + 状态机 + 确定性底座与 LLM 表达层解耦** 的架构。
+- **关键取舍 1：确定性 codegen 与 LLM 表现层分离**：数据库 schema、增量 DDL、运行时骨架和 `app.json` 元数据由纯函数 codegen 确定性生成（同 Spec 两次字节一致），LLM 专注在需求/PRD、架构 Spec 与单页交互 UI。这样把数据持久化与迭代兼容性从概率问题变成确定性工程问题。
+- **关键取舍 2：三态 QA 独立于构建者**：引入独立检查员（`smoke / contract / ui` 三探针）并坚持 `pass / fail / abstain` 三态，绝不把「判断不了」静默压成失败或成功；`fail` 时携带具体问题清单触发至多 1 轮自动修复，避免无限死循环烧预算。
+- **关键取舍 3：同源反代 + CSP sandbox 解决可用性与隔离矛盾**：生成应用经 `/p/<projectId>-<hmac>/` 同源反代暴露，地址不随沙箱端口、版本迭代或平台重启漂移；响应头强制 `Content-Security-Policy: sandbox` 将生成页隔离在不透明源，阻断对平台会话与接口的越权访问，再通过轻量桥接脚本兼容根绝对 `/api/...` 请求。
+- **关键取舍 4：严格守住范围护栏，聚焦主链深度**：严格落实飞书「无需注册功能」要求，彻底移除登录/注册页改为打开即用的静默访客会话；主动不做增长类 4 Agent、Race Mode、支付、自定义域名与公开社区分享，把全部精力投入主链稳定性、安全扫描发布门与 100 点真实浏览器验收。
 
-## 全量回归（2026-12-15 预览反代轮实测，Windows 11）
+### 2. 当前完成程度（哪些做了，哪些没做）
 
-统一入口 `pnpm test:all`（scripts/test-all.mjs）：25 个门/套件、
-711 项检查全绿（exit 0），汇总输出存
-docs/full-audit-20261215/testall-preview-proxy-round.txt。逐套件检查数：
+#### 已完成并有实测证据（覆盖基本流程 + 多项延展能力）
+1. **真实交互**：预览内生成应用支持完整新增、查询、编辑、删除（无阻塞 `alert()`、内联成功与错误反馈、防连点、>200 行分页与截断提示）；工作区对话、澄清、审批、驳回意见、停止、迭代、回滚、发布、下载代码全部为真实接口交互（`e2e` 132 项 + `ui-fullchain2` 100 点全绿）。
+2. **数据持久化**：平台数据与生成应用专属 PG schema 全部落 PostgreSQL；页面刷新、沙箱重启、平台重启后数据仍在（`e2e` 132 项、`e2e-p2` 81 项、`preview.browser` 15 项及 `pnpm start` macOS ExFAT 跨重启实测全绿）。
+3. **多智能体全链协作**：Mike（路由/澄清/弃权）、Emma（PRD/迭代增量）、Bob（Spec）、Alex（页面生成/自动修复）、独立检查员 QA（三态判定），契约由 `packages/shared` Zod schema 强校验；支持 `@Mike/@Emma/@Bob/@Alex` 指定本轮主导（`e2e-p3` 14 项）与按角色配置不同模型（`provider.contract` 30 项）。
+4. **流式输出与实时体验**：SSE 事件落库推送，支持 `Last-Event-Id` / `?after=<seq>` 无上限分页续传、流式生成字数折叠提示、智能跟随（上滚暂停不抢滚）与完成态事实小结。
+5. **六大延展与治理能力**：
+   - 合并计划确认面（双摘要同屏、人话验收标准、支持附修改意见分项驳回与超时释放名额）；
+   - 对话增量迭代 + 破坏性变更确认门（确认 / 剔除后继续 / 自动确认三路）；
+   - 版本历史、单代码面回滚（数据不动，对话流落锚点）与任意版本 zip 代码导出；
+   - 发布前相对线上版本的差异对比（`publishDiff`）；
+   - 发布前五类四级安全扫描门 + `Resolve All` 复扫 + 必选理由的 `Publish Anyway` + `scan_finding_ledger` 待复扫自动销账与误报 baseline（`scan.unit` 33 项、`e2e-p2` 81 项）；
+   - 一条命令零配置启动 `pnpm start`（内置 PG + macOS ExFAT 自动迁库至 APFS）与单镜像 `Dockerfile`。
 
-| 套件 | 检查数 |
-|---|---|
-| 架构适应度 arch.fitness | 11 |
-| 设置单元 settings.unit | 22 |
-| QA 合成 qa.synth | 6 |
-| 扫描单元 scan.unit | 28 |
-| 生成应用渲染 page.render | 10 |
-| codegen 快照 | 8 |
-| Provider 契约 provider.contract | 28 |
-| 池单元 pool.unit | 2 |
-| 预览反代 preview.unit | 85 |
-| 沙箱池 sandbox.pool | 29 |
-| P0 集成 integration（含 SSE 长补发与上传白名单契约） | 20 |
-| Runner 缺口 runner.gaps | 39 |
-| P1 E2E e2e | 132 |
-| P2 E2E e2e-p2（含代码导出） | 81 |
-| P3 E2E e2e-p3 | 14 |
-| 预览隔离·真实浏览器 preview.browser | 15 |
-| UI 全链路 ui-fullchain2（主面 86 + 两路修复仿真各 1） | 88 |
-| fable 审查回归 review.fable | 93 |
-| 门：shared 构建 + shared/server/web 类型检查 + check-tokens | 全过 |
+#### 未做项与诚实边界（如实列明，不伪造）
+- **沙箱隔离形态**：当前为本机子进程沙箱（独立工作目录 + 端口账本 + 仅监听回环 + HMAC 数据接口）配合浏览器侧同源反代 CSP sandbox 不透明源隔离，**未实现每应用独立容器沙箱**。
+- **在线可测试部署链接**：仓库已备好单镜像 `Dockerfile` 与 `docker-compose.yml`（单端口 8080 同源提供界面、API 与 `/p/` 预览），但公网访问链接需在目标云主机实际部署后填入飞书回收通道。
+- **Docker 实跑与付费模型复跑**：本机无 Docker daemon，镜像与 compose 仅通过静态核对（同一单端口形态已由 `pnpm start` 实测）；付费真模型套件 `pnpm test:fastcode` 本轮未重跑（上次实跑 2 例全绿，单轮约 42–79s）。
+- **明确裁剪范围外项**：登录/注册页（契合飞书「无需注册功能」）、自定义域名、公开分享链接、数据库在线浏览器、Race Mode、增长 4 Agent（Iris/Sarah/Adrian/David）、支付、GitHub OAuth、发布后暂停/下线、离线评测压测平台。
+- **历史口径澄清（Atoms SDK 与视频）**：飞书现行原件指向的文档站为 `https://support.mgx.dev/en`（自动跳转 `https://help.atoms.dev/en`），全文未提及 Atoms SDK，也未要求提交自我介绍视频；早期仓内曾记录旧版口径中 `atoms.dev/docs/sdk` 404 的核查结论，现按现行原件口径厘清。仓内已附 2 分 58 秒产品演示视频 `docs/submission-video/atoms-demo-intro.mp4`（录制于 529 项/80 点基线）作为可选加分展示素材。
 
-UI 全链路 88 点逐点结果在 docs/ui-fullchain2/results.json，点位清单在
-同目录 FEATURE-MATRIX.md。第一轮界面套件（ui-fullchain，69 点）已退役：
-其编号全部并入第二轮套件，docs/ui-fullchain/ 留作历史。
-FastCode 真实 E2E（独立入口 `pnpm test:fastcode`，付费）本轮未跑，
-上一次实跑为 2 例全过。
+### 3. 后续扩展与优先级判断
 
-机制落地与目标达标分层口径见 docs/STATUS.md；已知缺口均在该文件
-登记，不静默。
+1. **P0（上线与真实智能交付）**：完成公网单镜像 HTTPS 部署并配置真实模型网关（`LLM_PROVIDER=fastcode`），在目标机器实跑 `docker compose up --build` 与一次 `pnpm test:fastcode` 真模型闭环。
+2. **P1（多租户与运行态加固）**：将子进程沙箱演进为容器/微虚拟机隔离（复用既有 `SandboxDriver` 端口接口与 `/p/` 反代契约，上层零侵入）；为自签应用令牌补带前缀的版本化轮换契约（B5 残余）。
+3. **P2（多实体与 Harness 能力升级）**：从单实体全栈 CRUD 演进为多表关系与多页路由；把 `buildStage` 升级为带工具调用与阶段级 checkpoint 恢复的专用编码 Harness（对齐可中断、可续跑、可评估的长任务工程闭环）。
+4. **P3（产品增长与数据闭环）**：在主链成熟后再引入用户认证、公开分享/Remix、应用运行指标与事件驱动的自演化反馈闭环。
+
+---
+
+## 三、全量回归与质量门实测（2026-12-15，macOS `e28ceab`）
+
+统一入口 `COREPACK_ENABLE_DOWNLOAD_PROMPT=0 COPYFILE_DISABLE=1 pnpm test:all`（`scripts/test-all.mjs`）：**26 个门/套件、759 项检查单次全绿（exit 0，耗时 11m52s）**，完整日志存档于 `docs/full-audit-20261215/testall-macos-20261215.log`。
+
+| 门 / 套件 | 检查数 | 耗时 | 说明 |
+|---|---:|---:|---|
+| 门：shared 构建 + 三面 typecheck + check-tokens | 5/5 全过 | 5.8s | 含 `DESIGN.md` 双向差集与裸色值扫描 |
+| 架构适应度 `arch.fitness` | 11 | 0.2s | 依赖方向、env/日志/角色单点等 11 条规则 |
+| 设置单元 `settings.unit` | 22 | 0.2s | 端口交叉、超时分段、熵阈值、闲置回收等 |
+| QA 合成 `qa.synth` | 6 | 0.2s | 三态合成与 `abstain` 传播不变式 |
+| 扫描单元 `scan.unit` | 33 | 0.2s | 五类四级扫描、base64url/URI 编码复扫、模板 SAST 门 |
+| 生成应用渲染 `page.render` | 16 | 0.2s | 字段类型、本地日期、交互反馈与主色对比度 |
+| 代码生成快照 `codegen.snapshot` | 11 | 0.2s | 字节级确定性 + SQL 保留字双引号安全 |
+| 供应商契约 `provider.contract` | 30 | 0.6s | 角色路由、流式拼装、前缀缓存字节稳定性 |
+| 连接池单元 `pool.unit` | 2 | 2.1s | PG 连接池故障注入与自愈 |
+| 预览反代 `preview.unit` | 85 | 0.3s | 访问键、地址桥接、CSP 隔离头、唤醒/回收、托管 |
+| 沙箱池 `sandbox.pool` | 29 | 5.0s | 进程复用、零串扰、端口让位、并发与启动对账 |
+| P0 集成 `integration` | 20 | 4.4s | 迁移、会话、CSRF、幂等、SSE 620 条补发、上传白名单 |
+| Runner 缺口 `runner.gaps` | 39 | 100.9s | 记账、修复回路、失败出口与状态机边界 |
+| P1 E2E `e2e` | 132 | 38.1s | 五样例全链、预览 CRUD、重启持久化、超时/停止/驳回 |
+| P2 E2E `e2e-p2` | 81 | 17.0s | 迭代、回滚、破坏性变更门、zip 导出、发布扫描治理 |
+| P3 E2E `e2e-p3` | 14 | 8.4s | `@` 指定主导智能体与边界校验 |
+| 预览隔离·真实浏览器 `preview.browser` | 15 | 24.3s | 发布直开、不透明源、越权拦截、强杀重启恢复 |
+| UI 全链路 `ui-fullchain2`（主面 98 + 两路仿真各 1） | 100 | 424.4s | 真实 Chrome 100 点全过（见 `docs/ui-fullchain2/`） |
+| 独立审查回归 `review.fable` | 93 | 69.4s | fable-5.2 独立代码审查坐实项回归 |
+| 深度缺陷与对齐回归 `wave2.regressions` | 20 | 10.0s | ExFAT `._*` 免疫、>200 行分页、澄清/修复接线、`publishDiff` 等 |
+| **合计** | **759（26 门/套件）** | **11m52s** | **TEST:ALL ALL GREEN（exit 0）** |
+
+- 工程与界面质量门（`e28ceab` 同轮独立实测）：
+  - `code_design_lint.py`：**Met（exit 0，100 files，0 HARD）**；`codespecs.py audit`：**Met（avg_score 77.6，architecture_layering 100，security_reliability 100，ui_craft 94）**；
+  - `validate_design.py --strict-contrast`：`apps/web/DESIGN.md`（11/11 ≥ 4.5:1）与 `template/DESIGN.md`（8/8 ≥ 4.5:1）双 PASS；`slop_scan.py`：**0 FAIL / 0 WARN**；`render_check.py`：**EXIT 0（0 FAIL）**；8 维视觉审评全部 **≥ 8.5**；
+  - `pnpm start`（`scripts/start-local.mjs`）在 macOS 外置 ExFAT 卷实测自动迁库至本机 APFS，写入业务数据并经 `SIGTERM` 停启二次验证跨重启持久化通过。
+- 未跑项：`pnpm test:fastcode`（付费真实模型套件）本轮未重跑，上一次实跑为 2 例全绿。

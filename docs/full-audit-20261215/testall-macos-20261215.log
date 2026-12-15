@@ -1,0 +1,65 @@
+
+> atoms-demo@0.1.0 test:all /Volumes/DATA/atoms-demos
+> node scripts/test-all.mjs
+
+== test:all 全量回归 (非付费面) ==
+注: e2e.fastcode (付费, 真实供应商) 不在本入口内, 单独运行: pnpm test:fastcode
+
+[PASS] gate: shared build — 0 checks, 1.4s
+[PASS] gate: typecheck shared — 0 checks, 0.6s
+[PASS] gate: typecheck server — 0 checks, 2.0s
+[PASS] gate: typecheck web — 0 checks, 1.7s
+[PASS] gate: check-tokens — 0 checks, 0.1s
+[PASS] suite: arch.fitness — 11 checks, 0.2s
+[PASS] suite: settings.unit — 22 checks, 0.2s
+[PASS] suite: qa.synth — 6 checks, 0.2s
+[PASS] suite: scan.unit — 33 checks, 0.2s
+[PASS] suite: page.render — 16 checks, 0.2s
+[PASS] suite: codegen.snapshot — 11 checks, 0.2s
+[PASS] suite: provider.contract — 30 checks, 0.6s
+[PASS] suite: pool.unit — 2 checks, 2.1s
+[PASS] suite: preview.unit — 85 checks, 0.3s
+[PASS] suite: sandbox.pool — 29 checks, 5.0s
+[PASS] suite: integration — 20 checks, 4.4s
+[PASS] suite: runner.gaps — 39 checks, 100.9s
+[PASS] suite: e2e — 132 checks, 38.1s
+[PASS] suite: e2e-p2 — 81 checks, 17.0s
+[PASS] suite: e2e-p3 — 14 checks, 8.4s
+[PASS] suite: preview.browser — 15 checks, 24.3s
+[PASS] suite: ui-fullchain2 (main) — 98 checks, 349.8s
+[PASS] suite: ui-fullchain2 (sim-flaky) — 1 checks, 66.9s
+[PASS] suite: ui-fullchain2 (sim-broken) — 1 checks, 7.7s
+[PASS] suite: review.fable — 93 checks, 69.4s
+[PASS] suite: wave2.regressions — 20 checks, 10.0s
+
+== 汇总 ==
+PASS  gate: shared build                    0 checks  1.4s
+PASS  gate: typecheck shared                0 checks  0.6s
+PASS  gate: typecheck server                0 checks  2.0s
+PASS  gate: typecheck web                   0 checks  1.7s
+PASS  gate: check-tokens                    0 checks  0.1s
+PASS  suite: arch.fitness                  11 checks  0.2s
+PASS  suite: settings.unit                 22 checks  0.2s
+PASS  suite: qa.synth                       6 checks  0.2s
+PASS  suite: scan.unit                     33 checks  0.2s
+PASS  suite: page.render                   16 checks  0.2s
+PASS  suite: codegen.snapshot              11 checks  0.2s
+PASS  suite: provider.contract             30 checks  0.6s
+PASS  suite: pool.unit                      2 checks  2.1s
+PASS  suite: preview.unit                  85 checks  0.3s
+PASS  suite: sandbox.pool                  29 checks  5.0s
+PASS  suite: integration                   20 checks  4.4s
+PASS  suite: runner.gaps                   39 checks  100.9s
+PASS  suite: e2e                          132 checks  38.1s
+PASS  suite: e2e-p2                        81 checks  17.0s
+PASS  suite: e2e-p3                        14 checks  8.4s
+PASS  suite: preview.browser               15 checks  24.3s
+PASS  suite: ui-fullchain2 (main)          98 checks  349.8s
+PASS  suite: ui-fullchain2 (sim-flaky)      1 checks  66.9s
+PASS  suite: ui-fullchain2 (sim-broken)     1 checks  7.7s
+PASS  suite: review.fable                  93 checks  69.4s
+PASS  suite: wave2.regressions             20 checks  10.0s
+合计 26 个门/套件, 759 项检查 (运行时 PASS 计数口径)
+未跑: e2e.fastcode (付费) — 单独入口 pnpm test:fastcode
+
+TEST:ALL ALL GREEN

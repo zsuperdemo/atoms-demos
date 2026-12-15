@@ -53,11 +53,15 @@ pnpm start       # 等价于 node scripts/start-local.mjs
 # 打开 http://localhost:8080
 ```
 
-启动器依次做：起内置 PostgreSQL（embedded-postgres 自带的二进制，数据在
+启动器依次做：起内置 PostgreSQL（embedded-postgres 自带的二进制，数据默认在
 `.atoms-local/`，跨次保留）→ 首次运行生成并保存主密钥 → 构建界面 →
 平台库迁移 → 以单端口形态启动（界面、API、生成应用预览同一个源）。
 Ctrl+C 退出，再次 `pnpm start` 接着上次的数据继续。换端口：`PORT=9000 pnpm start`。
-已在 Windows 11 实测走通（含真实浏览器全流程）；Linux 以 root 运行时
+已在 Windows 11 与 macOS（Apple Silicon）实测走通（含真实浏览器全流程与跨重启持久化）；
+macOS 下若仓库位于外置 ExFAT/FAT 卷，启动器会自动探测文件系统并将 PostgreSQL 数据目录
+迁至本机 APFS（`~/Library/Application Support/atoms-demo/pg-<hash>`，可用
+`ATOMS_LOCAL_PG_DIR` 覆盖），以规避 ExFAT AppleDouble 侧车文件（`._*`）与 PG `initdb`
+的冲突，主密钥与项目文件仍保留在 `.atoms-local/` 且跨重启持久保留；Linux 以 root 运行时
 PostgreSQL 拒绝启动，请用普通用户或下面的 Docker 方式。
 
 ### 开发模式（自备 PostgreSQL，前后端热更新）
@@ -129,8 +133,10 @@ cd apps/server && node --import tsx tests/<套件>.ts   # 单跑某一个套件
 
 `test:all` 自己起停数据库与浏览器，不需要预先准备任何服务（要求本机有
 PostgreSQL 二进制 — `pnpm install` 带来的 embedded-postgres 即可 — 与
-Chrome/Chromium，位置特殊时用 `CHROME_BIN` 指定）。Windows 与 Linux 同一条命令；逐套件检查数与最近一次
-实测结果见 docs/SUBMISSION.md「全量回归」与 docs/STATUS.md 最新一轮。
+Chrome/Chromium，位置特殊时用 `CHROME_BIN` 指定）。Windows、macOS 与 Linux 同一条命令；
+最新单次全绿实测为 **26 个门/套件、759 项检查全绿**（含 `ui-fullchain2` 100/100），逐套件
+检查数与完整日志见 `docs/SUBMISSION.md`「全量回归」、`docs/STATUS.md` 末节与
+`docs/full-audit-20261215/testall-macos-20261215.log`。
 
 | 套件 | 验什么 |
 |---|---|
@@ -146,8 +152,9 @@ Chrome/Chromium，位置特殊时用 `CHROME_BIN` 指定）。Windows 与 Linux 
 | runner.gaps | 记账、修复回路、失败出口等缺口回归 |
 | e2e / e2e-p2 / e2e-p3 | 五样例端到端；迭代、回滚、代码导出、发布门；@ 指定主导 |
 | preview.browser | 真实 Chrome：发布地址直开、不透明源、越权读写被拦、平台强杀重启后就地恢复 |
-| ui-fullchain2 | 真实 Chrome 全界面逐点行为驱动（主面 + 两路修复仿真），点位清单见 docs/ui-fullchain2/ |
+| ui-fullchain2 | 真实 Chrome 全界面逐点行为驱动（主面 98 + 两路修复仿真各 1 = 100 点），点位清单见 docs/ui-fullchain2/ |
 | review.fable | 代码审查发现项的回归 |
+| wave2.regressions | 深度缺陷与对齐回归：ExFAT `._*` 免疫、>200 行分页与 QA 冒烟、澄清/参考文件/修复上下文接线、SQL 保留字、发布前 `publishDiff` 与引擎标识 |
 
 ## 目录
 
@@ -157,6 +164,7 @@ apps/web      平台前端 (React + Vite)
 packages/shared  共享契约
 template/     生成应用模板
 docs/         STATUS.md 状态账 / HIGHLIGHTS.md 亮点与难点 /
-              SUBMISSION.md 提交说明 / state-machine.md 状态机转移表 /
-              LESSONS-GUARD.md 防错清单 / ui-check/ 界面终检证据
+              SUBMISSION.md 提交说明（飞书五维对照）/ state-machine.md 状态机转移表 /
+              LESSONS-GUARD.md 防错清单 / ui-fullchain2/ 100点界面验收证据 /
+              full-audit-20261215/anyone-feishu-atoms-alignment.md 深度对齐总账
 ```

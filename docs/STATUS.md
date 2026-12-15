@@ -306,7 +306,7 @@ docs/code-audit/GAP-INVENTORY.md):
 - 期间 VM 重建清掉测试 PG 环境, 已按 D4 路线重建
   (embedded-postgres native 全树 + atomspg 用户)。
 
-## 预览反代与全链路梳理轮 (2026-12-15, 工作树未提交)
+## 预览反代与全链路梳理轮 (2026-12-15, commit 2ef1f72)
 
 本轮在一台 Windows 11 开发机 (东八区, 无 Docker) 上完成并实测。上文
 「已知缺口」里的「预览 URL 为本机 127.0.0.1 直连端口」自本轮起关闭。
@@ -395,7 +395,34 @@ docs/code-audit/GAP-INVENTORY.md):
 - 启动器在终端窗口被直接关掉时的收尾: 已接 SIGHUP/SIGBREAK (先停平台
   再停数据库), 但本机无法模拟触发, 未实测。实测到的是另一条路: 启动器
   被强杀后数据库留在后台, 下一次 `pnpm start` 能接管并继续 (数据仍在)。
-- 飞书文档里的「评估维度」原文: 该页面需要登录, 本轮没有读到原文,
-  对齐依据是仓库内既有的转述 (docs/SUBMISSION.md) 与参考产品公开页面。
-- anyone / codespecs / uispecs 三个技能: 本机上读取被拒 (权限), 本轮
-  只按全局说明里写明的原则执行, 未读到技能正文。
+- 飞书文档里的「评估维度」原文: 当轮未读到原文（**已于下节 `e28ceab` 轮实测公开可读并逐字核验关闭**）。
+- anyone / codespecs / uispecs 三个技能: 当轮宿主机读取受限（**已于下节 `e28ceab` 轮在 macOS 本机完整加载并运行全部门禁脚本关闭**）。
+
+## anyone × 飞书 × atoms.dev 全链路深度对齐与 macOS 实机验收轮 (2026-12-15, e28ceab)
+
+本轮在 macOS（Apple Silicon，外置 ExFAT 卷 `/Volumes/DATA/atoms-demos`）上以 `anyone` 四步循环 + `codespecs` + `uispecs` 全量工具链完成一轮三线协同深度治理与独立只读验收（基线 `2ef1f72` → 提交链 `946b0a4` / `cd5ca87` / `da9b2eb` / `ab4d46c` / `dad00ab` / `e28ceab`）。完整四盒总账见 `docs/full-audit-20261215/anyone-feishu-atoms-alignment.md`。
+
+### 核心闭环与变化
+1. **一手规格核验**：实测飞书原件（`https://my.feishu.cn/wiki/XQFKwIB2Mi6bCWknY8ScNz8xnmd`）公开可读并逐字提取精确 5 维评估标准（完成度 / 工程思维 / 用户体验 / 创新性 / 可交付性）及「无需注册功能」原文明文要求；同步实读 `atoms.dev` 与 `help.atoms.dev/en` 9 篇帮助文档完成逐面对标。
+2. **后端与运行态根因清零（`946b0a4` / `da9b2eb` / `e28ceab`）**：
+   - 全仓 7 处文件遍历 + `.gitignore` / `.dockerignore` + `git.ts` 补齐 ExFAT AppleDouble（`._*` / `.DS_Store`）过滤，并补 `pnpm.onlyBuiltDependencies` 放行 `@embedded-postgres/*` 平台包安装脚本；
+   - `scripts/start-local.mjs` 在 macOS ExFAT/FAT 卷自动探测并把 PGDATA 迁至本机 APFS（`~/Library/Application Support/atoms-demo/pg-<hash>`），同时在 `git.ts` 与启动器补齐 `/var` → `/private/var` `realpath` 规范化；
+   - 修复澄清回答与参考文件未传 Emma、`repairStage` 未传 QA 失败证据、破坏性驳回后 `baseContext/rollback` 误取首份 spec（`.find` → `.at(-1)`）、`destructiveGate` `artifactId: null`、`PublishService` `incomplete.length > 0` fail-open 误删 ledger、`scanEncoded` 预算饥饿与 base64url 解码、SSE 订阅/心跳泄漏、沙箱 `/__bind` 端口泄漏与 `stopLocked` 退出竞态、`listRows` >200 行导致 QA 冒烟必败、畸形 `X-Forwarded-For` / 非 UUID 500、SQL 保留字未加双引号、多模型计费误价等缺陷；
+   - 落地 `E-09`（模板层 SAST 预检门）、`E-14`（`publishDiff` + `/versions/diff`）、`E-04`（`platform.engineLabel`）、`C-存疑-1`（`KnownEvent` 类型收窄修复），并拆分 `runs.routes.ts` 与 `fastcode.provider.ts` 清零全部 `codespecs` HARD。
+3. **前端与生成应用体验升维（`cd5ca87` / `dad00ab` / `e28ceab`）**：
+   - 清零 5 项 UI P0（`check-tokens.mjs` `var(--x, fallback)` 漏检 + `--warning-container`、发布徽记冒泡截断与闪回、`prefers-reduced-motion` blur 第三降级面、390px 移动端 `clarify-box` 顺序与暗栏 `← 全部应用` 11.8:1 对比度修复、`.publish-live .muted` 1.52:1 → 7.92:1）；
+   - 落地 `E-04`（工作区模式/引擎标识 + 首页用量/限额）、`E-10`（计划卡功能与人话验收标准 + 驳回修改意见）、`E-13`（时间线智能跟随与同步滚底防竞态 + 完成态总耗时/步数小结）、`E-14`（发布前版本差异对比）、团队芯片实时协作态（`working/done/idle`）、全站 ≥40px 触控与样式化文件/单选控件、全屏单琥珀主按钮、生成应用去 `alert()` 与内联反馈/200 行提示；`slop_scan` 4 WARN → **0 FAIL / 0 WARN**，`template/DESIGN.md` 补齐 YAML front matter 并通过严格对比度门。
+
+### 实机验收证据（独立只读复核 `e28ceab`）
+- **单次全量回归（`pnpm test:all`）**：**EXIT 0（`TEST:ALL ALL GREEN`），26 个门/套件，759 项 PASS 检查**（耗时 11m52s），完整日志存档 `docs/full-audit-20261215/testall-macos-20261215.log`：
+  - 静态门 5/5：`shared build` / `typecheck shared` / `typecheck server` / `typecheck web` / `check-tokens`；
+  - 套件 21/21：`arch.fitness` 11 / `settings.unit` 22 / `qa.synth` 6 / `scan.unit` 33 / `page.render` 16 / `codegen.snapshot` 11 / `provider.contract` 30 / `pool.unit` 2 / `preview.unit` 85 / `sandbox.pool` 29 / `integration` 20 / `runner.gaps` 39 / `e2e` 132 / `e2e-p2` 81 / `e2e-p3` 14 / `preview.browser` 15 / `ui-fullchain2 (main)` **98** + `(sim-flaky)` **1** + `(sim-broken)` **1**（合计 **100/100**）/ `review.fable` 93 / `wave2.regressions` **20**。
+- **一键生产启动（`scripts/start-local.mjs`）macOS ExFAT + 跨重启持久化实测**：在 ExFAT `/Volumes/DATA/atoms-demos` 直起，自动迁库至 APFS `~/Library/Application Support/atoms-demo/pg-3b84f64a`；`/readyz` 200 → 生成应用并经 `/p/<slug>/api/items` 写入验证行 → `SIGTERM` 干净退出 0 → `--skip-build` 重启后 `/readyz` 200 且同一验证行 200 读回（`EXFAT_START_LOCAL_PERSISTENCE_PASS: true`），退出后零孤儿进程。
+- **`codespecs` 门禁**：`code_design_lint.py` **Met（exit 0，100 files，0 HARD，50 SCORED）**；`codespecs.py audit` **Met（exit 0，avg_score=77.6：`architecture_layering=100`、`security_reliability=100`、`governance_specs=94`、`ui_craft=94`、`complexity_maintainability=0 [0H/50S]`）**。
+- **`uispecs` 五工具门 + 8 维看图审评**：`validate_design.py --strict-contrast` 双 PASS（`apps/web/DESIGN.md` 11/11、`template/DESIGN.md` 8/8）；`slop_scan.py` **0 FAIL / 0 WARN**；`render_check.py` **EXIT 0（0 FAIL，0 初始 401，390px 移动首屏 253 字全可见零漏字）**；8 维视觉审评全部 **≥ 8.5**（Focus 9 / Hierarchy 8.5 / Rhythm 8.5 / Direction 9 / Color 9 / Craft 8.5 / States 8.5 / Mobile 8.5）。
+
+### UNOBSERVED（未实测，如实边界）
+- Docker daemon / 容器沙箱驱动：本机未安装 Docker，镜像与 `docker-compose.yml` 保持静态核对（单端口形态已由 `pnpm start` 实测）。
+- 付费真实模型套件 `e2e.fastcode`（`pnpm test:fastcode`）：本轮未重跑（上一次实跑 2 例全绿）。
+- `e28ceab` 在原生 Windows 与 Linux 上的复跑（本轮全部实测于 macOS；前置 `2ef1f72` 已在 Windows 11 实测）。
+- Hover 态对比度与像素级文字遮挡采样（`render_check` 当前核未覆盖项）。

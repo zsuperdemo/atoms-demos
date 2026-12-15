@@ -32,13 +32,13 @@
 | A-06 | 发布扫描对符号链接静默跳过, 与 fail-closed 口径不符 | 甲 | walk 对符号链接显式记 incomplete |
 | A-07 | DESIGN 弹簧第二使用点未实现 (已登记缺口) | 甲 | 与 F-UI-22 合并处置 (改 DESIGN 措辞收为一处, 按成本选) |
 | A-08 | 未跟踪产物悬置 (docs/ui-shots/ 与 points-dump.txt) | 甲 | ui-shots 正式入仓; points-dump.txt 为测试线中间转储, 删除 |
-| C-存疑-1 | F1b-11 KnownEvent 收窄失效 | 存疑 | 维持登记 (无运行时后果) |
-| C-存疑-2 | F2-3 listRows 200 上限无分页/无截断信号 | 存疑 | 维持登记 (生成应用列表契约口径, 需产品裁决; 与 E 节相关但不并入乙类强制呈报, 沿存疑口径) |
-| C-存疑-3 | F2-6 updateState 整 jsonb 覆盖写 | 存疑 | 维持登记 (单写者形态, 无第二写者证据) |
-| C-存疑-4 | F2-12 成本按创建日归集 (+DB 时区边界观察) | 存疑 | 维持登记 (呈现口径裁决) |
+| C-存疑-1 | F1b-11 KnownEvent 收窄失效 | **已关闭** | `packages/shared/src/events.ts`（`946b0a4`）以 `Exclude<EventType, ...>` 替代宽泛兜底分支，类型收窄恢复（见第十节） |
+| C-存疑-2 | F2-3 listRows 200 上限无分页/无截断信号 | **已关闭** | 升级为 P1 缺陷并修复（`da9b2eb`）：补 `?limit`/`?offset`/`?order` + `{ items, total, truncated }` + 单行 `GET /data/:rowId` + 模板透传 `url.search` + 前端 200 行截断提示，解决 >200 行后 QA 必败问题（见第十节） |
+| C-存疑-3 | F2-6 updateState 整 jsonb 覆盖写 | 存疑 | 维持登记 (单写者形态, 已加 `decide`/超时竞态锁防重叠) |
+| C-存疑-4 | F2-12 成本按创建日归集 (+DB 时区边界观察) | 存疑 | 维持登记 (呈现口径裁决; 另已于 `da9b2eb` 修复多模型混价 3× 偏差) |
 | C-存疑-5 | F4-10(b) 访客配额可重置 | 存疑 | 维持登记 (当前无配额强制面, 前提不成立; 与 A-03 同批口径) |
-| C-存疑-6 | F6-12 app-token 无过期/版本/吊销 | 存疑 | 维持登记 (产品安全决策) |
-| C-残余-1 | F3-12 账本残余分叉 | 存疑 | 维持登记 (触发前提未出现) |
+| C-存疑-6 | F6-12 app-token 无过期/版本/吊销 | 存疑 | 维持登记 (产品安全决策, 关联 B5 令牌契约残余) |
+| C-残余-1 | F3-12 账本残余分叉 | **已关闭** | 升级修复（`da9b2eb`）：修复 `/__bind` 失败时 `portOwners` 永久端口泄漏、`stopLocked` `child.on("exit")` 状态竞态覆盖、`portFree` 定时器泄漏及 `markAllStopped` 启动状态对账（见第十节） |
 | C-残余-2 | F2-4(b) 软删后 clientId 复用 | 存疑 | 维持登记 (仓内无写 deleted_at 路径, 前提未出现) |
 | C-驳回-1 | F1b-8 gitCommitAll 重试 | 丙 (驳回) | 驳回维持 (前提在交付路径不可达) |
 | C-驳回-2 | F1b-9 空检查集合成 pass | 丙 (驳回) | 驳回维持 (schema min(1) 在 parse 处抛错) |
@@ -116,19 +116,19 @@
 | 编号 | 一句话 | 影响 |
 |---|---|---|
 | E-01 (G-S1) | 项目部署到哪台机器/域名未定, 提交链接未形成 | 提交物四项唯一未形成项; 定后即可部署并公网复验 |
-| E-02 (G-S3) | 自我介绍视频须用户本人录制 | 脚本已备; 仓库侧无法代办 |
-| E-03 (G-DOCKER) | Docker/compose 形态是否在本机外实跑验证 | 现为静态校验通过、实跑 UNOBSERVED; 预览反代轮已把镜像收敛为仓库根单镜像 (界面+API+预览同端口), 同一单端口形态由 `pnpm start` 实测, 镜像本身仍未实跑 |
-| E-04 (F-UI-02) | 模型档位选择入口: 按 N08 补界面入口, 或撤销 N08 并回写附录 | 服务端按角色分模型已实现, 界面无入口; 二选一须留痕 |
-| E-05 (F-UI-08) | zip 导出入口: 立项实现 (含服务端导出能力), 或撤销并回写附录 | **已实施** (2026-12-15 预览反代轮, 工作树未提交; 依据为该轮「对齐参考产品、补全缺失」的整体指令而非逐项点选, 如不需要可整块撤掉; 见 docs/STATUS.md 同名轮次) |
-| E-06 (B1/B3/B4/B5) | 发布门与密钥扫描扩面 (数据访问规则/编码变体/熵阈值与 baseline/令牌前缀) | **已实施** (2026-12-15 用户点选, commit 7fbb2c3 + 熵校准 f6a2a3e; B5 中「平台令牌加类型前缀」的契约变更未在本包内, 残余见第九节) |
+| E-02 (G-S3) | 自我介绍视频 | **非飞书现行必含项**（2026-12-15 飞书原件逐字核验未要求视频；仓内已有 2m58s 产品演示视频 `docs/submission-video/atoms-demo-intro.mp4` 作为可选加分素材） |
+| E-03 (G-DOCKER) | Docker/compose 形态是否在本机外实跑验证 | 现为静态校验通过、实跑 UNOBSERVED（本机无 Docker daemon）；单端口形态已由 `pnpm start` 在 Windows 11 与 macOS 实测 |
+| E-04 (F-UI-02) | 模型档位/引擎透明度入口 (N08) | **已闭环**（`946b0a4`/`da9b2eb`/`cd5ca87`）：`MeDTO.platform.engineLabel` 由服务端下发，工作区持续可见演示模式或真实配置引擎，首页同步呈现今日用量与每日限额（`H15`/`L15` 通过；不虚构未配置档位） |
+| E-05 (F-UI-08) | zip 导出入口 (A28) | **已实施并入仓**（`commit 2ef1f72`，`e2e-p2` 与 `ui-fullchain2` R15 实测通过；契合飞书「至少一个延展能力」与 Atoms 导出能力，保留） |
+| E-06 (B1/B3/B4/B5) | 发布门与密钥扫描扩面 (数据访问规则/编码变体/熵阈值与 baseline/令牌前缀) | **已实施并加固**（`7fbb2c3` + `f6a2a3e` + `da9b2eb` 修复编码预算饥饿/base64url/全平台表规则；B5 平台自签令牌加前缀契约变更仍记残余） |
 | E-07 (B2) | finding 分级: 仅 critical 阻断, warning/info 留痕不阻断 | **已实施** (2026-12-15 用户点选, commit 9427124; 门语义变更见第九节点名) |
-| E-08 (B6/B7/B8) | Publish Anyway 治理三项: 理由枚举+待复扫销账、放行有效期、发布后复扫 | **已实施** (2026-12-15 用户点选, commit 2ee2dba) |
-| E-09 (B9) | 模板层安全门前移 (模板变更时 SAST, 不对每应用重复跑) | 检查时机与门位置变更 |
-| E-10 (B12/B13) | 计划面增强: 分段批注、批准后归档、Spec 摘要补 Verification 要素 | 计划确认面交互与内容口径变更, 与 F-UI-01 合并形态衔接 |
-| E-11 (B16) | 黄金任务集评测设施立项 | 22:28 范围令已砍评测/压测设施, 立项须点名 |
-| E-12 (B17) | 阶段级 checkpoint 恢复语义 | runner 恢复模型架构增强, 非缺陷修复 |
-| E-13 (B20/B21) | 完成面事实小结与时间线跟随纪律 | 新增呈现元素与交互行为变更 |
-| E-14 (B24) | 发布前与上一发布版本 diff 呈现 | 新呈现面, 涉及版本差异计算口径 |
+| E-08 (B6/B7/B8) | Publish Anyway 治理三项: 理由枚举+待复扫销账、放行有效期、发布后复扫 | **已实施并加固**（`2ee2dba` + `da9b2eb` 修复 `incomplete.length > 0` fail-open 销账缺陷与 `liveAlert` 一致性） |
+| E-09 (B9) | 模板层安全门前移 (模板变更时 SAST) | **已闭环**（`da9b2eb`）：`scan.unit` 新增模板层 SAST 预检门，直接扫描 `template/app/server.mjs` 并对任何 `critical`/`high` 发现阻断回归（`scan.unit` 28 → 33 项） |
+| E-10 (B12/B13) | 计划面增强: 验收标准呈现、归档卡与驳回意见 | **已闭环**（`cd5ca87`）：合并确认卡与归档卡呈现包含功能及人话验收标准（零 `WHEN/SHALL` 泄露，`M02b`），驳回支持填写修改意见并透传落库（`M04b`） |
+| E-11 (B16) | 黄金任务集评测设施立项 | 22:28 范围令已砍评测/压测设施，保持不立项 |
+| E-12 (B17) | 阶段级 checkpoint 恢复语义 | 维持延后（架构增强项，当前 `recoverInterrupted` 已在启动前 `await` 并保留全部停泊态） |
+| E-13 (B20/B21) | 完成面事实小结与时间线跟随纪律 | **已闭环**（`cd5ca87`/`e28ceab`）：完成态呈现总耗时与完成步数（`M16`），时间线支持自动跟随、上滚暂停不抢滚与「回到最新」（`M15`，同步滚底消除 smooth 竞态） |
+| E-14 (B24) | 发布前与上一发布版本 diff 呈现 | **已闭环**（`946b0a4`/`da9b2eb`/`cd5ca87`）：后端 `computePublishDiff` + `GET /versions/diff` 与 `ProjectDetailDTO.publishDiff`，前端在有新版待发布时呈结构化人话差异并在发布后收起（`R16`、`wave2.regressions` 通过） |
 
 ## 七、甲类修复执行记录 (逐批回写)
 
@@ -292,4 +292,13 @@
 - 结果: `pnpm test:all` 单次全跑 **ALL GREEN, 退出码 0, 21 个门/套件, 529 项检查** (test-all 运行时 PASS 计数口径; 逐套件: arch.fitness 11、settings.unit 22、qa.synth 6、scan.unit 28、page.render 10、codegen.snapshot 8、provider.contract 28、pool.unit 2、sandbox.pool 15、integration 19、runner.gaps 38、e2e 96、e2e-p2 70、e2e-p3 14、ui-fullchain 69、review.fable 93, 静态门 5 个全过)。完整输出: docs/full-audit-20261215/testall-rerun-20261215.log (末行 TEST_ALL_EXIT=0)。**上文「单次全绿凭据未取得」的诚实边界至此关闭, 改记已取得。**
 - 根因处置 (非凑绿): 上轮失败为 /tmp (512M tmpfs) 容量问题。本轮先盘点: /tmp 大头为他线 ai-proxy 的 baseline/fix2a 工作副本 (约 299M, 该线在飞, 未动); 本线可清残留仅 atoms-review-* 临时目录 12 个与 atoms-pg-*.log 5 个 (已删, 合计 <1M)。PG 数据目录在套件源码中为写死常量、不读环境变量, TMPDIR 迁不动 — 按 ui-fullchain 既有先例把 integration/e2e/e2e-p2/e2e-p3/review.fable 五个套件的 dataDir/projectsDir 常量迁至盘面 /opt/atoms-test-scratch/ (pgLogFile 仍留 /tmp, 量级 KB), 并以 TMPDIR=/opt/atoms-test-scratch/tmp 跑全量 (os.tmpdir() 消费方一并离 tmpfs)。integration 单套件先行验证: 数据落盘面 48M、/tmp 用量零增长、全过后才全跑。全跑期间 /tmp 用量 664K, 不再与他线争 tmpfs。
 - 环境事件 (如实登记, 非套件失败): ①首次启动因非登录 shell PATH 缺 pnpm 以 127 退出, 未运行任何套件; ②第二次全跑进行至 provider.contract 时运行环境重启 (VM 重建), 进程中断、日志截断, 且 atomspg 用户与 /opt/atoms-pg、/opt/atoms-test-scratch 被清 — 按 LESSONS-GUARD D4 自 embedded-postgres 包重建 native 全树 (含 pg-symlinks 14 条与 ldconfig 注册) 与 atomspg 用户、重建 scratch 目录, integration 冒烟全过后第三次全跑取得上述凭据。
+
+## 十、anyone × 飞书 × atoms.dev 深度对齐轮闭环回写 (2026-12-15, e28ceab)
+
+本轮在 `2ef1f72` 基线上通过三路独立审计（规格对齐 / 后端与 `codespecs` / UI 与 `uispecs`）、并行施工与独立只读验收闭环了以下登记项，完整四盒对账与飞书更新文案见 `docs/full-audit-20261215/anyone-feishu-atoms-alignment.md`：
+
+- **乙类新增闭环（6 项）**：`E-04`（工作区引擎/演示标识 + 首页限额）、`E-05`（已于 `2ef1f72` 正式入仓并保留）、`E-09`（模板层 SAST 预检门）、`E-10`（确认卡/归档卡功能与人话验收标准 + 驳回修改意见）、`E-13`（完成态事实小结 + 时间线智能跟随防抢滚）、`E-14`（`publishDiff` 发布前版本差异对比）。
+- **存疑与残余升级关闭（3 项）**：`C-存疑-1`（`KnownEvent` 类型收窄修复）、`C-存疑-2`（`listRows` 分页/截断信号 + 单行查询 + 模板透传 query，消除 >200 行后 QA 必败缺陷）、`C-残余-1`（沙箱 `/__bind` 端口泄漏、`stopLocked` 退出竞态、`portFree` 定时器泄漏与启动状态对账）。
+- **单次全量实测凭据**：macOS `e28ceab` 单次运行 `pnpm test:all` **26 个门/套件、759 项检查全绿（exit 0）**，日志存档于 `docs/full-audit-20261215/testall-macos-20261215.log`；`ui-fullchain2` 扩至 **100/100 PASS**；`codespecs` `code_design_lint` **0 HARD**；`uispecs` 五工具门 PASS、8 维视觉审评全部 **≥ 8.5**；`scripts/start-local.mjs` 在 macOS ExFAT 卷自动迁库 APFS 并通过跨重启持久化验证。
+- **剩余开放项（仅 4 项，诚实登记）**：① `E-01` 公网部署链接与飞书副本回收通道填写（需提交人操作）；② `E-03` Docker 镜像实跑（本机无 Docker daemon）；③ `E-12` 阶段级 checkpoint 恢复（延后架构增强）；④ `B5` 平台自签令牌加前缀契约变更（延后安全契约演进）。`E-11` 按 22:28 范围令不做，`E-02` 经飞书原件核验非必含项。
 

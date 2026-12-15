@@ -26,6 +26,14 @@ succeeded / succeeded_with_issues / failed / cancelled 为终态 (RUN_TERMINAL_S
 | answering | Mike abstain 或 question 类 run | 产出澄清问题消息 → succeeded (以提问收口, 用户回答后另起新 run) | LLM 失败出口: FakeProvider 本批不失败; 真实供应商接入后失败 → failed (登记) |
 | succeeded | 交付完成 | 终态 | — |
 | succeeded_with_issues | 带非阻断问题交付 (P2 已启用: QA 合成 abstain 时产生, unknown 计数在版本卡与 qa_report 工件可查) | 终态 | — |
+| failed | 任一阶段不可恢复失败 | 终态 (error jsonb 记 {class, message, stage}) | — |
+| cancelled | 用户取消或审批 reject 收口 | 终态 | — |
+
+注 (reject 语义): 定案 4.3 定 awaiting_prd/spec 的 reject「去向为回 planning 并记原因,
+用户可再次提交」。本批落地形态: run 本身以 cancelled 终态收口 (保单活跃约束与终态枚举),
+项目层回到可再次提交态 (无活跃 run, 用户修改需求后新建 run 即重新进入 planning_prd),
+reject 原因与 feedback 记入 run.error 与消息流。该形态与定案的差异点在此登记,
+P2 若引入同 run 内 revise 循环须先修订本表。
 
 ## 版本回滚与发布 (P2, 非 run 状态机, 项目级动作)
 
@@ -44,14 +52,6 @@ succeeded / succeeded_with_issues / failed / cancelled 为终态 (RUN_TERMINAL_S
   id 做 HMAC 派生, 无状态可复算), 与平台同源; 沙箱的本机回环端口是平台内部
   事实, 不出 HTTP 边界 (QA 探针仍直连回环取证)。同一时刻只有当前版本在运行,
   地址恒定不随版本、端口、平台重启变化。
-| failed | 任一阶段不可恢复失败 | 终态 (error jsonb 记 {class, message, stage}) | — |
-| cancelled | 用户取消或审批 reject 收口 | 终态 | — |
-
-注 (reject 语义): 定案 4.3 定 awaiting_prd/spec 的 reject「去向为回 planning 并记原因,
-用户可再次提交」。本批落地形态: run 本身以 cancelled 终态收口 (保单活跃约束与终态枚举),
-项目层回到可再次提交态 (无活跃 run, 用户修改需求后新建 run 即重新进入 planning_prd),
-reject 原因与 feedback 记入 run.error 与消息流。该形态与定案的差异点在此登记,
-P2 若引入同 run 内 revise 循环须先修订本表。
 
 ## 沙箱生命周期 (项目级, 非 run 状态机)
 
