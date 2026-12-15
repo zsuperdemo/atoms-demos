@@ -1,0 +1,56 @@
+
+> atoms-demo@0.1.0 test:all /home/hatch/workspace/atoms-demo
+> node scripts/test-all.mjs
+
+== test:all 全量回归 (非付费面) ==
+注: e2e.fastcode (付费, 真实供应商) 不在本入口内, 单独运行: pnpm test:fastcode
+
+[PASS] gate: shared build — 0 checks, 1.9s
+[PASS] gate: typecheck shared — 0 checks, 1.8s
+[PASS] gate: typecheck server — 0 checks, 6.3s
+[PASS] gate: typecheck web — 0 checks, 5.9s
+[PASS] gate: check-tokens — 0 checks, 0.2s
+[PASS] suite: arch.fitness — 11 checks, 0.8s
+[PASS] suite: settings.unit — 22 checks, 0.9s
+[PASS] suite: qa.synth — 6 checks, 0.7s
+[PASS] suite: scan.unit — 28 checks, 0.7s
+[PASS] suite: page.render — 10 checks, 0.4s
+[PASS] suite: codegen.snapshot — 8 checks, 0.4s
+[PASS] suite: provider.contract — 28 checks, 1.0s
+[PASS] suite: pool.unit — 2 checks, 2.5s
+[PASS] suite: sandbox.pool — 15 checks, 3.4s
+[PASS] suite: integration — 19 checks, 3.5s
+[PASS] suite: runner.gaps — 38 checks, 10.4s
+[PASS] suite: e2e — 96 checks, 23.6s
+[PASS] suite: e2e-p2 — 70 checks, 14.8s
+[PASS] suite: e2e-p3 — 14 checks, 6.2s
+[PASS] suite: ui-fullchain — 69 checks, 7.8s
+[PASS] suite: review.fable — 93 checks, 15.2s
+
+== 汇总 ==
+PASS  gate: shared build              0 checks  1.9s
+PASS  gate: typecheck shared          0 checks  1.8s
+PASS  gate: typecheck server          0 checks  6.3s
+PASS  gate: typecheck web             0 checks  5.9s
+PASS  gate: check-tokens              0 checks  0.2s
+PASS  suite: arch.fitness            11 checks  0.8s
+PASS  suite: settings.unit           22 checks  0.9s
+PASS  suite: qa.synth                 6 checks  0.7s
+PASS  suite: scan.unit               28 checks  0.7s
+PASS  suite: page.render             10 checks  0.4s
+PASS  suite: codegen.snapshot         8 checks  0.4s
+PASS  suite: provider.contract       28 checks  1.0s
+PASS  suite: pool.unit                2 checks  2.5s
+PASS  suite: sandbox.pool            15 checks  3.4s
+PASS  suite: integration             19 checks  3.5s
+PASS  suite: runner.gaps             38 checks  10.4s
+PASS  suite: e2e                     96 checks  23.6s
+PASS  suite: e2e-p2                  70 checks  14.8s
+PASS  suite: e2e-p3                  14 checks  6.2s
+PASS  suite: ui-fullchain            69 checks  7.8s
+PASS  suite: review.fable            93 checks  15.2s
+合计 21 个门/套件, 529 项检查 (运行时 PASS 计数口径)
+未跑: e2e.fastcode (付费) — 单独入口 pnpm test:fastcode
+
+TEST:ALL ALL GREEN
+TEST_ALL_EXIT=0

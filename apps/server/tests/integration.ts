@@ -68,7 +68,7 @@ function cookieOf(res: Response): string {
 
 async function main() {
   const bin = pgBinDir();
-  const dataDir = "/tmp/atoms-pgdata-test"; // 同理: 数据目录须在 atomspg 可达路径
+  const dataDir = "/opt/atoms-test-scratch/atoms-pgdata-test"; // 同理: 数据目录须在 atomspg 可达路径; 迁盘面避 512MB tmpfs 写满 (ui-fullchain 先例)
   await execFileP("rm", ["-rf", dataDir]);
   await execFileP("mkdir", ["-p", dataDir]);
   await execFileP("chown", ["-R", "atomspg:atomspg", dataDir]);

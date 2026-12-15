@@ -10,10 +10,10 @@
 import { bootSuite, createCheck, makeClient, type Session } from "./harness.js";
 
 const PG_PORT = 55436;
-const DATA_DIR = "/tmp/atoms-pg-data-e2e-p3";
+const DATA_DIR = "/opt/atoms-test-scratch/atoms-pg-data-e2e-p3"; // 迁盘面: /tmp 512MB tmpfs 多线共用曾写满 (ui-fullchain 先例)
 const HTTP_PORT = 18084;
 const BASE = `http://127.0.0.1:${HTTP_PORT}`;
-const PROJECTS_DIR = "/tmp/atoms-projects-e2e-p3";
+const PROJECTS_DIR = "/opt/atoms-test-scratch/atoms-projects-e2e-p3";
 
 const { check, bump, finish } = createCheck();
 const { guest, api, waitRunStatus } = makeClient(BASE);

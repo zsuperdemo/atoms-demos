@@ -293,3 +293,16 @@ docs/code-audit/GAP-INVENTORY.md):
 - 残余: B5 平台自签令牌加类型前缀的契约变更未在本包内
   (只做识别侧), 待裁决。
 
+## 补跑轮 (2026-12-15): test-all 单次全绿凭据取得
+
+- `pnpm test:all` 单次全跑 ALL GREEN (退出码 0, 21 个门/套件,
+  529 项检查), 上轮「单次全跑全绿凭据 UNOBSERVED」关闭。
+  完整输出: docs/full-audit-20261215/testall-rerun-20261215.log。
+- 容量根因处置: 五个套件 (integration/e2e/e2e-p2/e2e-p3/
+  review.fable) 的 PG 数据/项目目录常量自 /tmp 迁至盘面
+  /opt/atoms-test-scratch/ (ui-fullchain 先例), 全量以
+  TMPDIR 指向该盘面运行; 他线 /tmp 占用未动, 本线陈旧残留
+  已清 (清单见总册第八节补跑凭据)。
+- 期间 VM 重建清掉测试 PG 环境, 已按 D4 路线重建
+  (embedded-postgres native 全树 + atomspg 用户)。
+

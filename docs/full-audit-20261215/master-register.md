@@ -288,3 +288,8 @@
 - ui-fullchain2 发布面子集 (含前置链 main/iterate): R08/R09/R10/R11/R12/R13/R14 全过, 该轮汇总 82/82。截图留证: shots/E-blocked.png (被拦面分级呈现)、shots/F-anyway.png (理由单选面)、shots/F-open-list.png (待复扫清单)、shots/H-warnings.png (warnings 直发提醒面)。
 - e2e.fastcode (付费面): 本包未触及其链路 (扫描/发布面变更与其正交), 按 test-all 口径未跑, 标 UNOBSERVED。
 
+### 补跑凭据 (2026-12-15, 用户点选补跑)
+- 结果: `pnpm test:all` 单次全跑 **ALL GREEN, 退出码 0, 21 个门/套件, 529 项检查** (test-all 运行时 PASS 计数口径; 逐套件: arch.fitness 11、settings.unit 22、qa.synth 6、scan.unit 28、page.render 10、codegen.snapshot 8、provider.contract 28、pool.unit 2、sandbox.pool 15、integration 19、runner.gaps 38、e2e 96、e2e-p2 70、e2e-p3 14、ui-fullchain 69、review.fable 93, 静态门 5 个全过)。完整输出: docs/full-audit-20261215/testall-rerun-20261215.log (末行 TEST_ALL_EXIT=0)。**上文「单次全绿凭据未取得」的诚实边界至此关闭, 改记已取得。**
+- 根因处置 (非凑绿): 上轮失败为 /tmp (512M tmpfs) 容量问题。本轮先盘点: /tmp 大头为他线 ai-proxy 的 baseline/fix2a 工作副本 (约 299M, 该线在飞, 未动); 本线可清残留仅 atoms-review-* 临时目录 12 个与 atoms-pg-*.log 5 个 (已删, 合计 <1M)。PG 数据目录在套件源码中为写死常量、不读环境变量, TMPDIR 迁不动 — 按 ui-fullchain 既有先例把 integration/e2e/e2e-p2/e2e-p3/review.fable 五个套件的 dataDir/projectsDir 常量迁至盘面 /opt/atoms-test-scratch/ (pgLogFile 仍留 /tmp, 量级 KB), 并以 TMPDIR=/opt/atoms-test-scratch/tmp 跑全量 (os.tmpdir() 消费方一并离 tmpfs)。integration 单套件先行验证: 数据落盘面 48M、/tmp 用量零增长、全过后才全跑。全跑期间 /tmp 用量 664K, 不再与他线争 tmpfs。
+- 环境事件 (如实登记, 非套件失败): ①首次启动因非登录 shell PATH 缺 pnpm 以 127 退出, 未运行任何套件; ②第二次全跑进行至 provider.contract 时运行环境重启 (VM 重建), 进程中断、日志截断, 且 atomspg 用户与 /opt/atoms-pg、/opt/atoms-test-scratch 被清 — 按 LESSONS-GUARD D4 自 embedded-postgres 包重建 native 全树 (含 pg-symlinks 14 条与 ldconfig 注册) 与 atomspg 用户、重建 scratch 目录, integration 冒烟全过后第三次全跑取得上述凭据。
+

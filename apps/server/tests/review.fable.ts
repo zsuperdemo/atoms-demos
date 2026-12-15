@@ -721,7 +721,7 @@ function pgBinDirReview(): string {
 async function sectionDataPg(): Promise<void> {
   console.log("== H4 数据面 (真实 PG) ==");
   const PG_PORT = 55451;
-  const dataDir = "/tmp/atoms-pgdata-review";
+  const dataDir = "/opt/atoms-test-scratch/atoms-pgdata-review"; // 迁盘面: /tmp 512MB tmpfs 多线共用曾写满 (ui-fullchain 先例)
   const bin = pgBinDirReview();
   const asPg = (b: string, args: string[]) =>
     execFileP("runuser", ["-u", "atomspg", "--", b, ...args], { env: { ...process.env, LC_ALL: "C" } });
@@ -1157,8 +1157,8 @@ async function sectionHttp(): Promise<void> {
       !isDbUnavailableError(new Error("boom")) && !isDbUnavailableError(pgErr("23505")) && !isDbUnavailableError("x"));
   }
   const suite = await bootSuite({
-    pgPort: 55461, dataDir: "/tmp/atoms-pgdata-review-http", httpPort: 18099,
-    dbName: "atoms_review_http", projectsDir: "/tmp/atoms-projects-review-http",
+    pgPort: 55461, dataDir: "/opt/atoms-test-scratch/atoms-pgdata-review-http", httpPort: 18099,
+    dbName: "atoms_review_http", projectsDir: "/opt/atoms-test-scratch/atoms-projects-review-http",
     sandboxStart: 19600, sandboxEnd: 19609, pgLogFile: "/tmp/atoms-pg-review-http.log",
   });
   try {
