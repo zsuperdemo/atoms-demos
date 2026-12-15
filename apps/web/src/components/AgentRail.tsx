@@ -21,12 +21,7 @@ function MentionListbox({
   onPick: (key: string) => void;
 }) {
   return (
-    <ul
-      id="mention-listbox"
-      role="listbox"
-      className="mention-popup"
-      aria-label="指定这一轮由谁带头"
-    >
+    <ul id="mention-listbox" role="listbox" className="mention-popup" aria-label="指定这一轮由谁带头">
       {candidates.map((a, i) => {
         const selected = i === clampedIndex;
         return (
@@ -87,45 +82,23 @@ function handleComposerKey(
   }
 }
 
-function MentionComposer({
-  textareaRef,
-  requirement,
-  chosenLead,
-  autoApprove,
-  runActive,
-  busy,
-  isPrimary,
-  onRequirementChange,
-  onChooseLead,
-  onAutoApproveChange,
-  onSubmit,
-  onStop,
-}: {
-  textareaRef: RefObject<HTMLTextAreaElement>;
-  requirement: string;
-  chosenLead: string | null;
-  autoApprove: boolean;
-  runActive: boolean;
-  busy: boolean;
-  isPrimary: boolean;
-  onRequirementChange: (v: string) => void;
-  onChooseLead: (k: string | null) => void;
-  onAutoApproveChange: (v: boolean) => void;
-  onSubmit: () => void;
-  onStop: () => void;
-}) {
+function useMentionState(
+  requirement: string,
+  onRequirementChange: (v: string) => void,
+  onChooseLead: (k: string | null) => void,
+) {
   const wrapRef = useRef<HTMLDivElement>(null);
   const [mentionQuery, setMentionQuery] = useState<string | null>(null);
   const [mentionIndex, setMentionIndex] = useState(0);
 
-  const mentionCandidates = useMemo(() => {
+  const candidates = useMemo(() => {
     if (mentionQuery === null) return [];
     const q = mentionQuery.toLowerCase();
     return AGENTS.filter((a) => LEAD_SET.has(a.key) && a.name.toLowerCase().startsWith(q));
   }, [mentionQuery]);
 
-  const clampedIndex = mentionCandidates.length > 0 ? Math.min(mentionIndex, mentionCandidates.length - 1) : 0;
-  const activeCandidate = mentionQuery !== null ? mentionCandidates[clampedIndex] : undefined;
+  const clampedIndex = candidates.length > 0 ? Math.min(mentionIndex, candidates.length - 1) : 0;
+  const activeCandidate = mentionQuery !== null ? candidates[clampedIndex] : undefined;
   const activeOptId = activeCandidate ? `mention-opt-${activeCandidate.key}` : undefined;
 
   useEffect(() => {
@@ -154,74 +127,236 @@ function MentionComposer({
     setMentionQuery(null);
   }
 
+  return {
+    wrapRef, mentionQuery, setMentionQuery, setMentionIndex,
+    candidates, clampedIndex, activeCandidate, activeOptId,
+    handleChange, pickMention,
+  };
+}
+
+function MentionComposer(props: {
+  textareaRef: RefObject<HTMLTextAreaElement>;
+  requirement: string;
+  chosenLead: string | null;
+  autoApprove: boolean;
+  runActive: boolean;
+  busy: boolean;
+  isPrimary: boolean;
+  onRequirementChange: (v: string) => void;
+  onChooseLead: (k: string | null) => void;
+  onAutoApproveChange: (v: boolean) => void;
+  onSubmit: () => void;
+  onStop: () => void;
+}) {
+  const m = useMentionState(props.requirement, props.onRequirementChange, props.onChooseLead);
+
   return (
     <form
-      onSubmit={(e) => { e.preventDefault(); setMentionQuery(null); onSubmit(); }}
+      onSubmit={(e) => { e.preventDefault(); m.setMentionQuery(null); props.onSubmit(); }}
       className="req-form"
     >
       <div
         className="mention-wrap"
-        ref={wrapRef}
+        ref={m.wrapRef}
         onBlur={(e) => {
-          if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setMentionQuery(null);
+          if (!e.currentTarget.contains(e.relatedTarget as Node | null)) m.setMentionQuery(null);
         }}
       >
         <textarea
-          ref={textareaRef}
+          ref={props.textareaRef}
           placeholder="例如: 做一个记账本, 能记下每天花了多少钱"
-          value={requirement}
+          value={props.requirement}
           maxLength={2000}
           role="combobox"
           aria-autocomplete="list"
-          aria-expanded={mentionQuery !== null}
-          aria-controls={mentionQuery !== null ? "mention-listbox" : undefined}
-          aria-activedescendant={activeOptId}
+          aria-expanded={m.mentionQuery !== null}
+          aria-controls={m.mentionQuery !== null ? "mention-listbox" : undefined}
+          aria-activedescendant={m.activeOptId}
           aria-label="说出你想做的应用"
-          onChange={(e) => handleChange(e.target.value)}
+          onChange={(e) => m.handleChange(e.target.value)}
           onKeyDown={(e) => handleComposerKey(e, {
-            mentionQuery,
-            candidates: mentionCandidates,
-            activeCandidate,
-            busy,
-            canSubmit: !!requirement.trim(),
-            onClose: () => setMentionQuery(null),
-            onMove: (delta) => setMentionIndex((i) => (i + delta + mentionCandidates.length) % mentionCandidates.length),
-            onPick: pickMention,
-            onSubmit,
+            mentionQuery: m.mentionQuery,
+            candidates: m.candidates,
+            activeCandidate: m.activeCandidate,
+            busy: props.busy,
+            canSubmit: !!props.requirement.trim(),
+            onClose: () => m.setMentionQuery(null),
+            onMove: (delta) => m.setMentionIndex((i) => (i + delta + m.candidates.length) % m.candidates.length),
+            onPick: m.pickMention,
+            onSubmit: props.onSubmit,
           })}
           rows={3}
         />
-        {mentionQuery !== null && (
-          <MentionListbox candidates={mentionCandidates} clampedIndex={clampedIndex} onPick={pickMention} />
+        {m.mentionQuery !== null && (
+          <MentionListbox candidates={m.candidates} clampedIndex={m.clampedIndex} onPick={m.pickMention} />
         )}
       </div>
-
-      {chosenLead && (
+      {props.chosenLead && (
         <div className="row-gap small on-dark-row">
           <span className="agent-chip lead">
-            <Avatar agentKey={chosenLead} size={22} />
-            <span>这一轮由 {agentInfo(chosenLead)?.name} 带头</span>
+            <Avatar agentKey={props.chosenLead} size={22} />
+            <span>这一轮由 {agentInfo(props.chosenLead)?.name} 带头</span>
           </span>
-          <button type="button" className="btn-text on-dark" onClick={() => onChooseLead(null)}>取消</button>
+          <button type="button" className="btn-text on-dark" onClick={() => props.onChooseLead(null)}>取消</button>
         </div>
       )}
-
       <label className="switch-row">
-        <input type="checkbox" checked={autoApprove} onChange={(e) => onAutoApproveChange(e.target.checked)} />
+        <input type="checkbox" checked={props.autoApprove} onChange={(e) => props.onAutoApproveChange(e.target.checked)} />
         <span>计划写好后自动开始, 不用等我确认</span>
       </label>
-
       <button
-        className={`${isPrimary ? "primary" : "btn-secondary on-dark"} btn-lg btn-block`}
+        className={`${props.isPrimary ? "primary" : "btn-secondary on-dark"} btn-lg btn-block`}
         type="submit"
-        disabled={busy || !requirement.trim()}
+        disabled={props.busy || !props.requirement.trim()}
       >
-        {runActive ? "再提一个新要求" : "开始生成"}
+        {props.runActive ? "再提一个新要求" : "开始生成"}
       </button>
-      {runActive && (
-        <button type="button" className="btn-text on-dark" disabled={busy} onClick={onStop}>停下来</button>
+      {props.runActive && (
+        <button type="button" className="btn-text on-dark" disabled={props.busy} onClick={props.onStop}>停下来</button>
       )}
     </form>
+  );
+}
+
+function PlatformNote({ platform }: { platform: MeDTO["platform"] }) {
+  if (platform.demoMode) {
+    return (
+      <div className="rail-platform is-demo" role="note">
+        <span className="rail-platform-tag">演示模式</span>
+        <span>固定示例，不花钱</span>
+      </div>
+    );
+  }
+  if (!platform.engineLabel) return null;
+  return (
+    <div className="rail-platform" role="note">
+      <span>当前引擎：{platform.engineLabel}</span>
+    </div>
+  );
+}
+
+function AgentTeamChips({
+  status,
+  leadKey,
+  events,
+}: {
+  status: string | null;
+  leadKey: string | null;
+  events: EventEnvelope[];
+}) {
+  return (
+    <div className="agent-group" aria-label="为你工作的团队">
+      {AGENTS.map((a) => {
+        const ws = agentWorkState(a.key, status, events);
+        const cls = [
+          "agent-chip",
+          leadKey === a.key ? "lead" : "",
+          ws === "working" ? "agent-working" : ws === "done" ? "agent-done" : "",
+        ].filter(Boolean).join(" ");
+        return (
+          <span key={a.key} className={cls}>
+            <Avatar agentKey={a.key} size={24} />
+            <span>{a.name}</span>
+            <span className="agent-role">{a.role}</span>
+            {leadKey === a.key && <span className="lead-tag">带头</span>}
+            {ws === "working" && (
+              <span className="agent-state-mark" aria-label="正在工作">
+                <span className="spinner" aria-hidden="true" />
+              </span>
+            )}
+            {ws === "done" && (
+              <span className="agent-state-mark is-done" aria-label="已完成">
+                <CheckGlyph />
+              </span>
+            )}
+          </span>
+        );
+      })}
+    </div>
+  );
+}
+
+function StageScale({ status, curStage }: { status: string | null; curStage: number }) {
+  return (
+    <ol className="stage-scale">
+      {STAGES.map((s, i) => {
+        const state = status === "succeeded" || status === "succeeded_with_issues" || i < curStage
+          ? "done"
+          : i === curStage
+            ? "active"
+            : "todo";
+        return (
+          <li key={s.key} className={`stage-${state}`}>
+            <span className="stage-dot" aria-hidden="true">{state === "done" ? <CheckGlyph /> : ""}</span>
+            <span>{s.label}</span>
+          </li>
+        );
+      })}
+    </ol>
+  );
+}
+
+function MessageHistory({ messages }: { messages: MessageDTO[] }) {
+  return (
+    <div className="msg-list">
+      {messages.map((m) => {
+        const info = agentInfo(m.agent);
+        return (
+          <div key={m.id} className={`msg ${m.role}`}>
+            {m.role !== "user" && info && (
+              <div className="msg-head">
+                <Avatar agentKey={m.agent} size={22} />
+                <span>{info.name}</span>
+                <span className="msg-role">{info.role}</span>
+              </div>
+            )}
+            {m.role === "user" && <div className="msg-head mine"><span>我</span></div>}
+            <p>{m.role === "user" ? m.content : humanizeMessage(m.content)}</p>
+          </div>
+        );
+      })}
+      {messages.length === 0 && <p className="rail-hint">还没有对话。在下面说一句话, 就可以开始做应用了。</p>}
+    </div>
+  );
+}
+
+function ClarifyBox({
+  answerText,
+  onAnswerTextChange,
+  onAnswer,
+  busy,
+  isPrimary,
+}: {
+  answerText: string;
+  onAnswerTextChange: (v: string) => void;
+  onAnswer: (skip: boolean) => void;
+  busy: boolean;
+  isPrimary: boolean;
+}) {
+  return (
+    <div className="clarify-box">
+      <div className="clarify-title">Mike 想先问你一下</div>
+      <input
+        value={answerText}
+        maxLength={500}
+        onChange={(e) => onAnswerTextChange(e.target.value)}
+        placeholder="把你的想法写在这里"
+        aria-label="回答问题"
+      />
+      <div className="row-gap">
+        <button
+          type="button"
+          className={isPrimary ? "primary" : "btn-secondary on-dark"}
+          disabled={busy}
+          onClick={() => onAnswer(false)}
+        >
+          回答, 继续
+        </button>
+        <button type="button" className="btn-text" disabled={busy} onClick={() => onAnswer(true)}>
+          跳过这一步
+        </button>
+      </div>
+    </div>
   );
 }
 
@@ -267,37 +402,7 @@ function FileUploader({
   );
 }
 
-export function AgentRail({
-  project,
-  platform,
-  status,
-  curStage,
-  leadKey,
-  events,
-  messages,
-  inClarify,
-  answerText,
-  onAnswerTextChange,
-  onAnswer,
-  textareaRef,
-  requirement,
-  chosenLead,
-  autoApprove,
-  runActive,
-  busy,
-  uploading,
-  primaryOwner,
-  files,
-  error,
-  onBack,
-  onRequirementChange,
-  onChooseLead,
-  onAutoApproveChange,
-  onSubmitRequirement,
-  onStartExample,
-  onStop,
-  onUpload,
-}: {
+export interface AgentRailProps {
   project: ProjectSummaryDTO;
   platform: MeDTO["platform"];
   status: string | null;
@@ -327,147 +432,58 @@ export function AgentRail({
   onStartExample: (text: string) => void;
   onStop: () => void;
   onUpload: (f: File) => void;
-}) {
+}
+
+export function AgentRail(props: AgentRailProps) {
   return (
     <aside className="ws-rail" aria-label="对话">
-      <button type="button" className="btn-text on-dark rail-back" onClick={onBack}>← 全部应用</button>
-      <h2 className="rail-title">{project.name}</h2>
-      {platform.demoMode ? (
-        <div className="rail-platform is-demo" role="note">
-          <span className="rail-platform-tag">演示模式</span>
-          <span>固定示例，不花钱</span>
-        </div>
-      ) : platform.engineLabel ? (
-        <div className="rail-platform" role="note">
-          <span>当前引擎：{platform.engineLabel}</span>
-        </div>
-      ) : null}
-      <p className="rail-status">最近动静 <span className="mono">{relativeTime(project.updatedAt)}</span></p>
-
-      <div className="agent-group" aria-label="为你工作的团队">
-        {AGENTS.map((a) => {
-          const ws = agentWorkState(a.key, status, events);
-          const cls = [
-            "agent-chip",
-            leadKey === a.key ? "lead" : "",
-            ws === "working" ? "agent-working" : ws === "done" ? "agent-done" : "",
-          ].filter(Boolean).join(" ");
-          return (
-            <span key={a.key} className={cls}>
-              <Avatar agentKey={a.key} size={24} />
-              <span>{a.name}</span>
-              <span className="agent-role">{a.role}</span>
-              {leadKey === a.key && <span className="lead-tag">带头</span>}
-              {ws === "working" && (
-                <span className="agent-state-mark" aria-label="正在工作">
-                  <span className="spinner" aria-hidden="true" />
-                </span>
-              )}
-              {ws === "done" && (
-                <span className="agent-state-mark is-done" aria-label="已完成">
-                  <CheckGlyph />
-                </span>
-              )}
-            </span>
-          );
-        })}
-      </div>
-
+      <button type="button" className="btn-text on-dark rail-back" onClick={props.onBack}>← 全部应用</button>
+      <h2 className="rail-title">{props.project.name}</h2>
+      <PlatformNote platform={props.platform} />
+      <p className="rail-status">最近动静 <span className="mono">{relativeTime(props.project.updatedAt)}</span></p>
+      <AgentTeamChips status={props.status} leadKey={props.leadKey} events={props.events} />
       <div className="rail-label rail-label-stage">做到哪一步了</div>
-      <ol className="stage-scale">
-        {STAGES.map((s, i) => {
-          const state = status === "succeeded" || status === "succeeded_with_issues" || i < curStage
-            ? "done"
-            : i === curStage
-              ? "active"
-              : "todo";
-          return (
-            <li key={s.key} className={`stage-${state}`}>
-              <span className="stage-dot" aria-hidden="true">{state === "done" ? <CheckGlyph /> : ""}</span>
-              <span>{s.label}</span>
-            </li>
-          );
-        })}
-      </ol>
-
+      <StageScale status={props.status} curStage={props.curStage} />
       <div className="rail-label rail-label-chat">对话</div>
-      <div className="msg-list">
-        {messages.map((m) => {
-          const info = agentInfo(m.agent);
-          return (
-            <div key={m.id} className={`msg ${m.role}`}>
-              {m.role !== "user" && info && (
-                <div className="msg-head">
-                  <Avatar agentKey={m.agent} size={22} />
-                  <span>{info.name}</span>
-                  <span className="msg-role">{info.role}</span>
-                </div>
-              )}
-              {m.role === "user" && <div className="msg-head mine"><span>我</span></div>}
-              <p>{m.role === "user" ? m.content : humanizeMessage(m.content)}</p>
-            </div>
-          );
-        })}
-        {messages.length === 0 && <p className="rail-hint">还没有对话。在下面说一句话, 就可以开始做应用了。</p>}
-      </div>
-
-      {inClarify && (
-        <div className="clarify-box">
-          <div className="clarify-title">Mike 想先问你一下</div>
-          <input
-            value={answerText}
-            maxLength={500}
-            onChange={(e) => onAnswerTextChange(e.target.value)}
-            placeholder="把你的想法写在这里"
-            aria-label="回答问题"
-          />
-          <div className="row-gap">
-            <button
-              type="button"
-              className={primaryOwner === "clarify" ? "primary" : "btn-secondary on-dark"}
-              disabled={busy}
-              onClick={() => onAnswer(false)}
-            >
-              回答, 继续
-            </button>
-            <button type="button" className="btn-text" disabled={busy} onClick={() => onAnswer(true)}>
-              跳过这一步
-            </button>
-          </div>
-        </div>
+      <MessageHistory messages={props.messages} />
+      {props.inClarify && (
+        <ClarifyBox
+          answerText={props.answerText}
+          onAnswerTextChange={props.onAnswerTextChange}
+          onAnswer={props.onAnswer}
+          busy={props.busy}
+          isPrimary={props.primaryOwner === "clarify"}
+        />
       )}
-
       <MentionComposer
-        textareaRef={textareaRef}
-        requirement={requirement}
-        chosenLead={chosenLead}
-        autoApprove={autoApprove}
-        runActive={runActive}
-        busy={busy}
-        isPrimary={primaryOwner === "composer"}
-        onRequirementChange={onRequirementChange}
-        onChooseLead={onChooseLead}
-        onAutoApproveChange={onAutoApproveChange}
-        onSubmit={onSubmitRequirement}
-        onStop={onStop}
+        textareaRef={props.textareaRef}
+        requirement={props.requirement}
+        chosenLead={props.chosenLead}
+        autoApprove={props.autoApprove}
+        runActive={props.runActive}
+        busy={props.busy}
+        isPrimary={props.primaryOwner === "composer"}
+        onRequirementChange={props.onRequirementChange}
+        onChooseLead={props.onChooseLead}
+        onAutoApproveChange={props.onAutoApproveChange}
+        onSubmit={props.onSubmitRequirement}
+        onStop={props.onStop}
       />
-
       <div className="example-row">
         {EXAMPLES.map((x) => (
           <button
             key={x}
             type="button"
             className="chip on-dark-chip"
-            disabled={busy}
-            onClick={() => onStartExample(x)}
+            disabled={props.busy}
+            onClick={() => props.onStartExample(x)}
           >
             {x}
           </button>
         ))}
       </div>
-
-      <FileUploader files={files} uploading={uploading} onUpload={onUpload} />
-      {error && <div className="error-text" role="alert">{error}</div>}
+      <FileUploader files={props.files} uploading={props.uploading} onUpload={props.onUpload} />
+      {props.error && <div className="error-text" role="alert">{props.error}</div>}
     </aside>
   );
 }

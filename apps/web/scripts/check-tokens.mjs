@@ -144,6 +144,11 @@ function walk(dir) {
     "--ease": ["motion", "easing-standard"],
     "--ease-celebrate": ["motion", "easing-celebrate"],
     "--stagger-step": ["motion", "stagger-step"],
+    "--shadow-card-rest": ["elevation", "card-rest"],
+    "--shadow-tray-recess": ["elevation", "tray-recess"],
+    "--shadow-hero-rest": ["elevation", "hero-rest"],
+    "--shadow-btn-primary": ["elevation", "btn-primary-rest"],
+    "--shadow-btn-press": ["elevation", "btn-primary-press"],
     "--shadow-float": ["elevation", "float"],
     "--raised-ring": ["elevation", "ring"],
   };

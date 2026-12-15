@@ -1,5 +1,5 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import type { MeDTO, ProjectSummaryDTO } from "@atoms/shared";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import type { ArtifactDTO, MeDTO, ProjectSummaryDTO } from "@atoms/shared";
 import { api } from "../lib/api.js";
 import { useWorkspaceActions } from "../lib/useWorkspaceActions.js";
 import { useWorkspaceData } from "../lib/useWorkspaceData.js";
@@ -16,6 +16,13 @@ const TAB_LABELS: Record<SideTab, string> = {
   version: "版本",
   records: "详细记录",
 };
+
+function latestArtifact(
+  artifacts: ArtifactDTO[] | undefined,
+  kind: ArtifactDTO["kind"],
+): ArtifactDTO | undefined {
+  return artifacts?.filter((a) => a.kind === kind).at(-1);
+}
 
 function SideTabBar({ tab, onChange }: { tab: SideTab; onChange: (t: SideTab) => void }) {
   const tabsRef = useRef<HTMLDivElement>(null);
@@ -84,6 +91,158 @@ function resolvePrimaryOwner(
   return "composer";
 }
 
+function useSandboxLogs(projectId: string, active: boolean, status: string | null) {
+  const [logs, setLogs] = useState<string[]>([]);
+  const [refreshingLogs, setRefreshingLogs] = useState(false);
+
+  const fetchLogs = useCallback(() => {
+    setRefreshingLogs(true);
+    void api.sandboxLogs(projectId)
+      .then((r) => setLogs(r.lines))
+      .catch(() => undefined)
+      .finally(() => setRefreshingLogs(false));
+  }, [projectId]);
+
+  useEffect(() => {
+    if (active) fetchLogs();
+  }, [active, status, fetchLogs]);
+
+  return { logs, refreshingLogs, fetchLogs };
+}
+
+function SidePanelContent({
+  projectId,
+  tab,
+  device,
+  onDeviceChange,
+  ws,
+  act,
+  primaryOwner,
+  logs,
+  refreshingLogs,
+  onRefreshLogs,
+  inspectVersionNo,
+  onSelectInspectVersion,
+  onInspectCode,
+}: {
+  projectId: string;
+  tab: SideTab;
+  device: DeviceKind;
+  onDeviceChange: (d: DeviceKind) => void;
+  ws: ReturnType<typeof useWorkspaceData>;
+  act: ReturnType<typeof useWorkspaceActions>;
+  primaryOwner: "clarify" | "approval" | "publish" | "composer";
+  logs: string[];
+  refreshingLogs: boolean;
+  onRefreshLogs: () => void;
+  inspectVersionNo: number | null;
+  onSelectInspectVersion: (no: number) => void;
+  onInspectCode: (no: number) => void;
+}) {
+  if (tab === "preview") {
+    return (
+      <PreviewPane
+        device={device}
+        onDeviceChange={onDeviceChange}
+        previewUrl={ws.detail?.preview.url ?? null}
+        previewStatus={ws.detail?.preview.status}
+        latestVersionNo={ws.detail?.latestVersionNo ?? null}
+        previewNonce={act.previewNonce}
+        restartingPreview={act.restartingPreview}
+        onRestartPreview={act.restartPreview}
+      />
+    );
+  }
+  if (tab === "version") {
+    return (
+      <VersionPublishPane
+        projectId={projectId}
+        detail={ws.detail}
+        celebrate={ws.celebrate}
+        onCelebrateDone={() => ws.setCelebrate(false)}
+        publishBlocked={ws.publishBlocked}
+        publishWarnings={act.publishWarnings}
+        anywayReason={act.anywayReason}
+        anywayNote={act.anywayNote}
+        busy={act.busy}
+        isPublishPrimary={primaryOwner === "publish"}
+        onReasonChange={act.setAnywayReason}
+        onNoteChange={act.setAnywayNote}
+        onPublish={(anyway, ver) => void act.publish(anyway, ver)}
+        onRollback={(no) => void act.rollback(no)}
+        onInspectCode={onInspectCode}
+      />
+    );
+  }
+  return (
+    <DetailedLogPane
+      projectId={projectId}
+      versions={ws.detail?.versions ?? []}
+      latestVersionNo={ws.detail?.latestVersionNo ?? null}
+      inspectVersionNo={inspectVersionNo}
+      onSelectInspectVersion={onSelectInspectVersion}
+      events={ws.events}
+      logs={logs}
+      refreshingLogs={refreshingLogs}
+      onRefreshLogs={onRefreshLogs}
+    />
+  );
+}
+
+function WorkspaceLeftRail({
+  project,
+  platform,
+  ws,
+  act,
+  inClarify,
+  primaryOwner,
+  composerRef,
+  onBack,
+}: {
+  project: ProjectSummaryDTO;
+  platform: MeDTO["platform"];
+  ws: ReturnType<typeof useWorkspaceData>;
+  act: ReturnType<typeof useWorkspaceActions>;
+  inClarify: boolean;
+  primaryOwner: "clarify" | "approval" | "publish" | "composer";
+  composerRef: React.RefObject<HTMLTextAreaElement>;
+  onBack: () => void;
+}) {
+  return (
+    <AgentRail
+      project={project}
+      platform={platform}
+      status={ws.status}
+      curStage={ws.curStage}
+      leadKey={ws.activeRun?.leadAgent ?? null}
+      events={ws.events}
+      messages={ws.messages}
+      inClarify={inClarify}
+      answerText={act.answerText}
+      onAnswerTextChange={act.setAnswerText}
+      onAnswer={(skip) => void act.answer(skip)}
+      textareaRef={composerRef}
+      requirement={act.requirement}
+      chosenLead={act.chosenLead}
+      autoApprove={act.autoApprove}
+      runActive={ws.runActive}
+      busy={act.busy}
+      uploading={act.uploading}
+      primaryOwner={primaryOwner}
+      files={ws.files}
+      error={ws.error}
+      onBack={onBack}
+      onRequirementChange={act.setRequirement}
+      onChooseLead={act.setChosenLead}
+      onAutoApproveChange={act.setAutoApprove}
+      onSubmitRequirement={() => void act.submitRequirement()}
+      onStartExample={(text) => void act.startRun(text)}
+      onStop={() => void act.stop()}
+      onUpload={(file) => void act.upload(file)}
+    />
+  );
+}
+
 export function WorkspacePage({
   project,
   platform,
@@ -96,25 +255,11 @@ export function WorkspacePage({
   const ws = useWorkspaceData(project.id);
   const pendingApproval = ws.runDetail?.approvals.find((a) => a.decision === null) ?? null;
   const act = useWorkspaceActions(project.id, ws, pendingApproval);
-
   const [tab, setTab] = useState<SideTab>("preview");
   const [device, setDevice] = useState<DeviceKind>("desktop");
-  const [logs, setLogs] = useState<string[]>([]);
-  const [refreshingLogs, setRefreshingLogs] = useState(false);
+  const [inspectVersionNo, setInspectVersionNo] = useState<number | null>(null);
   const composerRef = useRef<HTMLTextAreaElement>(null);
-
-  const fetchLogs = () => {
-    setRefreshingLogs(true);
-    void api.sandboxLogs(project.id)
-      .then((r) => setLogs(r.lines))
-      .catch(() => undefined)
-      .finally(() => setRefreshingLogs(false));
-  };
-
-  useEffect(() => {
-    if (tab === "records") fetchLogs();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tab, project.id, ws.status]);
+  const { logs, refreshingLogs, fetchLogs } = useSandboxLogs(project.id, tab === "records", ws.status);
 
   const inClarify = !!(ws.activeRun && ws.status === "answering"
     && ws.messages.some((m) => m.content.startsWith("澄清一下")));
@@ -126,41 +271,20 @@ export function WorkspacePage({
     !!pendingApproval,
     tab === "version" && !ws.runActive && hasNewerVersion,
   );
+  const artifacts = ws.runDetail?.artifacts;
 
   return (
     <div className="workspace">
-      <AgentRail
+      <WorkspaceLeftRail
         project={project}
         platform={platform}
-        status={ws.status}
-        curStage={ws.curStage}
-        leadKey={ws.activeRun?.leadAgent ?? null}
-        events={ws.events}
-        messages={ws.messages}
+        ws={ws}
+        act={act}
         inClarify={inClarify}
-        answerText={act.answerText}
-        onAnswerTextChange={act.setAnswerText}
-        onAnswer={(skip) => void act.answer(skip)}
-        textareaRef={composerRef}
-        requirement={act.requirement}
-        chosenLead={act.chosenLead}
-        autoApprove={act.autoApprove}
-        runActive={ws.runActive}
-        busy={act.busy}
-        uploading={act.uploading}
         primaryOwner={primaryOwner}
-        files={ws.files}
-        error={ws.error}
+        composerRef={composerRef}
         onBack={onBack}
-        onRequirementChange={act.setRequirement}
-        onChooseLead={act.setChosenLead}
-        onAutoApproveChange={act.setAutoApprove}
-        onSubmitRequirement={() => void act.submitRequirement()}
-        onStartExample={(text) => void act.startRun(text)}
-        onStop={() => void act.stop()}
-        onUpload={(file) => void act.upload(file)}
       />
-
       <TimelinePane
         detail={ws.detail}
         error={ws.error}
@@ -169,60 +293,37 @@ export function WorkspacePage({
         leadKey={ws.activeRun?.leadAgent ?? null}
         demoMode={platform.demoMode}
         pendingApproval={pendingApproval}
-        prdArtifact={ws.runDetail?.artifacts.find((a) => a.kind === "prd")}
-        specArtifact={ws.runDetail?.artifacts.find((a) => a.kind === "spec")}
-        qaArtifact={ws.runDetail?.artifacts.find((a) => a.kind === "qa_report")}
+        prdArtifact={latestArtifact(artifacts, "prd")}
+        specArtifact={latestArtifact(artifacts, "spec")}
+        qaArtifact={latestArtifact(artifacts, "qa_report")}
         events={ws.events}
         timeline={ws.timeline}
         batchDelays={ws.batchDelays}
         busy={act.busy}
         isApprovalPrimary={primaryOwner === "approval"}
         onDecide={(d, target, fb) => void act.decide(d, target, fb)}
+        onRevise={(target, fb) => void act.reviseWithFeedback(target, fb)}
         onRetryLoad={() => void ws.refresh()}
         onBack={onBack}
         onFocusComposer={() => composerRef.current?.focus()}
       />
-
       <aside className="ws-side" aria-label="预览和版本">
         <SideTabBar tab={tab} onChange={setTab} />
-        {tab === "preview" && (
-          <PreviewPane
-            device={device}
-            onDeviceChange={setDevice}
-            previewUrl={ws.detail?.preview.url ?? null}
-            previewStatus={ws.detail?.preview.status}
-            latestVersionNo={ws.detail?.latestVersionNo ?? null}
-            previewNonce={act.previewNonce}
-            restartingPreview={act.restartingPreview}
-            onRestartPreview={act.restartPreview}
-          />
-        )}
-        {tab === "version" && (
-          <VersionPublishPane
-            projectId={project.id}
-            detail={ws.detail}
-            celebrate={ws.celebrate}
-            onCelebrateDone={() => ws.setCelebrate(false)}
-            publishBlocked={ws.publishBlocked}
-            publishWarnings={act.publishWarnings}
-            anywayReason={act.anywayReason}
-            anywayNote={act.anywayNote}
-            busy={act.busy}
-            isPublishPrimary={primaryOwner === "publish"}
-            onReasonChange={act.setAnywayReason}
-            onNoteChange={act.setAnywayNote}
-            onPublish={(anyway, ver) => void act.publish(anyway, ver)}
-            onRollback={(no) => void act.rollback(no)}
-          />
-        )}
-        {tab === "records" && (
-          <DetailedLogPane
-            events={ws.events}
-            logs={logs}
-            refreshingLogs={refreshingLogs}
-            onRefreshLogs={fetchLogs}
-          />
-        )}
+        <SidePanelContent
+          projectId={project.id}
+          tab={tab}
+          device={device}
+          onDeviceChange={setDevice}
+          ws={ws}
+          act={act}
+          primaryOwner={primaryOwner}
+          logs={logs}
+          refreshingLogs={refreshingLogs}
+          onRefreshLogs={fetchLogs}
+          inspectVersionNo={inspectVersionNo}
+          onSelectInspectVersion={setInspectVersionNo}
+          onInspectCode={(no) => { setInspectVersionNo(no); setTab("records"); }}
+        />
       </aside>
     </div>
   );

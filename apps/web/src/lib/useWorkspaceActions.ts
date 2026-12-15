@@ -4,16 +4,13 @@ import { api, ApiClientError } from "./api.js";
 import type { useWorkspaceData } from "./useWorkspaceData.js";
 
 type WsData = ReturnType<typeof useWorkspaceData>;
+type GuardedRunner = (fallback: string, fn: () => Promise<void>) => Promise<void>;
 
 function errMsg(err: unknown, fallback: string): string {
   return err instanceof ApiClientError ? err.message : fallback;
 }
 
-function usePublishAction(
-  projectId: string,
-  ws: WsData,
-  runGuarded: (fallback: string, fn: () => Promise<void>) => Promise<void>,
-) {
+function usePublishAction(projectId: string, ws: WsData, runGuarded: GuardedRunner) {
   const [publishWarnings, setPublishWarnings] = useState<ScanFindingDTO[] | null>(null);
   const [anywayReason, setAnywayReason] = useState<PublishAnywayReason | null>(null);
   const [anywayNote, setAnywayNote] = useState("");
@@ -42,37 +39,16 @@ function usePublishAction(
   return { publishWarnings, anywayReason, setAnywayReason, anywayNote, setAnywayNote, publish };
 }
 
-/** 工作区命令操作集合: 发起生成、审批、澄清、停止、回滚、发布、上传、重启预览 */
-export function useWorkspaceActions(
+function useRunLauncher(
   projectId: string,
   ws: WsData,
-  pendingApproval: ApprovalDTO | null,
+  busy: boolean,
+  setBusy: (b: boolean) => void,
 ) {
   const [requirement, setRequirement] = useState("");
   const [chosenLead, setChosenLead] = useState<string | null>(null);
   const [autoApprove, setAutoApprove] = useState(false);
-  const [answerText, setAnswerText] = useState("");
-  const [previewNonce, setPreviewNonce] = useState(0);
-  const [restartingPreview, setRestartingPreview] = useState(false);
-  const [uploading, setUploading] = useState(false);
-  const [busy, setBusy] = useState(false);
-
-  const chainApproveRef = useRef<{ runId: string; armed: boolean }>({ runId: "", armed: false });
   const runIntentRef = useRef<{ key: string; clientId: string } | null>(null);
-
-  async function runGuarded(fallback: string, fn: () => Promise<void>) {
-    setBusy(true);
-    try {
-      await fn();
-      await ws.refresh();
-    } catch (err) {
-      ws.setError(errMsg(err, fallback));
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  const pub = usePublishAction(projectId, ws, runGuarded);
 
   async function startRun(text: string, lead?: string): Promise<boolean> {
     if (busy) return false;
@@ -104,15 +80,62 @@ export function useWorkspaceActions(
     }
   }
 
+  return {
+    requirement, setRequirement, chosenLead, setChosenLead,
+    autoApprove, setAutoApprove, startRun, submitRequirement,
+  };
+}
+
+function buildRevisedRequirement(baseRequirement: string | null, feedback: string): string {
+  const base = (baseRequirement ?? "").trim();
+  return base ? `${base}\n修改要求：${feedback}` : feedback;
+}
+
+function useApprovalActions(
+  ctx: {
+    projectId: string;
+    ws: WsData;
+    pendingApproval: ApprovalDTO | null;
+    chosenLead: string | null;
+    autoApprove: boolean;
+    busy: boolean;
+    setBusy: (b: boolean) => void;
+    runGuarded: GuardedRunner;
+  },
+) {
+  const { projectId, ws, pendingApproval, chosenLead, autoApprove, busy, setBusy, runGuarded } = ctx;
+  const chainApproveRef = useRef<{ runId: string; armed: boolean }>({ runId: "", armed: false });
+
   async function decide(decision: "approve" | "reject", target?: "prd" | "spec", feedback?: string) {
     if (!pendingApproval || !ws.activeRun) return;
     const wasPrdGate = pendingApproval.kind === "prd";
     const runId = ws.activeRun.id;
     await runGuarded("没有提交成功, 请再试一次", async () => {
       await api.decide(projectId, runId, pendingApproval.id, decision, target, feedback);
-      if (decision === "approve" && wasPrdGate) chainApproveRef.current = { runId, armed: true };
-      if (decision === "reject") chainApproveRef.current.armed = false;
+      chainApproveRef.current = decision === "approve" && wasPrdGate
+        ? { runId, armed: true }
+        : { runId: "", armed: false };
     });
+  }
+
+  async function reviseWithFeedback(target: "prd" | "spec" | undefined, feedback: string) {
+    const trimmed = feedback.trim();
+    if (!pendingApproval || !ws.activeRun || !trimmed || busy) return;
+    const nextReq = buildRevisedRequirement(ws.activeRun.requirement, trimmed);
+    const lead = chosenLead ?? ws.activeRun.leadAgent;
+    setBusy(true);
+    ws.setError(null);
+    chainApproveRef.current.armed = false;
+    try {
+      await api.decide(projectId, ws.activeRun.id, pendingApproval.id, "reject", target, trimmed);
+      const { run } = await api.createRun(projectId, nextReq, autoApprove, lead);
+      ws.runIdRef.current = run.id;
+    } catch (err) {
+      ws.setError(errMsg(err, "按修改意见重拟失败, 请再试一次"));
+    } finally {
+      await ws.refresh();
+      setBusy(false);
+    }
   }
 
   useEffect(() => {
@@ -123,6 +146,15 @@ export function useWorkspaceActions(
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pendingApproval?.id]);
+
+  return { decide, reviseWithFeedback };
+}
+
+function useAuxiliaryActions(projectId: string, ws: WsData, runGuarded: GuardedRunner) {
+  const [answerText, setAnswerText] = useState("");
+  const [previewNonce, setPreviewNonce] = useState(0);
+  const [restartingPreview, setRestartingPreview] = useState(false);
+  const [uploading, setUploading] = useState(false);
 
   async function answer(skip: boolean) {
     if (!ws.activeRun) return;
@@ -170,10 +202,40 @@ export function useWorkspaceActions(
   }
 
   return {
-    requirement, setRequirement, chosenLead, setChosenLead,
-    autoApprove, setAutoApprove, answerText, setAnswerText,
-    ...pub,
-    previewNonce, restartingPreview, uploading, busy,
-    startRun, submitRequirement, decide, answer, stop, rollback, upload, restartPreview,
+    answerText, setAnswerText, previewNonce, restartingPreview, uploading,
+    answer, stop, rollback, upload, restartPreview,
   };
+}
+
+/** 工作区命令操作集合: 发起生成、审批、按意见重拟、澄清、停止、回滚、发布、上传、重启预览 */
+export function useWorkspaceActions(
+  projectId: string,
+  ws: WsData,
+  pendingApproval: ApprovalDTO | null,
+) {
+  const [busy, setBusy] = useState(false);
+
+  async function runGuarded(fallback: string, fn: () => Promise<void>) {
+    setBusy(true);
+    try {
+      await fn();
+      await ws.refresh();
+    } catch (err) {
+      ws.setError(errMsg(err, fallback));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const launcher = useRunLauncher(projectId, ws, busy, setBusy);
+  const approval = useApprovalActions({
+    projectId, ws, pendingApproval,
+    chosenLead: launcher.chosenLead,
+    autoApprove: launcher.autoApprove,
+    busy, setBusy, runGuarded,
+  });
+  const pub = usePublishAction(projectId, ws, runGuarded);
+  const aux = useAuxiliaryActions(projectId, ws, runGuarded);
+
+  return { ...launcher, ...approval, ...pub, ...aux, busy };
 }

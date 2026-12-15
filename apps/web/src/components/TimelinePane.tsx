@@ -247,6 +247,7 @@ export function TimelinePane({
   busy,
   isApprovalPrimary,
   onDecide,
+  onRevise,
   onRetryLoad,
   onBack,
   onFocusComposer,
@@ -267,6 +268,7 @@ export function TimelinePane({
   busy: boolean;
   isApprovalPrimary: boolean;
   onDecide: (decision: "approve" | "reject", target?: "prd" | "spec", feedback?: string) => void;
+  onRevise: (target: "prd" | "spec" | undefined, feedback: string) => void;
   onRetryLoad: () => void;
   onBack: () => void;
   onFocusComposer: () => void;
@@ -329,6 +331,7 @@ export function TimelinePane({
           busy={busy}
           isPrimary={isApprovalPrimary}
           onDecide={onDecide}
+          onRevise={onRevise}
         />
       ) : (
         <ArchivedPlanCard prdArtifact={prdArtifact} specArtifact={specArtifact} prd={prd} spec={spec} />
