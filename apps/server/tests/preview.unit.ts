@@ -425,14 +425,32 @@ async function lifecycleChecks(): Promise<void> {
 }
 await lifecycleChecks();
 
+async function checkStaticMediaRange(app: Hono, total: number): Promise<void> {
+  const full = await app.request("/media/demo.mp4");
+  check("mp4 完整响应 200 且声明 video/mp4 与 accept-ranges: bytes",
+    full.status === 200 && full.headers.get("content-type") === "video/mp4"
+    && full.headers.get("accept-ranges") === "bytes");
+  const partial = await app.request("/media/demo.mp4", { headers: { range: "bytes=0-9" } });
+  const slice = await partial.text();
+  check("Range 字节分段 206 返回准确切片与 Content-Range",
+    partial.status === 206 && partial.headers.get("content-range") === `bytes 0-9/${total}`
+    && slice === "0123456789" && slice.length === 10, `${partial.status} ${slice}`);
+  const oob = await app.request("/media/demo.mp4", { headers: { range: "bytes=9999-10000" } });
+  check("越界 Range 返回 416 与字节总数",
+    oob.status === 416 && oob.headers.get("content-range") === `bytes */${total}`, String(oob.status));
+}
+
 // ---------- 6. 单端口界面托管 ----------
 async function staticChecks(): Promise<void> {
   const root = await mkdtemp(path.join(os.tmpdir(), "atoms-static-"));
   const dist = path.join(root, "dist");
   try {
     await mkdir(path.join(dist, "assets"), { recursive: true });
+    await mkdir(path.join(dist, "media"), { recursive: true });
+    const mp4Body = Buffer.from("0123456789abcdefghij");
     await writeFile(path.join(dist, "index.html"), "<!doctype html><title>界面入口</title>");
     await writeFile(path.join(dist, "assets", "app-abc123.js"), "console.log(1)");
+    await writeFile(path.join(dist, "media", "demo.mp4"), mp4Body);
     await writeFile(path.join(root, "secret.txt"), "outside-dist");
     const app = new Hono();
     app.get("/api/ping", (c) => c.json({ ok: true }));
@@ -451,6 +469,7 @@ async function staticChecks(): Promise<void> {
       && (asset.headers.get("cache-control") ?? "").includes("immutable"));
     const head = await app.request("/assets/app-abc123.js", { method: "HEAD" });
     check("HEAD 不带响应体", head.status === 200 && (await head.text()) === "");
+    await checkStaticMediaRange(app, mp4Body.length);
     check("不存在的资源文件 404, 不拿入口页顶替", (await app.request("/assets/missing.js")).status === 404);
     check("平台接口不被界面兜底截走", ((await (await app.request("/api/ping")).json()) as { ok: boolean }).ok === true);
     check("未命中的接口路径仍是接口形态 404", (await app.request("/api/nope")).status === 404

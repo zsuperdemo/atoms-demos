@@ -6,7 +6,32 @@
 输入一句话需求，五个智能体（Mike 路由 / Emma 产品 / Bob 架构 / Alex 编码 / QA 独立判定）协作生成一个可运行的全栈应用（React + Hono + PostgreSQL），在工作区内实时预览、真实交互，数据持久化保存，支持对话迭代、版本回滚、任意版本源码检视与导出、以及发布前五类四级安全扫描治理。
 
 - **文档导航**：[BRIEF.md](./BRIEF.md)（简要说明与五维对照）｜[docs/SUBMISSION.md](./docs/SUBMISSION.md)（提交对账与全量测试清单）｜[docs/STATUS.md](./docs/STATUS.md)（全轮次实测状态账）｜[docs/HIGHLIGHTS.md](./docs/HIGHLIGHTS.md)（亮点、竞品对比与实测难点）｜[docs/state-machine.md](./docs/state-machine.md)（16 态状态机转移表）
-- **可选演示视频**：`docs/submission-video/atoms-demo-intro.mp4`（2 分 58 秒；旁白稿与数字出处见同目录 `README.md`）。
+
+## 产品演示视频（2 分 58 秒）
+
+<video
+  controls
+  playsinline
+  preload="metadata"
+  width="100%"
+  poster="docs/submission-video/atoms-demo-poster.png"
+  src="docs/submission-video/atoms-demo-intro.mp4"
+>
+  <source src="docs/submission-video/atoms-demo-intro.mp4" type="video/mp4" />
+  <a href="http://106.55.197.201/video.html" title="点击在线播放 Atoms-Demo 产品介绍视频（2 分 58 秒，1080p 有声中字）">
+    <img
+      src="docs/submission-video/atoms-demo-poster.png"
+      alt="点击播放 Atoms-Demo 产品介绍视频（2 分 58 秒，1080p H.264 + AAC + 中文字幕）"
+      width="100%"
+    />
+  </a>
+</video>
+
+- **在线流式播放（支持进度拖拽与 7 段章节跳转）**：`http://106.55.197.201/video.html`
+- **仓库高清原片**：[docs/submission-video/atoms-demo-intro.mp4](./docs/submission-video/atoms-demo-intro.mp4)（1920×1080，H.264 + AAC + 内嵌中文字幕，8.7 MiB，`faststart`）
+- **分镜与旁白全文**：[docs/submission-video/README.md](./docs/submission-video/README.md)
+
+> 说明：IDE / 本地 Markdown 预览器直接内嵌播放 `<video>`；GitHub 网页端自动展示上方可点击封面卡，一键跳转在线流式播放。
 
 ## 架构
 
@@ -131,7 +156,7 @@ cd apps/server && node --import tsx tests/<套件>.ts   # 单跑指定套件
 ### 最新实测结果总览（2026-12-15，macOS）
 
 - **公网云端 Docker Compose 实时 Chrome 端到端冒烟（`http://106.55.197.201`，`postgres:16` + `atoms-demo-app`，`claude-opus-5-5`）**：**24/24 ALL GREEN（160.1s）— `PROD LIVE SMOKE ALL GREEN`**（`/healthz` & `/readyz` `200 {"status":"ready","db":true}`、公网首页与工作区真实引擎标识 `当前引擎：claude-opus-5-5`、自定义团队周报需求公网 SSE 流式字数递增、Emma 计划卡确认、Bob+Alex+QA `succeeded` `总耗时 2 分 32 秒 完成 9 步`、公网预览 iframe 填表 `POST 201` 写入远程 `postgres:16` 并刷新持久化、`SourceInspector` 5/5 文件加载、发布直开 `http://106.55.197.201/p/16bce705-4b3eb99bf0e9b937/` `200 OK`、顶栏实时金额 `¥3.67 / 限额 ¥10.00`、**0 console / 0 page / 0 HTTP 401/403/5xx 报错**；存档：`docs/full-audit-20261215/prod-smoke-106-20261215.log`）。
-- **全量非付费回归（`pnpm test:all`）**：**27/27 门与套件 PASS，827 项检查，耗时 8m2s — `TEST:ALL ALL GREEN`**（存档：`docs/full-audit-20261215/testall-macos-v3-20261215.log`）。
+- **全量非付费回归（`pnpm test:all`）**：**27/27 门与套件 PASS，830 项检查（含 HTTP 206 字节范围流式单测），耗时 8m2s — `TEST:ALL ALL GREEN`**（存档：`docs/full-audit-20261215/testall-macos-v3-20261215.log`）。
 - **真实付费后端 E2E（`pnpm test:fastcode`，`claude-opus-5-5`）**：**2/2 ALL GREEN — `FASTCODE E2E ALL GREEN`**（`待办清单` 183.4s / `succeeded` / QA 3/3 `pass` / `calls=3` / `promptTokens=11312` / `completionTokens=22371` / `cachedTokens=5138` / `¥4.31`；`记账本` 135.3s / `succeeded` / QA 3/3 `pass` / `calls=3` / `promptTokens=11925` / `completionTokens=16596` / `cachedTokens=5790` / `¥3.32`；两例预览 `POST 201` + `GET 200` + 沙箱重启持久化全过；存档：`docs/full-audit-20261215/fastcode-paid-smoke-20261215.log`）。
 - **真实付费 Chrome 全界面点击冒烟（`pnpm test:fastcode:ui`，`claude-opus-5-5`）**：**38/38 ALL GREEN（184.5s）— `UI FASTCODE SMOKE ALL GREEN`**（引擎标识 `当前引擎：claude-opus-5-5`、自定义 CRM 需求、Emma 真实计划卡确认、真实 SSE 流式字数递增、上滚暂停与「回到最新」、Bob+Alex+QA 完成 `总耗时 2 分 49 秒 完成 9 步`、预览 iframe 内真实点击新增×2/编辑/删除与刷新持久化、`SourceInspector` 5/5 文件检视与复制、ZIP 下载 `200`/`PK`、发布应用与直开 `200 OK`、顶栏实时金额 `¥4.03 / 限额 ¥10.00`、**0 console / 0 page / 0 401/5xx 报错**；存档同上）。
 - **架构与界面质量门**：
@@ -146,7 +171,7 @@ cd apps/server && node --import tsx tests/<套件>.ts   # 单跑指定套件
 | `qa.synth` / `scan.unit` | 6 / 33 | QA 三态合成与弃权传播；五类四级安全扫描、编码复扫与模板 SAST 门 |
 | `page.render` / `codegen.snapshot` | 22 / 11 | 16 领域 + CSV 语义合成与 KPI/搜索/CSV 工作台渲染；Codegen 字节级确定性 |
 | `provider.contract` | 34 | 供应商契约、按角色分模型、`claude-opus-5.5` 别名归一化、`max_tokens` 与 `finish_reason="length"` 截断守卫 |
-| `pool.unit` / `preview.unit` / `sandbox.pool` | 2 / 85 / 29 | 连接池故障自愈；反代访问键/桥接/CSP 隔离/按需唤醒；沙箱常驻池零串扰与端口让位 |
+| `pool.unit` / `preview.unit` / `sandbox.pool` | 2 / 88 / 29 | 连接池故障自愈；反代访问键/桥接/CSP 隔离/按需唤醒/HTTP 206 媒体流；沙箱常驻池零串扰与端口让位 |
 | `integration` / `runner.gaps` | 20 / 39 | 迁移、会话、CSRF、幂等、SSE 续传、上传白名单；记账、修复回路与状态机边界 |
 | `e2e` / `e2e-p2` / `e2e-p3` | 132 / 81 / 14 | 五样例全链与持久化；迭代/破坏性门/回滚/ZIP/发布治理；`@` 指定主导 |
 | `preview.browser` | 15 | 真实 Chrome：发布直开、不透明源、越权拦截、强杀重启就地恢复 |

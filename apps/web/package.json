@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "node scripts/check-tokens.mjs && tsc -p tsconfig.json && vite build",
+    "build": "node scripts/check-tokens.mjs && tsc -p tsconfig.json && vite build && node scripts/copy-media.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "preview": "vite preview --port 4173",
     "check:tokens": "node scripts/check-tokens.mjs"

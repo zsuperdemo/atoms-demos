@@ -1,0 +1,358 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Atoms-Demo 产品演示视频（2 分 58 秒）</title>
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <style>
+      :root {
+        --bg: #141918;
+        --paper: #F6F2EA;
+        --paper-soft: #C7C3BA;
+        --teal: #13524E;
+        --teal-dim: #193634;
+        --teal-hover: #1A4845;
+        --amber: #E6891D;
+        --muted: #586360;
+        --surface: #1B2220;
+        --stage-bg: #0D1110;
+        --hairline: #2B3432;
+        --hairline-accent: #8F5B1E;
+        --link-line: #49524F;
+        --elevation-stage: 0 22px 54px color-mix(in srgb, #000000 45%, transparent);
+        --halo-mark: 0 0 0 4px color-mix(in srgb, #13524E 72%, transparent);
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      html,
+      body {
+        margin: 0;
+        min-height: 100%;
+        background: var(--bg);
+        color: var(--paper);
+        font-family: "IBM Plex Sans", "Noto Sans SC", "PingFang SC", system-ui, -apple-system, sans-serif;
+        -webkit-font-smoothing: antialiased;
+      }
+
+      .page {
+        max-width: 1120px;
+        margin: 0 auto;
+        padding: 28px 20px 48px;
+        display: flex;
+        flex-direction: column;
+        gap: 20px;
+      }
+
+      .topbar {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 16px;
+        flex-wrap: wrap;
+      }
+
+      .brand {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+      }
+
+      .brand-mark {
+        width: 12px;
+        height: 12px;
+        border-radius: 9999px;
+        background: var(--amber);
+        box-shadow: var(--halo-mark);
+        flex-shrink: 0;
+      }
+
+      .brand-title {
+        margin: 0;
+        font-size: 1.15rem;
+        font-weight: 650;
+        letter-spacing: 0.01em;
+        color: var(--paper);
+      }
+
+      .brand-sub {
+        margin: 2px 0 0;
+        font-size: 0.85rem;
+        color: var(--paper-soft);
+      }
+
+      .cta {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 8px;
+        min-height: 42px;
+        padding: 0 18px;
+        border-radius: 12px;
+        background: var(--amber);
+        color: var(--bg);
+        font-weight: 650;
+        font-size: 0.92rem;
+        text-decoration: none;
+        transition: transform 120ms cubic-bezier(0.2, 0, 0, 1), filter 120ms ease;
+      }
+
+      .cta:hover {
+        filter: brightness(1.06);
+        transform: translateY(-1px);
+      }
+
+      .cta:active {
+        transform: translateY(0);
+      }
+
+      .cta:focus-visible {
+        outline: 2px solid var(--paper);
+        outline-offset: 2px;
+      }
+
+      .stage {
+        background: var(--stage-bg);
+        border: 1px solid var(--hairline);
+        border-radius: 18px;
+        overflow: hidden;
+        box-shadow: var(--elevation-stage);
+      }
+
+      video {
+        display: block;
+        width: 100%;
+        aspect-ratio: 16 / 9;
+        background: var(--stage-bg);
+      }
+
+      .panel {
+        background: var(--surface);
+        border: 1px solid var(--hairline);
+        border-radius: 16px;
+        padding: 18px 20px;
+        display: flex;
+        flex-direction: column;
+        gap: 14px;
+      }
+
+      .panel-head {
+        display: flex;
+        align-items: baseline;
+        justify-content: space-between;
+        gap: 12px;
+        flex-wrap: wrap;
+      }
+
+      .panel-title {
+        margin: 0;
+        font-size: 0.95rem;
+        font-weight: 650;
+        color: var(--paper);
+      }
+
+      .panel-meta {
+        font-size: 0.82rem;
+        color: var(--paper-soft);
+      }
+
+      .chapters {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 10px;
+      }
+
+      .chapter-btn {
+        appearance: none;
+        border: 1px solid var(--hairline);
+        background: var(--teal-dim);
+        color: var(--paper);
+        min-height: 40px;
+        padding: 8px 14px;
+        border-radius: 9999px;
+        font: inherit;
+        font-size: 0.86rem;
+        line-height: 1.25;
+        cursor: pointer;
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease;
+      }
+
+      .chapter-btn:hover {
+        background: var(--teal-hover);
+        border-color: var(--hairline-accent);
+      }
+
+      .chapter-btn:focus-visible {
+        outline: 2px solid var(--amber);
+        outline-offset: 2px;
+      }
+
+      .chapter-btn[aria-current="true"] {
+        background: var(--teal);
+        border-color: var(--amber);
+        color: var(--paper);
+      }
+
+      .chapter-time {
+        font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+        font-size: 0.8rem;
+        color: var(--amber);
+        font-weight: 600;
+      }
+
+      .foot {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        flex-wrap: wrap;
+        font-size: 0.82rem;
+        color: var(--muted);
+        padding-top: 2px;
+      }
+
+      .foot a {
+        color: var(--paper-soft);
+        text-decoration: none;
+        border-bottom: 1px solid var(--link-line);
+      }
+
+      .foot a:hover {
+        color: var(--amber);
+        border-bottom-color: var(--amber);
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        *,
+        *::before,
+        *::after {
+          transition: none !important;
+          animation: none !important;
+        }
+      }
+
+      @media (max-width: 640px) {
+        .page {
+          padding: 18px 14px 36px;
+        }
+        .panel {
+          padding: 14px;
+        }
+        .chapter-btn {
+          width: 100%;
+          justify-content: flex-start;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main class="page">
+      <header class="topbar">
+        <div class="brand">
+          <span class="brand-mark" aria-hidden="true"></span>
+          <div>
+            <h1 class="brand-title">Atoms-Demo 产品演示视频</h1>
+            <p class="brand-sub">2 分 58 秒 · 1080p H.264 + AAC + 内嵌中文字幕 · 支持 HTTP 206 进度拖拽</p>
+          </div>
+        </div>
+        <a class="cta" href="/">
+          <span>打开 Atoms-Demo 在线工作台</span>
+          <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none">
+            <path d="M3.5 8H12.5M9 4.5L12.5 8L9 11.5" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" />
+          </svg>
+        </a>
+      </header>
+
+      <section class="stage" aria-label="视频播放器">
+        <video
+          id="player"
+          controls
+          autoplay
+          playsinline
+          preload="metadata"
+          poster="/media/atoms-demo-poster.png"
+          src="/media/atoms-demo-intro.mp4"
+        ></video>
+      </section>
+
+      <section class="panel" aria-label="章节跳转">
+        <div class="panel-head">
+          <h2 class="panel-title">章节直达</h2>
+          <span class="panel-meta">点击任意章节立即跳转播放 · 键盘空格暂停 / 左右方向键 ±5 秒</span>
+        </div>
+        <div class="chapters" id="chapters">
+          <button type="button" class="chapter-btn" data-time="0" aria-current="true"><span class="chapter-time">0:00</span><span>标题卡</span></button>
+          <button type="button" class="chapter-btn" data-time="4"><span class="chapter-time">0:04</span><span>一句话生成完整应用</span></button>
+          <button type="button" class="chapter-btn" data-time="28"><span class="chapter-time">0:28</span><span>两份摘要同屏确认</span></button>
+          <button type="button" class="chapter-btn" data-time="54"><span class="chapter-time">0:54</span><span>四位智能体接力搭建</span></button>
+          <button type="button" class="chapter-btn" data-time="84"><span class="chapter-time">1:24</span><span>真实交互与持久化</span></button>
+          <button type="button" class="chapter-btn" data-time="110"><span class="chapter-time">1:50</span><span>版本历史与回滚</span></button>
+          <button type="button" class="chapter-btn" data-time="130"><span class="chapter-time">2:10</span><span>五类四级发布安全门</span></button>
+          <button type="button" class="chapter-btn" data-time="154"><span class="chapter-time">2:34</span><span>放行治理与待复扫清单</span></button>
+        </div>
+      </section>
+
+      <footer class="foot">
+        <span>Atoms-Demo · 输入一句话，五个智能体协作生成可运行全栈应用</span>
+        <span>
+          <a href="/media/atoms-demo-intro.mp4" download="atoms-demo-intro.mp4">下载 1080p 原片（8.7 MiB）</a>
+          &nbsp;·&nbsp;
+          <a href="/">进入在线工作台</a>
+        </span>
+      </footer>
+    </main>
+
+    <script>
+      (function () {
+        var player = document.getElementById("player");
+        var buttons = Array.prototype.slice.call(document.querySelectorAll(".chapter-btn"));
+        var points = buttons.map(function (btn) {
+          return { btn: btn, time: Number(btn.getAttribute("data-time") || "0") };
+        });
+
+        function markActive(sec) {
+          var activeIdx = 0;
+          for (var i = 0; i < points.length; i++) {
+            if (sec + 0.25 >= points[i].time) activeIdx = i;
+          }
+          for (var j = 0; j < points.length; j++) {
+            if (j === activeIdx) points[j].btn.setAttribute("aria-current", "true");
+            else points[j].btn.removeAttribute("aria-current");
+          }
+        }
+
+        points.forEach(function (item) {
+          item.btn.addEventListener("click", function () {
+            player.currentTime = item.time;
+            markActive(item.time);
+            var p = player.play();
+            if (p && typeof p.catch === "function") p.catch(function () {});
+          });
+        });
+
+        player.addEventListener("timeupdate", function () {
+          markActive(player.currentTime || 0);
+        });
+
+        document.addEventListener("keydown", function (ev) {
+          if (ev.target && (ev.target.tagName === "BUTTON" || ev.target.tagName === "A")) return;
+          if (ev.code === "Space") {
+            ev.preventDefault();
+            if (player.paused) player.play().catch(function () {});
+            else player.pause();
+          } else if (ev.code === "ArrowRight") {
+            player.currentTime = Math.min(player.duration || 178, (player.currentTime || 0) + 5);
+          } else if (ev.code === "ArrowLeft") {
+            player.currentTime = Math.max(0, (player.currentTime || 0) - 5);
+          }
+        });
+      })();
+    </script>
+  </body>
+</html>

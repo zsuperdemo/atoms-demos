@@ -22,6 +22,7 @@ COPY packages/shared packages/shared
 COPY apps/server apps/server
 COPY apps/web apps/web
 COPY template template
+COPY docs/submission-video/atoms-demo-intro.mp4 docs/submission-video/atoms-demo-poster.png docs/submission-video/
 RUN pnpm --filter @atoms/shared run build && pnpm --filter @atoms/web run build
 
 ENV HOST=0.0.0.0 \

@@ -4,7 +4,11 @@ node_modules
 **/dist
 .env
 .pgdata
-docs
+docs/*
+!docs/submission-video
+docs/submission-video/*
+!docs/submission-video/atoms-demo-intro.mp4
+!docs/submission-video/atoms-demo-poster.png
 *.log
 .atoms-local
 ._*
