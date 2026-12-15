@@ -57,7 +57,6 @@ export interface StageContext {
     model: string; promptTokens: number | null; completionTokens: number | null; cachedTokens?: number | null;
   }): void;
   progressSink(run: RunDTO, stepKey: string, agent: DraftAgentRole): DraftProgress;
-  platformInternalUrl(): string;
   checkStop(runId: string): void;
   failRun(runId: string, e: unknown): Promise<void>;
   /** 用量落账冲刷 (run 终局前调用, 与 failRun/收尾同口径)。 */

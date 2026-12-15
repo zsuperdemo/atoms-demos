@@ -5,21 +5,19 @@
  * 预览 POST-GET 交互 / 沙箱重启后数据仍在 / QA 三态结论原文。
  * key 只从 ~/workspace/atoms-demo/.env 读入子进程 env, 不打印不落盘。
  */
-import { execFile, spawn } from "node:child_process";
-import { mkdir, rm, readFile } from "node:fs/promises";
-import { promisify } from "node:util";
+import { spawn } from "node:child_process";
+import { rm, readFile } from "node:fs/promises";
 import { Client } from "pg";
 import { prdSchema, specSchema, type Spec } from "@atoms/shared";
 import { createPool } from "../src/db/pool.js";
 import { runMigrations } from "../src/db/migrate.js";
+import { SERVER_DIR, killByCommandLine, scratchPath, startPg, tmpLog } from "./pg-env.js";
 
-const execFileP = promisify(execFile);
-const PG_BIN = "/opt/atoms-pg/native/bin";
 const PG_PORT = 55436;
-const DATA_DIR = "/tmp/atoms-pg-data-e2e-fc";
+const DATA_DIR = scratchPath("atoms-pg-data-e2e-fc");
 const HTTP_PORT = 18084;
 const BASE = `http://127.0.0.1:${HTTP_PORT}`;
-const PROJECTS_DIR = "/tmp/atoms-projects-e2e-fc";
+const PROJECTS_DIR = scratchPath("atoms-projects-e2e-fc");
 const DB_URL = `postgres://postgres@127.0.0.1:${PG_PORT}/atoms_fc`;
 const MODEL = "claude-sonnet-5";
 
@@ -124,8 +122,8 @@ async function runCase(s: Session, pg: Client, name: string, requirement: string
   const previewUrl = detail.json.data.preview.url;
   check("预览 URL 存在", !!previewUrl);
   console.log(`  INFO 版本卡 testResult: ${JSON.stringify(detail.json.data.latestVersion?.testResult)}`);
-  const base = previewUrl!.replace(/\/$/, "");
-  const home = await fetch(base);
+  const base = `${BASE}${previewUrl!.replace(/\/$/, "")}`;
+  const home = await fetch(`${base}/`);
   check("预览首页 200", home.status === 200, String(home.status));
 
   const sample = sampleFor(spec);
@@ -147,14 +145,9 @@ async function main(): Promise<void> {
   const apiKey = envFile.match(/^FASTCODE_API_KEY=(.+)$/m)?.[1]?.trim();
   if (!apiKey) throw new Error("~/workspace/atoms-demo/.env 缺 FASTCODE_API_KEY, 无法跑 FastCode E2E");
 
-  await rm(DATA_DIR, { recursive: true, force: true });
-  await rm(PROJECTS_DIR, { recursive: true, force: true });
-  await mkdir(DATA_DIR, { recursive: true });
-  await execFileP("chown", ["-R", "atomspg:atomspg", DATA_DIR]);
-  const asPg = (bin: string, args: string[]) => execFileP("runuser", ["-u", "atomspg", "--", bin, ...args]);
-  await asPg(`${PG_BIN}/initdb`, ["-D", DATA_DIR, "-U", "postgres", "--auth=trust", "--no-instructions"]);
-  await asPg(`${PG_BIN}/pg_ctl`, ["-D", DATA_DIR, "-o", `-p ${PG_PORT} -k /tmp`, "-l", "/tmp/atoms-pg-e2e-fc.log", "start"]);
-  const admin = new Client({ connectionString: `postgres://postgres@127.0.0.1:${PG_PORT}/postgres` });
+  await rm(PROJECTS_DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  const cluster = await startPg({ port: PG_PORT, dataDir: DATA_DIR, logFile: tmpLog("atoms-pg-e2e-fc.log") });
+  const admin = new Client({ connectionString: cluster.adminUrl });
   await admin.connect();
   await admin.query("create database atoms_fc");
   await admin.end();
@@ -163,8 +156,8 @@ async function main(): Promise<void> {
   console.log(`migrations applied: ${applied.join(", ") || "(none)"}`);
   await pool.end();
 
-  const server = spawn("node", ["--import", "tsx", "src/index.ts"], {
-    cwd: new URL("..", import.meta.url).pathname,
+  const server = spawn(process.execPath, ["--import", "tsx", "src/index.ts"], {
+    cwd: SERVER_DIR,
     env: {
       ...process.env,
       DATABASE_URL: DB_URL,
@@ -212,9 +205,8 @@ async function main(): Promise<void> {
     await pg.end();
   } finally {
     server.kill("SIGTERM");
-    await execFileP("pkill", ["-f", "atoms-projects-e2e-fc"]).catch(() => undefined);
-    await execFileP("runuser", ["-u", "atomspg", "--", `${PG_BIN}/pg_ctl`, "-D", DATA_DIR, "stop", "-m", "fast"])
-      .catch(() => undefined);
+    await killByCommandLine("atoms-projects-e2e-fc");
+    await cluster.stop().catch(() => undefined);
   }
   console.log(failures === 0 ? "\nFASTCODE E2E ALL GREEN" : `\nFASTCODE E2E FAILURES: ${failures}`);
   process.exit(failures === 0 ? 0 : 1);

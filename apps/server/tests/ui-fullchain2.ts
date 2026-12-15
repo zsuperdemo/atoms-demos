@@ -4,42 +4,48 @@
  * docs/ui-fullchain2/FEATURE-MATRIX.md (77 点, 与上轮 69 点逐项对账)。
  * 分相执行 (UI2_PHASE): main = Fake 供应商主面 + 冒烟计时; sim-flaky /
  * sim-broken = 经 tests/ui-sim-server.ts 在完整 HTTP 栈注入页面替身的
- * 仿真面 (repairing 成功/失败两路)。PG 手工集群 (D4 路线), 本轮独立
+ * 仿真面 (repairing 成功/失败两路)。PG 集群经 pg-env 单点启停, 本轮独立
  * 端口/目录, 与 ui-fullchain (55441) 及 ui-check 采集面错开。
  * 结果增量写入 docs/ui-fullchain2/results.json; 截图落 docs/ui-fullchain2/shots/。
  */
-import { execFile, spawn, type ChildProcess } from "node:child_process";
+import { spawn, type ChildProcess } from "node:child_process";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
-import { promisify } from "node:util";
+import os from "node:os";
+import path from "node:path";
 import { Client } from "pg";
 import { createPool } from "../src/db/pool.js";
 import { runMigrations } from "../src/db/migrate.js";
+import {
+  REPO_ROOT, SERVER_DIR, chromeBin, chromeHeadlessArgs, killByCommandLine, scratchPath, startPg, tmpLog,
+} from "./pg-env.js";
 
-const execFileP = promisify(execFile);
-const PG_BIN = "/opt/atoms-pg/native/bin";
 // 分相配置: main 与 sim 两相的服务栈串行运行 (单写者纪律), HTTP/WEB 端口
 // 沿 vite 代理写死口径 (8080/5173) 复用; PG/CDP/沙箱/scratch 按相隔离。
 const PHASE = process.env["UI2_PHASE"] ?? "main";
 const IS_SIM = PHASE === "sim-flaky" || PHASE === "sim-broken";
 const PG_PORT = IS_SIM ? 55444 : 55443;
-// scratch 迁盘面目录: /tmp 为 512MB tmpfs 且多线共用, 曾因写满触发 PG PANIC (run5/run8 环境面根因)
-const SCRATCH = IS_SIM ? "/opt/atoms-uifull2-sim-scratch" : "/opt/atoms-uifull2-scratch"; // /home/hatch 权限 770, atomspg 无法穿行; /opt 盘面可达
-const DATA_DIR = `${SCRATCH}/pgdata`;
+// scratch 落测试盘面根 (pg-env scratchPath): 不占 tmpfs — /tmp 为 512MB tmpfs 且多线共用,
+// 曾因写满触发 PG PANIC (run5/run8 环境面根因)
+const SCRATCH = scratchPath(IS_SIM ? "atoms-uifull2-sim-scratch" : "atoms-uifull2-scratch");
+const DATA_DIR = path.join(SCRATCH, "pgdata");
+const PG_LOG = tmpLog(IS_SIM ? "atoms-pg-uifull2-sim.log" : "atoms-pg-uifull2.log");
 const HTTP_PORT = 8080;
 const WEB_PORT = 5173;
 const CDP_PORT = IS_SIM ? 9226 : 9225;
 const BASE = `http://127.0.0.1:${HTTP_PORT}`;
 const WEB = `http://localhost:${WEB_PORT}`;
-const PROJECTS_DIR = `${SCRATCH}/projects`;
+const PROJECTS_DIR = path.join(SCRATCH, "projects");
+const CHROME_PROFILE = path.join(SCRATCH, "chrome");
+const FIXTURES = scratchPath("uifull-fixtures"); // 上传夹具 (须为浏览器可读的真实绝对路径)
 const DB_URL = `postgres://postgres@127.0.0.1:${PG_PORT}/${IS_SIM ? "atoms_ui2_sim" : "atoms_ui2"}`;
-const ROOT = new URL("../../..", import.meta.url).pathname; // 仓库根
-const SHOTS = `${ROOT}docs/ui-fullchain2/shots`;
-const RESULTS = `${ROOT}docs/ui-fullchain2/results.json`;
-const SMOKE_TIMINGS = `${ROOT}docs/ui-fullchain2/smoke-timings.json`;
+const WEB_DIR = path.join(REPO_ROOT, "apps", "web");
+const SHOTS = path.join(REPO_ROOT, "docs", "ui-fullchain2", "shots");
+const RESULTS = path.join(REPO_ROOT, "docs", "ui-fullchain2", "results.json");
+const SMOKE_TIMINGS = path.join(REPO_ROOT, "docs", "ui-fullchain2", "smoke-timings.json");
 const SANDBOX_START = IS_SIM ? "19600" : "19500";
 const SANDBOX_END = IS_SIM ? "19699" : "19599";
 const SERVER_ENTRY = IS_SIM ? "tests/ui-sim-server.ts" : "src/index.ts";
-const CHROME = "/home/hatch/.cache/ms-playwright/chromium_headless_shell-8127/chrome-headless-shell-linux64/chrome-headless-shell";
+const CHROME = chromeBin();
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -142,6 +148,18 @@ async function clickText(text: string, s?: string, exact = false): Promise<boole
   })()`, s);
 }
 /** 状态切换后元素可能迟到数百毫秒渲染, 单次点击落空不等于产品缺陷: 轮询重试点击 */
+/** 真实按键 (CDP 输入通道, 落在当前焦点元素上; 合成 KeyboardEvent 不走浏览器默认行为, 不算数)。 */
+const KEY_CODES: Record<string, number> = {
+  ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40, Enter: 13, Escape: 27, Home: 36, End: 35,
+};
+async function pressKey(key: string): Promise<void> {
+  const vk = KEY_CODES[key];
+  if (vk === undefined) throw new Error(`pressKey: 未登记的键 ${key}`);
+  for (const type of ["rawKeyDown", "keyUp"]) {
+    await cdp.send("Input.dispatchKeyEvent", { type, key, code: key, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk }, pageSession);
+  }
+  await sleep(200);
+}
 async function clickTextRetry(text: string, timeoutMs = 25000, s?: string): Promise<boolean> {
   const t0 = Date.now();
   while (Date.now() - t0 < timeoutMs) {
@@ -189,7 +207,7 @@ async function disabledOf(text: string, s?: string): Promise<boolean | null> {
 }
 async function shot(name: string): Promise<string> {
   const r = await cdp.send("Page.captureScreenshot", { format: "png" }, pageSession) as { data?: string };
-  const file = `${SHOTS}/${name}.png`;
+  const file = path.join(SHOTS, `${name}.png`);
   if (r.data) await writeFile(file, Buffer.from(r.data, "base64"));
   return `shots/${name}.png`;
 }
@@ -197,26 +215,45 @@ async function navigate(url: string): Promise<void> {
   await cdp.send("Page.navigate", { url }, pageSession);
   await sleep(600);
 }
-/** 预览 iframe 与主页面同进程 (headless-shell 实测无 OOPIF target):
- *  经 Page.getFrameTree 定位子帧 + createIsolatedWorld 取得执行上下文,
- *  后续以 "__app__" 哨兵作为 session 参数走该上下文求值。 */
+/** 预览 iframe 的求值入口。iframe 指向平台反代路径 /p/<访问键>/ 且带
+ *  sandbox; 它是否另起进程取决于浏览器 (完整版 Chrome 对 sandbox 帧做
+ *  进程隔离, headless-shell 不做), 两种都认:
+ *  - 同进程: Page.getFrameTree 定位子帧 + createIsolatedWorld, 以 "__app__"
+ *    哨兵走该上下文求值;
+ *  - 独立进程: 帧是单独的 iframe target, 附着后以其 sessionId 求值。 */
+const APP_FRAME_URL = new RegExp("/p/[0-9a-f]{8}-[0-9a-f]{16}/");
+const appFrameSessions = new Map<string, string>();
 async function appSession(): Promise<string | null> {
   const tree = await cdp.send("Page.getFrameTree", {}, pageSession) as {
     frameTree?: { frame: { id: string; url: string }; childFrames?: unknown[] };
   };
   let frameId: string | null = null;
   const walk = (n: { frame: { id: string; url: string }; childFrames?: unknown[] }): void => {
-    if (/127\.0\.0\.1:19\d{3}/.test(n.frame.url)) frameId = n.frame.id;
+    if (n !== tree.frameTree && APP_FRAME_URL.test(n.frame.url)) frameId = n.frame.id;
     for (const c of (n.childFrames ?? []) as typeof n[]) walk(c);
   };
   if (tree.frameTree) walk(tree.frameTree);
-  if (!frameId) return null;
-  const w = await cdp.send("Page.createIsolatedWorld", {
-    frameId, worldName: "atoms-ui-test", grantUniveralAccess: true,
-  }, pageSession) as { executionContextId?: number };
-  if (!w.executionContextId) return null;
-  appContextId = w.executionContextId;
-  return "__app__";
+  if (frameId) {
+    const w = await cdp.send("Page.createIsolatedWorld", {
+      frameId, worldName: "atoms-ui-test", grantUniveralAccess: true,
+    }, pageSession) as { executionContextId?: number };
+    if (!w.executionContextId) return null;
+    appContextId = w.executionContextId;
+    return "__app__";
+  }
+  const { targetInfos } = await cdp.send("Target.getTargets") as {
+    targetInfos?: { targetId: string; type: string; url: string }[];
+  };
+  const target = (targetInfos ?? []).find((t) => t.type === "iframe" && APP_FRAME_URL.test(t.url));
+  if (!target) return null;
+  let sid = appFrameSessions.get(target.targetId);
+  if (!sid) {
+    const att = await cdp.send("Target.attachToTarget", { targetId: target.targetId, flatten: true }) as { sessionId?: string };
+    if (!att.sessionId) return null;
+    sid = att.sessionId;
+    appFrameSessions.set(target.targetId, sid);
+  }
+  return sid;
 }
 async function waitAppSession(timeoutMs = 30000): Promise<string | null> {
   const t0 = Date.now();
@@ -273,6 +310,9 @@ async function scenarioHomeBasics(): Promise<void> {
   await goHome();
   const t = await bodyText();
   await record("H01", t.includes("应用工坊") && t.includes("说一句话, 做出一个应用") && !t.includes("登录"), "无登录页, 品牌与主标题呈现", await shot("A-home"));
+  // 本套件的服务栈用内置示例生成器 (LLM_PROVIDER=fake): 首页须如实标明
+  const demoNote = await cdp.ev<string>("document.querySelector('.demo-note')?.innerText ?? ''");
+  await record("H14", demoNote.includes("演示模式") && demoNote.includes("没有接入真实大模型"), `首页标明演示模式 (${demoNote.slice(0, 30)})`);
   await setField("textarea[aria-label='描述你想做的应用']", "我想做一个库存表, 能记录商品数量");
   await record("H02", (await disabledOf("开始做")) === false, "填写后开始做可点");
   await setField("textarea[aria-label='描述你想做的应用']", "");
@@ -292,8 +332,25 @@ async function scenarioHomeBasics(): Promise<void> {
   await clickText("全链路测试空项目甲");
   const inWs = await waitText("还没有对话", 20000);
   await record("H11b", inWs, "条目点击进入工作区 (空状态呈现)");
+  const wsPath = await cdp.ev<string>("location.pathname");
   await clickText("全部应用");
   await record("L01", await waitText("我的应用", 20000), "工作区返回按钮回项目列表");
+  // 工作区有自己的地址: 浏览器后退回到工作区, 前进回到列表, 地址可直接打开
+  const isWsPath = new RegExp("^/projects/[0-9a-f]{8}$").test(wsPath);
+  const listPath = await cdp.ev<string>("location.pathname");
+  await cdp.ev<boolean>("(history.back(), true)");
+  const backOk = await waitText("还没有对话", 20000) && (await cdp.ev<string>("location.pathname")) === wsPath;
+  await cdp.ev<boolean>("(history.forward(), true)");
+  const fwdOk = await waitText("我的应用", 20000) && (await cdp.ev<string>("location.pathname")) === "/";
+  await navigate(WEB + wsPath);
+  const directOk = await waitText("还没有对话", 20000) && (await bodyText()).includes("全链路测试空项目甲");
+  await record("X05", isWsPath && listPath === "/" && backOk && fwdOk && directOk,
+    `工作区地址 ${wsPath}: 后退回工作区=${backOk}, 前进回列表=${fwdOk}, 地址直开=${directOk}`);
+  // 打不开的地址 (不存在或不属于这个浏览器的项目): 说人话并回首页, 不停在空白页
+  await navigate(WEB + "/projects/00000000");
+  const noticed = await waitText("这个应用在这里打不开", 20000);
+  const backHome = await waitText("说一句话, 做出一个应用", 20000) && (await cdp.ev<string>("location.pathname")) === "/";
+  await record("X06", noticed && backHome, "打不开的项目地址: 呈现说明并回到首页", await shot("A-notice"));
 }
 
 // ---------------- 场景 B: 一句话主链 + 审批全流程 + 生成应用 ----------------
@@ -407,12 +464,48 @@ async function scenarioMainChain(): Promise<void> {
   const recCodes = await cdp.ev<boolean>("document.body.innerText.includes('run.created') || document.body.innerText.includes('step.')");
   await record("R04", rec && recCodes, "详细记录页签呈现原始事件码与运行输出");
   await clickText("版本");
+  // 预览地址指向的永远是当前运行的那一版: 只有最新版给「打开这一版」,
+  // 旧版给「回到这一版」(曾经每张卡都带链接, 点旧版打开的其实是最新版)
   const vcard = await cdp.ev<boolean>(`(() => {
-    const v = document.querySelector('.version-card');
-    return !!v && v.innerText.includes('第 1 版') && v.innerText.includes('打开这一版');
+    const cards = [...document.querySelectorAll('.version-card')];
+    const latest = cards.filter((c) => c.classList.contains('latest'));
+    const older = cards.filter((c) => !c.classList.contains('latest'));
+    return cards.some((c) => c.innerText.includes('第 1 版'))
+      && cards.every((c) => c.innerText.includes('检查结果'))
+      && latest.length === 1 && latest[0].innerText.includes('打开这一版')
+      && older.every((c) => !c.innerText.includes('打开这一版') && c.innerText.includes('回到这一版'));
   })()`);
-  await record("R05", vcard, "版本卡含版本号/摘要/检查词/打开这一版", await shot("B-version-tab"));
+  await record("R05", vcard, "版本卡含版本号/摘要/检查词; 仅最新版可直接打开, 旧版给「回到这一版」", await shot("B-version-tab"));
   await record("R01", rec && vcard, "预览/版本/详细记录三页签可切换");
+  // 每一版都能下载代码 (含旧版): 链接齐全, 且点下去拿到的确实是 zip
+  const dl = await cdp.ev<{ links: number; cards: number; status: number; type: string; magic: string }>(`(async () => {
+    const cards = [...document.querySelectorAll('.version-card')];
+    const links = cards.map((c) => [...c.querySelectorAll('a')].find((a) => a.innerText.includes('下载代码'))).filter(Boolean);
+    const oldest = links[0];
+    if (!oldest) return { links: 0, cards: cards.length, status: 0, type: '', magic: '' };
+    const r = await fetch(oldest.getAttribute('href'));
+    const head = new Uint8Array(await r.arrayBuffer()).slice(0, 2);
+    return { links: links.length, cards: cards.length, status: r.status, type: r.headers.get('content-type') || '', magic: String.fromCharCode(...head) };
+  })()`);
+  await record("R15", dl.cards >= 1 && dl.links === dl.cards && dl.status === 200 && dl.type === "application/zip" && dl.magic === "PK",
+    `每张版本卡都有「下载代码」(${dl.links}/${dl.cards}), 下载得到 zip (${dl.status} ${dl.type})`);
+  // K01 页签键盘漫游: 焦点放在当前页签上, 只用键盘走一圈 — 每按一次,
+  // 选中态与焦点一起移动, 且当前页签与它的面板互相指认
+  await cdp.ev<boolean>("(document.querySelector('#tab-version').focus(), true)");
+  const tabState = () => cdp.ev<string>(`(() => {
+    const sel = [...document.querySelectorAll('[role=tab]')].filter((t) => t.getAttribute('aria-selected') === 'true');
+    const cur = sel[0];
+    const panel = cur ? document.getElementById(cur.getAttribute('aria-controls')) : null;
+    const paired = !!panel && panel.getAttribute('aria-labelledby') === cur.id;
+    return sel.length + ':' + (cur ? cur.id : '') + ':' + (document.activeElement ? document.activeElement.id : '') + ':' + paired;
+  })()`);
+  const walk: string[] = [];
+  for (const key of ["ArrowRight", "ArrowRight", "End", "Home", "ArrowLeft"]) {
+    await pressKey(key);
+    walk.push(await tabState());
+  }
+  const want = ["tab-records", "tab-preview", "tab-records", "tab-preview", "tab-records"].map((id) => `1:${id}:${id}:true`);
+  await record("K01", walk.join(" ") === want.join(" "), `页签键盘漫游 (右/右回绕/End/Home/左回绕): ${walk.map((w) => w.split(":")[1]).join(" → ")}`);
   try {
     await clickTextRetry("预览");
     const frameReady = await (async () => {
@@ -597,7 +690,7 @@ async function buildAutoProject(name: string, requirement: string): Promise<stri
   return currentProjectIdByName(name);
 }
 async function plantLeak(pid: string): Promise<string> {
-  const p = `${PROJECTS_DIR}/${pid}/app/web/leaked-config.js`;
+  const p = path.join(PROJECTS_DIR, pid, "app", "web", "leaked-config.js");
   const fake = "sk-" + "deadbeef".repeat(3) + "12";
   await writeFile(p, `const FASTCODE_API_KEY = "${fake}";\n`);
   return p;
@@ -682,7 +775,7 @@ async function scenarioPublishWarnings(): Promise<void> {
   console.log("\n[场景 H] 分级发布 (high 提示直发, E-07)");
   const pid = await buildAutoProject("分级发布测试项目", "做一个课程表应用, 可以记录课程名称和上课时间");
   if (!pid) { await record("R14", false, "前置构建未完成"); return; }
-  const warnPath = `${PROJECTS_DIR}/${pid}/app/web/notes-config.js`;
+  const warnPath = path.join(PROJECTS_DIR, pid, "app", "web", "notes-config.js");
   await writeFile(warnPath, `const cfg = { api_key: "<REDACTED_SECRET>" };\n`);
   await clickText("版本");
   await sleep(800);
@@ -730,7 +823,7 @@ async function scenarioRail(): Promise<void> {
   const noHit = await waitText("没有找到这位成员", 15000);
   await record("L09", noHit, "@ 无匹配时呈现没有找到这位成员");
   await setField("textarea[aria-label='说出你想做的应用']", "@");
-  await waitText("这一轮由他带头", 15000);
+  await waitText("这一轮由这位带头", 15000);
   await clickText("@Bob");
   const chip = await waitText("这一轮由 Bob 带头", 15000);
   const cleared = (await fieldValue("textarea[aria-label='说出你想做的应用']")).trim() === "";
@@ -738,6 +831,36 @@ async function scenarioRail(): Promise<void> {
   await clickText("取消");
   const chipGone = await waitGone("这一轮由 Bob 带头", 15000);
   await record("L10", chipGone, "点取消后主导 chip 消失");
+  // K02 @ 浮层键盘: 上下键移动活动项, Escape 关闭, Enter 选中
+  const openMention = async (): Promise<void> => {
+    await setField("textarea[aria-label='说出你想做的应用']", "");
+    await setField("textarea[aria-label='说出你想做的应用']", "@");
+    await waitText("这一轮由这位带头", 15000);
+    await cdp.ev<boolean>(`(document.querySelector("textarea[aria-label='说出你想做的应用']").focus(), true)`);
+  };
+  const activeName = () => cdp.ev<string>(`(() => {
+    const a = document.querySelectorAll('.mention-popup .mention-active');
+    const m = a.length === 1 ? new RegExp('@([A-Za-z]+)').exec(a[0].innerText) : null;
+    return m ? m[1] : '';
+  })()`);
+  await openMention();
+  const k1 = await activeName();
+  await pressKey("ArrowDown");
+  const k2 = await activeName();
+  await pressKey("ArrowUp");
+  const k3 = await activeName();
+  await pressKey("Escape");
+  const escClosed = await cdp.ev<boolean>("!document.querySelector('.mention-popup')");
+  await openMention();
+  await pressKey("ArrowDown");
+  const picked = await activeName();
+  await pressKey("Enter");
+  const kbChip = !!picked && await waitText(`这一轮由 ${picked} 带头`, 15000);
+  const kbClosed = await cdp.ev<boolean>("!document.querySelector('.mention-popup')");
+  await record("K02", !!k1 && !!k2 && k1 !== k2 && k3 === k1 && escClosed && kbChip && kbClosed,
+    `@ 浮层键盘: 下移 ${k1}→${k2}, 上移回 ${k3}, Escape 关闭=${escClosed}, Enter 选中 ${picked} (chip=${kbChip})`);
+  await clickText("取消");
+  await waitGone(`这一轮由 ${picked} 带头`, 15000);
   // L05 示例 chip 发起 + L13 停下来
   await clickText("做一个记账本应用");
   const started = await waitText("开始了", 30000);
@@ -750,10 +873,10 @@ async function scenarioRail(): Promise<void> {
   const rootId = doc.root?.nodeId ?? 0;
   const q = await cdp.send("DOM.querySelector", { nodeId: rootId, selector: "input[type='file']" }, pageSession) as { nodeId?: number };
   if (q.nodeId) {
-    await cdp.send("DOM.setFileInputFiles", { nodeId: q.nodeId, files: ["/tmp/uifull-fixtures/sample.csv"] }, pageSession);
+    await cdp.send("DOM.setFileInputFiles", { nodeId: q.nodeId, files: [path.join(FIXTURES, "sample.csv")] }, pageSession);
     const up = await waitText("sample.csv", 20000);
     await record("L11", up, "上传 .csv 后文件列表出现文件名");
-    await cdp.send("DOM.setFileInputFiles", { nodeId: q.nodeId, files: ["/tmp/uifull-fixtures/evil.exe"] }, pageSession);
+    await cdp.send("DOM.setFileInputFiles", { nodeId: q.nodeId, files: [path.join(FIXTURES, "evil.exe")] }, pageSession);
     await sleep(1500);
     const errText = await cdp.ev<string>("document.querySelector('.error-text')?.innerText ?? ''");
     const notListed = !(await bodyText()).includes("evil.exe");
@@ -849,19 +972,21 @@ async function scenarioExceptions(): Promise<void> {
     }
     return "";
   })();
+  // 工作区地址即 /projects/<id>: 刷新后原地回到这个项目的工作区 (不经项目
+  // 列表、不需再点一次), 进度按服务端事件重放恢复
+  const inWorkspace = "new RegExp('^/projects/[0-9a-f]{8}$').test(location.pathname)";
+  const urlBefore = await cdp.ev<string>("location.pathname");
+  let stayed = await cdp.ev<boolean>(inWorkspace);
   if (midState && midState !== "已完成") {
     await cdp.send("Page.reload", {}, pageSession);
     await sleep(1500);
-    // 产品导航为内存态路由: 刷新后回到项目列表 (生成状态在列表保留「正在生成」),
-    // 恢复路径 = 再次点进项目, 工作区按服务端事件重放恢复 — 按此真实路径断言恢复
     await waitText(pidName, 30000);
-    await clickText(pidName);
-    await sleep(1000);
+    stayed = stayed && await cdp.ev<boolean>(`${inWorkspace} && location.pathname === ${JSON.stringify(urlBefore)} && !!document.querySelector('.workspace')`);
   }
   const recovered = await waitHeadline("做好了", 240000);
   const tlRows = await cdp.ev<number>("document.querySelectorAll('.tl-entry').length");
   const headNow = await headline().catch(() => "");
-  await record("X03", recovered && tlRows >= 5, `生成中 (${midState}) 刷新后恢复并完成, 时间线 ${tlRows} 条, 当前 headline=${headNow}`, await shot("J-reload"));
+  await record("X03", stayed && recovered && tlRows >= 5, `生成中 (${midState}) 刷新后原地留在工作区 (${urlBefore}, 留在原地=${stayed}) 并恢复完成, 时间线 ${tlRows} 条, 当前 headline=${headNow}`, await shot("J-reload"));
   // M14 过短需求弃权
   await goHome();
   await setField("input[aria-label='空项目名称']", "弃权测试项目");
@@ -1222,25 +1347,24 @@ async function main(): Promise<void> {
   const onlyArg = process.argv.find((a) => a.startsWith("--only="))?.slice(7)
     ?? (onlyIdx >= 0 ? process.argv[onlyIdx + 1] : undefined);
   const only = onlyArg && !onlyArg.startsWith("--") ? onlyArg.split(",") : ORDER;
-  // 复测合并: 载入既有 results.json, 本轮结果按编号 upsert, 不覆盖其他场景的既有结论
-  try {
-    const prev = JSON.parse(await readFile(RESULTS, "utf8")) as PointResult[];
-    for (const r of prev) if (!results.some((x) => x.id === r.id)) results.push(r);
-  } catch { /* 首轮无既有结果 */ }
-  await rm(DATA_DIR, { recursive: true, force: true });
-  await rm(PROJECTS_DIR, { recursive: true, force: true });
+  // 主面全量跑从空账本开始: 账上每一条都必须是这一轮跑出来的 — 合并旧账时,
+  // 已改名/删除的编号会带着旧的 pass 留下来充数。只有局部复测 (--only) 与
+  // 接在主面之后的仿真相才合并既有结果, 按编号 upsert。
+  const freshLedger = !IS_SIM && only.length === ORDER.length;
+  if (!freshLedger) {
+    try {
+      const prev = JSON.parse(await readFile(RESULTS, "utf8")) as PointResult[];
+      for (const r of prev) if (!results.some((x) => x.id === r.id)) results.push(r);
+    } catch { /* 首轮无既有结果 */ }
+  }
+  await rm(PROJECTS_DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   await mkdir(SCRATCH, { recursive: true });
-  await execFileP("chown", ["atomspg:atomspg", SCRATCH]).catch(() => undefined);
-  await mkdir(DATA_DIR, { recursive: true });
   await mkdir(SHOTS, { recursive: true });
-  await mkdir("/tmp/uifull-fixtures", { recursive: true });
-  await writeFile("/tmp/uifull-fixtures/sample.csv", "name,amount\n午餐,25\n");
-  await writeFile("/tmp/uifull-fixtures/evil.exe", "MZ-fake-executable-for-ui-test");
-  await execFileP("chown", ["-R", "atomspg:atomspg", DATA_DIR]);
-  const asPg = (bin: string, args: string[]) => execFileP("runuser", ["-u", "atomspg", "--", bin, ...args]);
-  await asPg(`${PG_BIN}/initdb`, ["-D", DATA_DIR, "-U", "postgres", "--auth=trust", "--no-instructions"]);
-  await asPg(`${PG_BIN}/pg_ctl`, ["-D", DATA_DIR, "-o", `-p ${PG_PORT} -k /tmp`, "-l", `${SCRATCH}/pg.log`, "start"]);
-  const admin = new Client({ connectionString: `postgres://postgres@127.0.0.1:${PG_PORT}/postgres` });
+  await mkdir(FIXTURES, { recursive: true });
+  await writeFile(path.join(FIXTURES, "sample.csv"), "name,amount\n午餐,25\n");
+  await writeFile(path.join(FIXTURES, "evil.exe"), "MZ-fake-executable-for-ui-test");
+  const cluster = await startPg({ port: PG_PORT, dataDir: DATA_DIR, logFile: PG_LOG });
+  const admin = new Client({ connectionString: cluster.adminUrl });
   await admin.connect();
   await admin.query(`create database ${IS_SIM ? "atoms_ui2_sim" : "atoms_ui2"}`);
   await admin.end();
@@ -1257,7 +1381,7 @@ async function main(): Promise<void> {
     return p;
   };
   try {
-    spawnBg("node", ["--import", "tsx", SERVER_ENTRY], `${ROOT}apps/server`, {
+    spawnBg(process.execPath, ["--import", "tsx", SERVER_ENTRY], SERVER_DIR, {
       DATABASE_URL: DB_URL,
       MASTER_KEY: Buffer.alloc(32, 7).toString("base64"),
       PORT: String(HTTP_PORT),
@@ -1269,10 +1393,11 @@ async function main(): Promise<void> {
       LLM_PROVIDER: "fake",
       ...(IS_SIM ? { UI_SIM_PROVIDER: PHASE === "sim-flaky" ? "flaky" : "broken" } : {}),
     }, "server");
-    spawnBg(`${ROOT}apps/web/node_modules/.bin/vite`, ["--port", String(WEB_PORT), "--strictPort"], `${ROOT}apps/web`, {}, "vite");
-    spawnBg(CHROME, ["--remote-debugging-port=" + CDP_PORT, "--remote-debugging-address=127.0.0.1",
-      "--no-sandbox", "--disable-gpu", "--window-size=1440,900", `--user-data-dir=${SCRATCH}/chrome`,
-      "about:blank"], "/tmp", {}, "chrome");
+    // vite 走包内真实 JS 入口 (node_modules/.bin 下是 POSIX shell 垫片, Windows 无法直接 spawn)
+    spawnBg(process.execPath, [path.join(WEB_DIR, "node_modules", "vite", "bin", "vite.js"), "--port", String(WEB_PORT), "--strictPort"], WEB_DIR, {}, "vite");
+    spawnBg(CHROME, [...chromeHeadlessArgs(CHROME), "--remote-debugging-port=" + CDP_PORT, "--remote-debugging-address=127.0.0.1",
+      "--no-sandbox", "--disable-gpu", "--window-size=1440,900", `--user-data-dir=${CHROME_PROFILE}`,
+      "about:blank"], os.tmpdir(), {}, "chrome");
 
     let healthy = false;
     for (let i = 0; i < 90 && !healthy; i++) {
@@ -1309,8 +1434,10 @@ async function main(): Promise<void> {
     }
   } finally {
     for (const p of procs) { try { p.kill("SIGTERM"); } catch { /* 已退出 */ } }
-    await execFileP("pkill", ["-f", PROJECTS_DIR]).catch(() => undefined);
-    await execFileP("runuser", ["-u", "atomspg", "--", `${PG_BIN}/pg_ctl`, "-D", DATA_DIR, "stop", "-m", "fast"]).catch(() => undefined);
+    await killByCommandLine(PROJECTS_DIR);
+    // 浏览器的渲染/崩溃上报等子进程按 profile 目录认领清掉 (强杀主进程后可能残留并占住 profile)
+    await killByCommandLine(CHROME_PROFILE);
+    await cluster.stop().catch(() => undefined);
   }
   const fails = results.filter((r) => r.result === "fail");
   const untested = results.filter((r) => r.result === "untested");

@@ -16,6 +16,7 @@ import { createProvider } from "./agents/providers.js";
 import { SubprocessSandboxDriver } from "./sandbox/sandbox.service.js";
 import { RunnerService } from "./services/runner.service.js";
 import { PublishService } from "./services/publish.service.js";
+import { PreviewService } from "./services/preview.service.js";
 import { DeterministicQaJudge } from "./agents/qa.js";
 import { AuthService } from "./services/auth.service.js";
 import { ProjectsService } from "./services/projects.service.js";
@@ -79,10 +80,22 @@ const publish = new PublishService({
   },
 });
 
+const preview = new PreviewService({
+  settings, sandboxesRepo, sandbox: sandboxDriver, appData: appDataRepo, runs: runsRepo,
+});
+// 沙箱账本启动对账先于开始接请求: 上一代登记的在线沙箱已不在, 不改记则
+// 预览请求会先打一次必然被拒的端口才转入唤醒。
+await preview.reconcileOnBoot().then((n) => {
+  if (n > 0) logInfo("server", `marked ${n} stale sandbox(es) as stopped`);
+}).catch((e) => {
+  logError("server", "sandbox ledger reconcile failed", e);
+});
+preview.startIdleSweeper();
+
 const app = createApp({
   settings, db, auth, projects,
   runs: runsRepo, events: eventsRepo, bus, appData: appDataRepo, files: filesRepo,
-  sandboxesRepo, sandboxes: sandboxDriver, runner, publish,
+  sandboxesRepo, sandboxes: sandboxDriver, runner, publish, preview,
 });
 
 serve({ fetch: app.fetch, hostname: settings.server.host, port: settings.server.port }, (info) => {

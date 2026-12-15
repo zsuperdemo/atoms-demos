@@ -4,24 +4,23 @@
  * 产物: docs/extreme/raw/perf-<mode>.json (原始分布, 不只均值)。
  * 取证面: run_steps.started_at/ended_at (服务端 DB 时钟) + HTTP 往返 (客户端时钟) + events.ts。
  */
-import { execFile, spawn } from "node:child_process";
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
-import { promisify } from "node:util";
+import { spawn } from "node:child_process";
+import { readFile, rm, writeFile } from "node:fs/promises";
+import path from "node:path";
 import { Client } from "pg";
 import { createPool } from "../src/db/pool.js";
 import { runMigrations } from "../src/db/migrate.js";
+import { REPO_ROOT, SERVER_DIR, killByCommandLine, scratchPath, startPg, tmpLog } from "./pg-env.js";
 
-const execFileP = promisify(execFile);
 const MODE = process.env["BENCH_MODE"] ?? "fake";
 const RUNS_N = Number(process.env["BENCH_RUNS"] ?? (MODE === "fastcode" ? 2 : 5));
-const PG_BIN = "/opt/atoms-pg/native/bin";
 const PG_PORT = 55437;
-const DATA_DIR = "/tmp/atoms-pg-data-bench";
+const DATA_DIR = scratchPath("atoms-pg-data-bench");
 const HTTP_PORT = 18087;
 const BASE = `http://127.0.0.1:${HTTP_PORT}`;
-const PROJECTS_DIR = "/tmp/atoms-projects-bench";
+const PROJECTS_DIR = scratchPath("atoms-projects-bench");
 const DB_URL = `postgres://postgres@127.0.0.1:${PG_PORT}/atoms_bench`;
-const OUT = new URL(`../../../docs/extreme/raw/perf-${MODE}.json`, import.meta.url).pathname;
+const OUT = path.join(REPO_ROOT, "docs", "extreme", "raw", `perf-${MODE}.json`);
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -59,14 +58,9 @@ function stats(xs: number[]): { n: number; min: number; p50: number; p95: number
 }
 
 async function main(): Promise<void> {
-  await rm(DATA_DIR, { recursive: true, force: true });
-  await rm(PROJECTS_DIR, { recursive: true, force: true });
-  await mkdir(DATA_DIR, { recursive: true });
-  await execFileP("chown", ["-R", "atomspg:atomspg", DATA_DIR]);
-  const asPg = (bin: string, args: string[]) => execFileP("runuser", ["-u", "atomspg", "--", bin, ...args]);
-  await asPg(`${PG_BIN}/initdb`, ["-D", DATA_DIR, "-U", "postgres", "--auth=trust", "--no-instructions"]);
-  await asPg(`${PG_BIN}/pg_ctl`, ["-D", DATA_DIR, "-o", `-p ${PG_PORT} -k /tmp`, "-l", "/tmp/atoms-pg-bench.log", "start"]);
-  const admin = new Client({ connectionString: `postgres://postgres@127.0.0.1:${PG_PORT}/postgres` });
+  await rm(PROJECTS_DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  const cluster = await startPg({ port: PG_PORT, dataDir: DATA_DIR, logFile: tmpLog("atoms-pg-bench.log") });
+  const admin = new Client({ connectionString: cluster.adminUrl });
   await admin.connect();
   await admin.query("create database atoms_bench");
   await admin.end();
@@ -76,13 +70,13 @@ async function main(): Promise<void> {
 
   let fastcodeKey: string | undefined;
   if (MODE === "fastcode") {
-    const envText = await readFile(new URL("../../../.env", import.meta.url).pathname, "utf8");
+    const envText = await readFile(path.join(REPO_ROOT, ".env"), "utf8");
     fastcodeKey = envText.split("\n").find((l) => l.startsWith("FASTCODE_API_KEY="))?.slice("FASTCODE_API_KEY=".length).trim();
     if (!fastcodeKey) throw new Error("FASTCODE_API_KEY not found in repo .env");
   }
 
-  const server = spawn("node", ["--import", "tsx", "src/index.ts"], {
-    cwd: new URL("..", import.meta.url).pathname,
+  const server = spawn(process.execPath, ["--import", "tsx", "src/index.ts"], {
+    cwd: SERVER_DIR,
     env: {
       ...process.env,
       DATABASE_URL: DB_URL,
@@ -138,7 +132,7 @@ async function main(): Promise<void> {
       const httpMs = performance.now() - t0;
       let readyMs = -1;
       if (r.status === 200 && previewUrl) {
-        const base = previewUrl.replace(/\/$/, "");
+        const base = `${BASE}${previewUrl}`;
         for (let k = 0; k < 100; k++) {
           try { const h = await fetch(base); if (h.ok) { readyMs = performance.now() - t0; break; } } catch { /* not yet */ }
           await sleep(50);
@@ -167,8 +161,8 @@ async function main(): Promise<void> {
     await pg.end();
   } finally {
     server.kill("SIGTERM");
-    await execFileP("pkill", ["-f", PROJECTS_DIR]).catch(() => undefined);
-    await execFileP("runuser", ["-u", "atomspg", "--", `${PG_BIN}/pg_ctl`, "-D", DATA_DIR, "stop", "-m", "fast"]).catch(() => undefined);
+    await killByCommandLine(PROJECTS_DIR);
+    await cluster.stop().catch(() => undefined);
   }
   await writeFile(OUT, JSON.stringify(result, null, 2));
   console.log(`raw -> ${OUT}`);

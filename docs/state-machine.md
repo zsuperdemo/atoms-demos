@@ -33,11 +33,17 @@ succeeded / succeeded_with_issues / failed / cancelled 为终态 (RUN_TERMINAL_S
   只动代码面 (git checkout 目标提交的 app 路径 + 恢复该版本实体设置 + 沙箱重启),
   数据面不动; 落 source=restore 新版本行 (锚点 = 回滚系统消息), 当前版本指向新行,
   后续迭代以该行工件为基线。回滚到当前版本本身 → CONFLICT_VERSION。
-- 发布 POST /projects/:id/publish: 安全扫描门先行 — 有发现且未 confirmAnyway →
-  409 blocked (security_scans 记 blocked); 两路出路: 修掉问题重发 (复扫通过记
-  resolved) 或 confirmAnyway=true 显式放行 (记 publish_anyway); 无发现记 clean。
-  发布动作 = deployments 旧 live 置 superseded + 新行 live (one_live 唯一索引兜底),
-  发布面地址 = 该版本 preview_url (本机形态)。
+- 发布 POST /projects/:id/publish: 安全扫描门先行 — 只有 critical 级发现阻断
+  (E-07): 含 critical 且未 confirmAnyway → 409 blocked (security_scans 记
+  blocked); 两路出路: 修掉问题重发 (复扫通过记 resolved) 或 confirmAnyway=true
+  且带理由 anywayReason (fix-later / false-positive / urgent, 必选; 记
+  publish_anyway, 被放行的发现入待复扫清单或误报 baseline, E-08);
+  只有 high 及以下发现时不阻断, 随发布留痕 (记 warnings); 无发现记 clean。
+  发布动作 = deployments 旧 live 置 superseded + 新行 live (one_live 唯一索引兜底)。
+- 预览与发布地址 = 平台反代路径 /p/<项目id>-<访问键>/ (访问键由主密钥对项目
+  id 做 HMAC 派生, 无状态可复算), 与平台同源; 沙箱的本机回环端口是平台内部
+  事实, 不出 HTTP 边界 (QA 探针仍直连回环取证)。同一时刻只有当前版本在运行,
+  地址恒定不随版本、端口、平台重启变化。
 | failed | 任一阶段不可恢复失败 | 终态 (error jsonb 记 {class, message, stage}) | — |
 | cancelled | 用户取消或审批 reject 收口 | 终态 | — |
 
@@ -46,6 +52,21 @@ succeeded / succeeded_with_issues / failed / cancelled 为终态 (RUN_TERMINAL_S
 项目层回到可再次提交态 (无活跃 run, 用户修改需求后新建 run 即重新进入 planning_prd),
 reject 原因与 feedback 记入 run.error 与消息流。该形态与定案的差异点在此登记,
 P2 若引入同 run 内 revise 循环须先修订本表。
+
+## 沙箱生命周期 (项目级, 非 run 状态机)
+
+沙箱账本 (sandboxes 表) 的状态: ready (在线, 持有端口) / stopped / error。
+不变量: 只有 ready 行计作端口占用; stopped/error 行留着的端口只是重启时的
+优先复用线索, 别的项目分到同一端口时旧行让出登记。
+
+| 触发 | 处置 |
+|---|---|
+| 构建 / 修复 / 回滚 | 构建链亲手启停 (building、verifying、repairing、delivering 期间反代与回收都不插手) |
+| 预览或发布地址被访问, 沙箱不在线 | 反代就地唤醒 (项目须已有版本; 同一项目的并发访问合并为一次启动); 唤醒不成回 503 提示页 |
+| 账本显示在线但端口连不上 (账本陈旧) | 反代唤醒后重发一次 — 连接被拒的请求从未到达应用, 写请求重发不会重复生效; 中途重置只重发读请求; 超时不重发 |
+| 在线超过 SANDBOX_IDLE_STOP_MS (默认 15 分钟) 无访问 | 回收停掉让出进程与端口; 判定与停止在同一把项目锁内, 与并发启动不互相误伤; 下次访问再唤醒 |
+| 平台进程启动 | 对账: 上一代登记的 ready 行全部改记 stopped (沙箱是平台子进程, 不跨平台重启存活) |
+| 平台进程退出 (含被强杀) | 正常退出时主动清理全部沙箱子进程; 被强杀时沙箱运行时自检父进程已不在, 1 秒内自行退出 (POSIX 看 ppid 变化, Windows 探测原父进程) |
 
 ## 项目单活跃名额与审批解耦 (G1)
 
@@ -88,10 +109,14 @@ P2 若引入同 run 内 revise 循环须先修订本表。
 
 ## 确认门纪律 (2026-12-15 全链路梳理 B18)
 
-- 门前工作可重跑：PRD 与 Spec 两个确认门之前的阶段（routing、
-  planning_prd、planning_spec）在服务重启恢复时按 run 当前状态续跑
-  同一条 run，不新建 run、不重复计费记账；版本只在 delivering 落地
-  时产生，重跑不产生重复版本。
+- 服务重启时的 run 处置（与 runner.recoverInterrupted 实现一致）：
+  queued 的 run 重新拉起执行；停泊态（answering、awaiting_prd、
+  awaiting_spec、破坏性变更确认）原样保留，用户回来仍可继续作答或
+  决策；执行中的 run（routing、planning_prd、planning_spec、building、
+  verifying、repairing、delivering）置 failed 并记 PROCESS_RESTARTED，
+  提示重新提交 — 不做断点续跑（执行态的内存上下文已随进程丢失，
+  半途重入会重复产出消息与工件）。版本只在 delivering 落地时产生，
+  中断不留半个版本。
 - 恢复值做类型校验：门后消费的 PRD/Spec 产物在每次使用前经 Zod
   schema 重新校验（runner 内 safeParse/parse），存量产物形状不符即
   按失败处置，不以未校验的存量 JSON 直接驱动状态转移；run.state

@@ -8,12 +8,13 @@
  * 场景 D: leadAgent=qa (判定环节, 非主导候选) -> 422 VALIDATION_FAILED 在边界拒绝。
  */
 import { bootSuite, createCheck, makeClient, type Session } from "./harness.js";
+import { scratchPath, tmpLog } from "./pg-env.js";
 
 const PG_PORT = 55436;
-const DATA_DIR = "/opt/atoms-test-scratch/atoms-pg-data-e2e-p3"; // 迁盘面: /tmp 512MB tmpfs 多线共用曾写满 (ui-fullchain 先例)
+const DATA_DIR = scratchPath("atoms-pg-data-e2e-p3");
 const HTTP_PORT = 18084;
 const BASE = `http://127.0.0.1:${HTTP_PORT}`;
-const PROJECTS_DIR = "/opt/atoms-test-scratch/atoms-projects-e2e-p3";
+const PROJECTS_DIR = scratchPath("atoms-projects-e2e-p3");
 
 const { check, bump, finish } = createCheck();
 const { guest, api, waitRunStatus } = makeClient(BASE);
@@ -108,7 +109,7 @@ async function main(): Promise<void> {
   const suite = await bootSuite({
     pgPort: PG_PORT, dataDir: DATA_DIR, httpPort: HTTP_PORT, dbName: "atoms_p3",
     projectsDir: PROJECTS_DIR, sandboxStart: 19400, sandboxEnd: 19499,
-    pgLogFile: "/tmp/atoms-pg-e2e-p3.log",
+    pgLogFile: tmpLog("atoms-pg-e2e-p3.log"),
   });
   try {
     const s = await guest();

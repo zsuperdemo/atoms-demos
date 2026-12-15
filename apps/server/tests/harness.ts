@@ -3,15 +3,13 @@
  * e2e / e2e-p2 / e2e-p3 三套件共用; 各套件只保留自己的场景与专属助手,
  * 检查项数量与判据不变。
  */
-import { execFile, spawn, type ChildProcess } from "node:child_process";
-import { mkdir, rm } from "node:fs/promises";
-import { promisify } from "node:util";
+import { spawn, type ChildProcess } from "node:child_process";
+import { rm } from "node:fs/promises";
+import { inflateRawSync } from "node:zlib";
 import { Client } from "pg";
 import { createPool } from "../src/db/pool.js";
 import { runMigrations } from "../src/db/migrate.js";
-
-const execFileP = promisify(execFile);
-const PG_BIN = "/opt/atoms-pg/native/bin";
+import { SERVER_DIR, killByCommandLine, startPg } from "./pg-env.js";
 
 /** 断言计数器: check 打印 PASS/FAIL 并累计; finish 按累计值收尾退出。 */
 export function createCheck() {
@@ -129,6 +127,36 @@ export function makeClient(base: string, opts?: { waitTimeoutMs?: number }) {
   return { guest, api, waitRunStatus, readSse };
 }
 
+/**
+ * 最小 zip 读取 (零依赖): 按中央目录逐项取出文件内容, 只支持 stored/deflate
+ * 两种压缩 (git archive 的产物只用这两种)。返回 路径 → 内容。
+ */
+export function readZip(buf: Buffer): Map<string, Buffer> {
+  const eocd = buf.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06]));
+  if (eocd < 0) throw new Error("不是 zip: 找不到中央目录结束记录");
+  const count = buf.readUInt16LE(eocd + 10);
+  let at = buf.readUInt32LE(eocd + 16);
+  const files = new Map<string, Buffer>();
+  for (let i = 0; i < count; i++) {
+    if (buf.readUInt32LE(at) !== 0x02014b50) throw new Error("zip 中央目录项签名不符");
+    const method = buf.readUInt16LE(at + 10);
+    const packed = buf.readUInt32LE(at + 20);
+    const nameLen = buf.readUInt16LE(at + 28);
+    const extraLen = buf.readUInt16LE(at + 30);
+    const commentLen = buf.readUInt16LE(at + 32);
+    const local = buf.readUInt32LE(at + 42);
+    const name = buf.subarray(at + 46, at + 46 + nameLen).toString("utf8");
+    const dataAt = local + 30 + buf.readUInt16LE(local + 26) + buf.readUInt16LE(local + 28);
+    const raw = buf.subarray(dataAt, dataAt + packed);
+    if (!name.endsWith("/")) {
+      if (method !== 0 && method !== 8) throw new Error(`zip 压缩方式不支持: ${method}`);
+      files.set(name, method === 8 ? inflateRawSync(raw) : Buffer.from(raw));
+    }
+    at += 46 + nameLen + extraLen + commentLen;
+  }
+  return files;
+}
+
 export interface SuiteConfig {
   pgPort: number;
   dataDir: string;
@@ -147,22 +175,21 @@ export interface SuiteHandle {
   dbUrl: string;
   /** 直查用 PG 客户端 (调用方负责 end)。 */
   pgClient(): Promise<Client>;
+  /**
+   * 强杀服务进程后原样重起 (数据库与项目目录不动), 等到健康才返回。
+   * 模拟平台崩溃/重新部署: 不给进程收尾的机会, 沙箱只能靠自己的看门狗退出。
+   */
+  restartServer(): Promise<void>;
   stop(): Promise<void>;
 }
 
 /** 引导一套 E2E 环境: 独立 PG 集群 → 建库 → 迁移 → 服务子进程 → 健康等待。 */
 export async function bootSuite(cfg: SuiteConfig): Promise<SuiteHandle> {
   const base = `http://127.0.0.1:${cfg.httpPort}`;
-  const dbUrl = `postgres://postgres@127.0.0.1:${cfg.pgPort}/${cfg.dbName}`;
-  await rm(cfg.dataDir, { recursive: true, force: true });
-  await rm(cfg.projectsDir, { recursive: true, force: true });
-  await mkdir(cfg.dataDir, { recursive: true });
-  await execFileP("chown", ["-R", "atomspg:atomspg", cfg.dataDir]);
-  const asPg = (bin: string, args: string[]) =>
-    execFileP("runuser", ["-u", "atomspg", "--", bin, ...args]);
-  await asPg(`${PG_BIN}/initdb`, ["-D", cfg.dataDir, "-U", "postgres", "--auth=trust", "--no-instructions"]);
-  await asPg(`${PG_BIN}/pg_ctl`, ["-D", cfg.dataDir, "-o", `-p ${cfg.pgPort} -k /tmp`, "-l", cfg.pgLogFile, "start"]);
-  const admin = new Client({ connectionString: `postgres://postgres@127.0.0.1:${cfg.pgPort}/postgres` });
+  await rm(cfg.projectsDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  const cluster = await startPg({ port: cfg.pgPort, dataDir: cfg.dataDir, logFile: cfg.pgLogFile });
+  const dbUrl = cluster.urlFor(cfg.dbName);
+  const admin = new Client({ connectionString: cluster.adminUrl });
   await admin.connect();
   await admin.query(`create database ${cfg.dbName}`);
   await admin.end();
@@ -171,33 +198,39 @@ export async function bootSuite(cfg: SuiteConfig): Promise<SuiteHandle> {
   console.log(`migrations applied: ${applied.join(", ") || "(none)"}`);
   await pool.end();
 
-  const server: ChildProcess = spawn("node", ["--import", "tsx", "src/index.ts"], {
-    cwd: new URL("..", import.meta.url).pathname,
-    env: {
-      ...process.env,
-      DATABASE_URL: dbUrl,
-      MASTER_KEY: Buffer.alloc(32, 7).toString("base64"),
-      PORT: String(cfg.httpPort),
-      PROJECTS_DIR: cfg.projectsDir,
-      SANDBOX_PORT_START: String(cfg.sandboxStart),
-      SANDBOX_PORT_END: String(cfg.sandboxEnd),
-      ...(cfg.env ?? {}),
-    },
-  });
-  server.stdout?.on("data", (d: Buffer) => process.stdout.write(`[server] ${d}`));
-  server.stderr?.on("data", (d: Buffer) => process.stdout.write(`[server:err] ${d}`));
-
-  let healthy = false;
-  for (let i = 0; i < 60; i++) {
-    try {
-      const r = await fetch(`${base}/healthz`);
-      if (r.ok) { healthy = true; break; }
-    } catch { /* retry */ }
-    await sleep(500);
-  }
-  if (!healthy) {
-    server.kill("SIGTERM");
+  // 服务子进程的起法只此一处: 首次引导与重启走同一套 env, 重启后才是"同一个平台"
+  const startServer = async (): Promise<ChildProcess> => {
+    const child = spawn(process.execPath, ["--import", "tsx", "src/index.ts"], {
+      cwd: SERVER_DIR,
+      env: {
+        ...process.env,
+        DATABASE_URL: dbUrl,
+        MASTER_KEY: Buffer.alloc(32, 7).toString("base64"),
+        PORT: String(cfg.httpPort),
+        PROJECTS_DIR: cfg.projectsDir,
+        SANDBOX_PORT_START: String(cfg.sandboxStart),
+        SANDBOX_PORT_END: String(cfg.sandboxEnd),
+        ...(cfg.env ?? {}),
+      },
+    });
+    child.stdout?.on("data", (d: Buffer) => process.stdout.write(`[server] ${d}`));
+    child.stderr?.on("data", (d: Buffer) => process.stdout.write(`[server:err] ${d}`));
+    for (let i = 0; i < 60; i++) {
+      try {
+        const r = await fetch(`${base}/healthz`);
+        if (r.ok) return child;
+      } catch { /* retry */ }
+      await sleep(500);
+    }
+    child.kill("SIGTERM");
     throw new Error("server did not become healthy");
+  };
+  let server: ChildProcess;
+  try {
+    server = await startServer();
+  } catch (e) {
+    await cluster.stop().catch(() => undefined); // 起不来也不留下占着端口的数据库集群
+    throw e;
   }
 
   return {
@@ -208,11 +241,18 @@ export async function bootSuite(cfg: SuiteConfig): Promise<SuiteHandle> {
       await c.connect();
       return c;
     },
+    async restartServer() {
+      const gone = new Promise<void>((resolve) => server.once("close", () => resolve()));
+      server.kill("SIGKILL");
+      await gone;
+      // 端口随进程释放; 旧沙箱由看门狗自行退出 (不在这里代杀 — 那正是被测行为)
+      server = await startServer();
+    },
     async stop() {
       server.kill("SIGTERM");
       // 清理本套件的沙箱子进程 (归属: 命令行含 PROJECTS_DIR, 只杀自有)
-      await execFileP("pkill", ["-f", cfg.projectsDir]).catch(() => undefined);
-      await asPg(`${PG_BIN}/pg_ctl`, ["-D", cfg.dataDir, "stop", "-m", "fast"]).catch(() => undefined);
+      await killByCommandLine(cfg.projectsDir);
+      await cluster.stop().catch(() => undefined);
     },
   };
 }

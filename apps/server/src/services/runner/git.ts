@@ -9,6 +9,9 @@ import { promisify } from "node:util";
 
 const execFileP = promisify(execFile);
 
+/** 导出包上限: 生成应用是几个文本文件, 远小于此; 超限说明仓库里混进了不该有的东西。 */
+const ARCHIVE_MAX_BYTES = 32 * 1024 * 1024;
+
 /** git 子进程统一有界 (审查 F3-15): 无 timeout 时单个挂死的 git 调用
  * (如等 index.lock 的交互提示) 可无限阻塞交付段; maxBuffer 防大输出撑爆。 */
 const GIT_OPTS = { timeout: 30_000, maxBuffer: 16 * 1024 * 1024 } as const;
@@ -22,6 +25,22 @@ export async function gitBranch(workdir: string): Promise<string | null> {
   } catch {
     return null;
   }
+}
+
+/**
+ * 把某次提交里的一个子目录打成 zip (只读: 直接取提交对象, 不碰工作区与
+ * 暂存区, 所以不需要项目锁, 构建/回滚进行中也能导)。包内文件平铺在
+ * `<prefix>/` 下; readme 作为虚拟文件随包带上, 不进版本库 (虚拟文件的路径
+ * 不受 --prefix 影响, 须自带前缀)。
+ */
+export async function gitArchiveZip(
+  workdir: string, sha: string, subdir: string, prefix: string, readme: string,
+): Promise<Buffer> {
+  const out = await execFileP("git", [
+    "-C", workdir, "archive", "--format=zip", `--prefix=${prefix}/`,
+    `--add-virtual-file=${prefix}/README.md:${readme}`, `${sha}:${subdir}`,
+  ], { timeout: GIT_OPTS.timeout, maxBuffer: ARCHIVE_MAX_BYTES, encoding: "buffer" });
+  return out.stdout;
 }
 
 /**

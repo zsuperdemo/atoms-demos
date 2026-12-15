@@ -19,7 +19,6 @@ import { gitCheckoutPaths, gitCommitAll } from "../src/services/runner/git.js";
 import { SubprocessSandboxDriver } from "../src/sandbox/sandbox.service.js";
 import { InProcEventBus } from "../src/events/bus.js";
 import { probeSmoke } from "../src/services/qa-probes.js";
-import { existsSync, readdirSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import pg from "pg";
 import { createPool } from "../src/db/pool.js";
@@ -35,6 +34,7 @@ import { FastCodeProvider } from "../src/agents/fastcode.provider.js";
 import { AuthService } from "../src/services/auth.service.js";
 import { sha256 } from "../src/lib/crypto.js";
 import { bootSuite } from "./harness.js";
+import { IS_WIN, scratchPath, startPg, tmpLog } from "./pg-env.js";
 import { appTokenFor } from "../src/lib/app-token.js";
 import { DeterministicQaJudge } from "../src/agents/qa.js";
 import { loadSettings } from "../src/config/settings.js";
@@ -704,33 +704,13 @@ async function sectionBusProbes(): Promise<void> {
   }
 }
 
-// ---------- H4 数据面 (真实 PG, 手工集群, 沿 integration 路线) ----------
-function pgBinDirReview(): string {
-  const optBin = "/opt/atoms-pg/native/bin";
-  if (existsSync(path.join(optBin, "initdb"))) return optBin;
-  const pnpmDir = path.resolve(process.cwd(), "../../node_modules/.pnpm");
-  for (const entry of readdirSync(pnpmDir)) {
-    if (entry.startsWith("@embedded-postgres+linux-x64@")) {
-      const bin = path.join(pnpmDir, entry, "node_modules/@embedded-postgres/linux-x64/native/bin");
-      if (existsSync(path.join(bin, "initdb"))) return bin;
-    }
-  }
-  throw new Error("embedded-postgres PG binaries not found");
-}
-
+// ---------- H4 数据面 (真实 PG, 集群启停经 pg-env 单点) ----------
 async function sectionDataPg(): Promise<void> {
   console.log("== H4 数据面 (真实 PG) ==");
   const PG_PORT = 55451;
-  const dataDir = "/opt/atoms-test-scratch/atoms-pgdata-review"; // 迁盘面: /tmp 512MB tmpfs 多线共用曾写满 (ui-fullchain 先例)
-  const bin = pgBinDirReview();
-  const asPg = (b: string, args: string[]) =>
-    execFileP("runuser", ["-u", "atomspg", "--", b, ...args], { env: { ...process.env, LC_ALL: "C" } });
-  await execFileP("rm", ["-rf", dataDir]);
-  await execFileP("mkdir", ["-p", dataDir]);
-  await execFileP("chown", ["-R", "atomspg:atomspg", dataDir]);
-  await asPg(path.join(bin, "initdb"), ["-D", dataDir, "-U", "postgres", "--auth=trust", "--no-instructions"]);
-  await asPg(path.join(bin, "pg_ctl"), ["-D", dataDir, "-o", `-p ${PG_PORT} -k /tmp -h 127.0.0.1`, "-l", path.join(dataDir, "pg.log"), "start"]);
-  const admin = new pg.Client({ connectionString: `postgres://postgres@127.0.0.1:${PG_PORT}/postgres` });
+  const dataDir = scratchPath("atoms-pgdata-review");
+  const cluster = await startPg({ port: PG_PORT, dataDir, logFile: tmpLog("atoms-pg-review.log") });
+  const admin = new pg.Client({ connectionString: cluster.adminUrl });
   await admin.connect();
   await admin.query("create database atoms_review");
   await admin.end();
@@ -880,8 +860,8 @@ async function sectionDataPg(): Promise<void> {
     }
   } finally {
     await db.end().catch(() => undefined);
-    await asPg(path.join(bin, "pg_ctl"), ["-D", dataDir, "stop", "-m", "fast"]).catch(() => undefined);
-    await execFileP("rm", ["-rf", dataDir]).catch(() => undefined);
+    await cluster.stop().catch(() => undefined);
+    await rm(dataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).catch(() => undefined);
   }
 }
 
@@ -956,7 +936,7 @@ async function sectionScanPublish(): Promise<void> {
       events: { append: async () => ({}) } as never,
       bus: { publish: () => undefined } as never,
       sandbox: { workdirFor: () => wd } as never,
-      settings: { scan: { entropyThreshold: 4.5 } } as never,
+      settings: { scan: { entropyThreshold: 4.5 }, storage: { masterKey: Buffer.alloc(32, 3) } } as never,
       ownSecrets: async () => [],
     });
     let code: string | null = null;
@@ -978,7 +958,19 @@ async function sectionScanPublish(): Promise<void> {
     await rm(path.join(appDir, "big.js"), { force: true });
     const target = path.join(wd, "target.txt");
     await writeFile(target, "linked-content", "utf8");
-    await symlink(target, path.join(appDir, "link.js"));
+    const linkPath = path.join(appDir, "link.js");
+    try {
+      await symlink(target, linkPath);
+    } catch (e) {
+      // Windows 无「创建符号链接」特权时文件链接建不出来 (EPERM)。目录联接
+      // (junction) 无需特权且同为重解析点 — Dirent.isSymbolicLink() 同真,
+      // 走的是扫描器同一条分支, 下方判据原样不变; 其余错误照常上抛。
+      if (!(IS_WIN && (e as NodeJS.ErrnoException).code === "EPERM")) throw e;
+      const targetDir = path.join(wd, "target-dir");
+      await mkdir(targetDir, { recursive: true });
+      await writeFile(path.join(targetDir, "inner.js"), "linked-content", "utf8");
+      await symlink(targetDir, linkPath, "junction");
+    }
     const linkBlocked = await pub.publish("proj", { confirmAnyway: true });
     check("A-06 符号链接显式登记为取证缺口并拦截",
       linkBlocked.status === "blocked" &&
@@ -1157,9 +1149,9 @@ async function sectionHttp(): Promise<void> {
       !isDbUnavailableError(new Error("boom")) && !isDbUnavailableError(pgErr("23505")) && !isDbUnavailableError("x"));
   }
   const suite = await bootSuite({
-    pgPort: 55461, dataDir: "/opt/atoms-test-scratch/atoms-pgdata-review-http", httpPort: 18099,
-    dbName: "atoms_review_http", projectsDir: "/opt/atoms-test-scratch/atoms-projects-review-http",
-    sandboxStart: 19600, sandboxEnd: 19609, pgLogFile: "/tmp/atoms-pg-review-http.log",
+    pgPort: 55461, dataDir: scratchPath("atoms-pgdata-review-http"), httpPort: 18099,
+    dbName: "atoms_review_http", projectsDir: scratchPath("atoms-projects-review-http"),
+    sandboxStart: 19600, sandboxEnd: 19609, pgLogFile: tmpLog("atoms-pg-review-http.log"),
   });
   try {
     const base = suite.base;

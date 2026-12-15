@@ -1,5 +1,5 @@
-# 本地全栈 (P0): postgres + atoms-server + web
-# 金路: cp .env.example .env && docker compose up --build -> http://localhost:4173
+# 本地/单机全栈: postgres + 平台 (界面与 API 同一端口)
+# 金路: cp .env.example .env && docker compose up --build -> http://localhost:8080
 services:
   db:
     image: postgres:16
@@ -14,32 +14,30 @@ services:
       interval: 3s
       timeout: 3s
       retries: 20
-  server:
-    build:
-      context: .
-      dockerfile: apps/server/Dockerfile
+  app:
+    build: .
     environment:
       DATABASE_URL: postgres://atoms:atoms@db:5432/atoms_platform
       MASTER_KEY: ${MASTER_KEY:?MASTER_KEY required, see .env.example}
-      HOST: 0.0.0.0
-      PORT: "8080"
-      # 浏览器公开入口原点: 写操作的 Origin 同源校验以此为准 (经 web 反代时
-      # 请求 Host 是 server:8080, 与浏览器 Origin 不同, 不设此值浏览器写操作
-      # 会被 Origin 校验拒绝 — P3 界面终检实测, 见 docs/HIGHLIGHTS.md 难点 3)
-      PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:-http://localhost:4173}
+      # 界面与 API 同源同端口, 直接访问时无需设置。只有前面再挂一层反向
+      # 代理/TLS 终结 (浏览器看到的原点与容器收到的 Host 不同) 时, 才须设为
+      # 浏览器实际打开的原点 (如 https://demo.example.com), 否则写操作会被
+      # Origin 同源校验拒绝 (见 docs/HIGHLIGHTS.md 难点 3)。
+      PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:-}
       COOKIE_SECURE: ${COOKIE_SECURE:-0}
+      # 默认 fake (内置确定性示例生成, 零费用); 接真实模型见 .env.example
+      LLM_PROVIDER: ${LLM_PROVIDER:-fake}
+      FASTCODE_BASE_URL: ${FASTCODE_BASE_URL:-}
+      FASTCODE_API_KEY: ${FASTCODE_API_KEY:-}
+      LLM_MODEL: ${LLM_MODEL:-}
     depends_on:
       db:
         condition: service_healthy
     ports:
       - "8080:8080"
-  web:
-    build:
-      context: .
-      dockerfile: apps/web/Dockerfile
-    depends_on:
-      - server
-    ports:
-      - "4173:4173"
+    volumes:
+      # 生成应用的代码与版本库 (git): 与数据库一样须跨容器重建保留
+      - projects:/data/projects
 volumes:
   pgdata:
+  projects:

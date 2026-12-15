@@ -1,5 +1,11 @@
 # Atoms-Demo UI 全链路行为驱动测试报告
 
+> 历史留痕 (第一轮)。本目录的结果与截图是当时那一轮的实测记录, 不再更新。
+> 驱动脚本 apps/server/tests/ui-fullchain.ts 已退役: 它的全部编号都已并入
+> 第二轮套件 apps/server/tests/ui-fullchain2.ts (全量回归跑的是第二轮),
+> 而界面此后几经改版, 第一轮脚本里的断言已与现状不符; 两份并存只会各说各话。
+> 现行结果见 docs/ui-fullchain2/。
+
 执行时间: 2026-12-15。执行方式: chrome-headless-shell + CDP 在真实页面逐点点击、填写、选择、提交, 每点断言可见结果, 关键步骤留截图 (docs/ui-fullchain/shots/)。供应商: DeterministicFakeProvider (零付费)。数据面: 本地 PostgreSQL 手工集群 (D4 路线)。验收面: docs/ui-fullchain/FEATURE-MATRIX.md (开测前落盘的功能点清单)。逐点原始结果: docs/ui-fullchain/results.json。
 
 ## 总结果

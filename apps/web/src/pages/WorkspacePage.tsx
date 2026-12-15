@@ -821,7 +821,16 @@ export function WorkspacePage({
             <div className="device-frame" data-device={device}>
               <div className="device-notch" aria-hidden="true" />
               {previewUrl
-                ? <iframe key={`${detail?.latestVersionNo ?? 0}:${previewUrl}:${previewNonce}`} title="应用预览" src={previewUrl} />
+                ? (
+                  // 生成应用是不可信内容且与平台同源: sandbox 不给
+                  // allow-same-origin, 它读不到平台会话、也调不动平台接口
+                  // (服务端响应另带同口径 CSP, 新标签页直接打开同样受限)。
+                  <iframe
+                    key={`${detail?.latestVersionNo ?? 0}:${previewUrl}:${previewNonce}`}
+                    title="应用预览" src={previewUrl}
+                    sandbox="allow-scripts allow-forms allow-modals allow-popups allow-downloads"
+                  />
+                )
                 : <div className="device-empty">做好后, 应用会出现在这里, 可以直接点着试用</div>}
             </div>
             <div className="row-gap preview-foot">
@@ -989,6 +998,7 @@ export function WorkspacePage({
                     <p className="small muted">{versionCheckWord(v.testResult)} · {relativeTime(v.createdAt)}</p>
                     <div className="row-gap">
                       {v.previewUrl && <a className="btn-text linklike" href={v.previewUrl} target="_blank" rel="noreferrer">打开这一版</a>}
+                      <a className="btn-text linklike" href={api.versionExportUrl(project.id, v.no)} download>下载代码</a>
                       {!isLatest && (
                         <button type="button" className="btn-text" disabled={busy} onClick={() => void rollback(v.no)}>
                           回到这一版

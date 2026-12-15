@@ -19,6 +19,10 @@ import type { EventBusPort } from "../events/bus.js";
 import type { RunnerService } from "../services/runner.service.js";
 import type { PublishService } from "../services/publish.service.js";
 import type { SandboxDriverPort } from "../sandbox/sandbox.service.js";
+import type { PreviewService } from "../services/preview.service.js";
+import { PREVIEW_PREFIX } from "../lib/preview-url.js";
+import { previewRoutes } from "./preview.js";
+import { staticWeb } from "./static.js";
 import { logError } from "../lib/log.js";
 
 export interface AppDeps {
@@ -35,6 +39,7 @@ export interface AppDeps {
   sandboxes: SandboxDriverPort;
   runner: RunnerService;
   publish: PublishService;
+  preview: PreviewService;
 }
 
 export interface AppEnv {
@@ -61,6 +66,15 @@ export function isDbUnavailableError(e: unknown): boolean {
 export function createApp(deps: AppDeps) {
   const app = new Hono<AppEnv>();
   const { settings } = deps;
+
+  // 生成应用的反代面先于会话中间件挂载: 它是给第三方访问的不可信内容面,
+  // 凭地址里的访问键放行, 与平台会话无关 — 不读 cookie、不查会话表。
+  app.route(PREVIEW_PREFIX, previewRoutes(deps.preview, settings.storage.masterKey));
+  // 界面静态资源同理不需要会话 (会话只在 /api 上有意义)。
+  if (settings.server.webDistDir) app.use("*", staticWeb(settings.server.webDistDir));
+  // 浏览器对没有声明图标的页面 (生成应用被单独打开时) 会自动取站点根的
+  // /favicon.ico; 界面自己的图标是 favicon.svg。明确回「没有」, 不留 404。
+  app.get("/favicon.ico", (c) => c.body(null, 204));
 
   app.use("*", async (c, next) => {
     c.set("requestId", randomUUID());

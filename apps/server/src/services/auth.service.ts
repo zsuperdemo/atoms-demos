@@ -99,6 +99,7 @@ export class AuthService {
         usedCny,
         activeRuns,
       },
+      platform: { demoMode: this.settings.llm.provider === "fake" },
     };
   }
 }

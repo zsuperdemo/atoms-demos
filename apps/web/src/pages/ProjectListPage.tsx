@@ -133,6 +133,12 @@ export function ProjectListPage({
             </button>
           </div>
         </form>
+        {me.platform.demoMode && (
+          <p className="small muted demo-note" role="note">
+            <span className="demo-badge">演示模式</span>
+            现在用的是内置的示例生成器, 没有接入真实大模型: 做得很快、不花钱, 但做出来的样子是固定套路。
+          </p>
+        )}
         <div className="example-cards">
           <span className="small muted example-lead">不知道说什么? 点一个现成的:</span>
           <div className="example-grid">

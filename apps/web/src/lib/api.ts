@@ -105,7 +105,9 @@ export const api = {
   stopRun: (id: string, runId: string) =>
     call<{ run: RunDTO }>("POST", `/api/projects/${id}/runs/${runId}/stop`),
   restartSandbox: (id: string) =>
-    call<{ preview: { status: string; url: string; port: number } }>("POST", `/api/projects/${id}/sandbox/restart`),
+    call<{ preview: { status: string; url: string } }>("POST", `/api/projects/${id}/sandbox/restart`),
+  /** 某一版代码的下载地址 (zip; 浏览器直接当链接用, 会话 cookie 随同源请求带上)。 */
+  versionExportUrl: (id: string, no: number) => `/api/projects/${id}/versions/${no}/export`,
   rollbackVersion: (id: string, no: number) =>
     call<{ version: VersionDTO }>("POST", `/api/projects/${id}/versions/${no}/rollback`),
   // 发布门: blocked 以 409 + data 返回 (业务结果非异常), 故单独解析不走 call 的抛错路径

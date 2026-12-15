@@ -96,7 +96,8 @@ export function previewStatusWord(status: string | null | undefined): string {
   switch (status) {
     case "ready": return "可以试用";
     case "starting": return "正在准备";
-    case "stopped": return "已停止";
+    // 停止不等于不可用: 久无人访问的应用会休息, 再次打开时平台就地唤醒
+    case "stopped": return "休息中，打开时自动唤醒";
     case "error": return "出了问题";
     default: return "还没生成";
   }

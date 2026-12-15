@@ -289,7 +289,7 @@ docs/code-audit/GAP-INVENTORY.md):
   R08–R14 全过 (子集轮 82/82); test-all 首轮 484 项中
   e2e-p3、review.fable 两套件因 /tmp 磁盘耗尽失败、单独复跑
   全绿 (环境问题非回归), 单次全跑全绿凭据 UNOBSERVED;
-  e2e.fastcode 未跑 (正交面)。详见总册第八节。
+  e2e.fastcode 未跑 (正交面)。详见总册第九节。
 - 残余: B5 平台自签令牌加类型前缀的契约变更未在本包内
   (只做识别侧), 待裁决。
 
@@ -302,7 +302,100 @@ docs/code-audit/GAP-INVENTORY.md):
   review.fable) 的 PG 数据/项目目录常量自 /tmp 迁至盘面
   /opt/atoms-test-scratch/ (ui-fullchain 先例), 全量以
   TMPDIR 指向该盘面运行; 他线 /tmp 占用未动, 本线陈旧残留
-  已清 (清单见总册第八节补跑凭据)。
+  已清 (清单见总册第九节补跑凭据)。
 - 期间 VM 重建清掉测试 PG 环境, 已按 D4 路线重建
   (embedded-postgres native 全树 + atomspg 用户)。
 
+## 预览反代与全链路梳理轮 (2026-12-15, 工作树未提交)
+
+本轮在一台 Windows 11 开发机 (东八区, 无 Docker) 上完成并实测。上文
+「已知缺口」里的「预览 URL 为本机 127.0.0.1 直连端口」自本轮起关闭。
+
+### 形态变化
+
+- **预览与发布地址改为平台同源反代**: `/p/<项目id>-<访问键>/`, 访问键由
+  主密钥派生; 沙箱的回环地址与端口不再出 HTTP 边界 (检查员探针仍走
+  回环)。地址不随端口、版本、沙箱重启、平台重启变化。
+- **浏览器一侧的隔离**: 反代响应一律带 CSP sandbox, 生成应用落在不透明
+  源 — 读不到平台会话 cookie, 调平台接口被跨源策略拦下; 页面里
+  `fetch("/api/items")` 这类根绝对写法由注入的桥接脚本改写到本项目
+  前缀, 既有项目不必重新生成。
+- **沙箱生命周期**: 打开地址时按需唤醒 (单飞, 生成进行中不抢跑);
+  闲置回收 (SANDBOX_IDLE_STOP_MS, 默认 15 分钟, 0 关闭); 平台启动时
+  对账 (上一个进程留下的 ready 行一律标 stopped); 沙箱在平台进程消失
+  后自行退出 (Windows 上同样生效)。
+- **单端口与一条命令**: 设 WEB_DIST_DIR 后 server 同端口托管界面;
+  `pnpm start` (scripts/start-local.mjs) 自带数据库、主密钥、构建、
+  迁移, 不需要任何预先配置。仓库根 Dockerfile 为同一形态的单镜像。
+- **工作区有自己的地址**: `/projects/<id>`, 可刷新、可前进后退、可直接
+  打开; 打不开的地址说人话并回首页。
+- **演示模式如实标明**: 平台用内置示例生成器时, /api/me 带
+  platform.demoMode, 首页输入框下方标明「演示模式」及其含义。
+- **代码导出 (总册乙类 E-05)**: 版本卡「下载代码」, 任何一版都能导出
+  zip (取该版提交里的 app 目录 + 说明文件), 旧版不必先回滚。
+  E-05 原列为待裁决项 (实现或撤销); 本轮按「对齐参考产品、补全缺失」
+  的整体指令实现, 不涉及花费与不可逆动作, 如不需要可整块撤掉
+  (runner.exportVersion / gitArchiveZip / 一条路由 / 一个链接)。
+
+### 本轮查出并修复的真实缺陷 (每条有对照证据)
+
+1. **端口账本撞唯一约束**: stopped/error 行仍占着端口号, 而端口分配只
+   把 ready 行算作占用 — 另一个项目分到同一端口时写账本即报
+   sandboxes_port_unique。修法: 写入时先让非 ready 的旧行让出端口。
+   证据: sandbox.pool 的让位检查, 撤掉修复即以该约束报错失败。
+2. **日期读出来是前一天**: date 列被驱动解析成「本机时区零点」这个
+   时刻, 再序列化成 UTC 时间戳; 平台跑在东八区时, 用户填的 12 月
+   15 日显示成 12 月 14 日 (此前的验证机在零时区, 所以从未显形)。
+   修法: 连接池对 date 列按原文读出 (src/db/pool.ts)。证据: e2e 把
+   服务进程钉在东八区, 撤掉修复读回的是 "2026-12-14T16:00:00.000Z"。
+3. **界面全链路第一轮套件空跑却报全绿**: 不带 --only 时把 argv[0]
+   当成场景过滤集, 一个场景都不跑, 照样打印上一次的结果。修掉后
+   暴露出它的断言早已与改版后的界面不符; 该脚本的全部编号已并入
+   第二轮套件, 故退役 (apps/server/tests/ui-fullchain.ts 删除,
+   docs/ui-fullchain/ 留作历史)。全量回归改跑第二轮套件的三相。
+4. **版本卡旧版的「打开这一版」名不副实**: 每张卡都挂着预览链接, 但
+   预览跑的永远是当前版, 点旧版打开的其实是最新版。现在只有最新版
+   给「打开这一版」, 旧版给「回到这一版」与「下载代码」。
+5. **开发形态两处 (本轮引入、同轮查出并修复)**: vite 代理键 "/p" 是
+   前缀匹配, 把界面自己的 /projects/<id> 吞给了 server, 刷新即 404;
+   vite 自带的跨源中间件抢答预检, 预览里的写操作全被浏览器拦下。
+   改为正则键 + cors:false。单端口形态不经 vite, 不受影响。
+6. 界面套件里一处等待早已改掉的文案 (每轮白等 15 秒)、全量跑合并
+   旧账本 (改名或删除的编号会带着旧的 pass 留在账上) 一并清掉。
+
+### 测试面
+
+- 套件全部跨平台 (Windows 与 Linux 同一条命令): 数据库集群的发现与
+  启停收敛到 scripts/lib/pg-local.mjs 一处, 套件与启动器共用。
+- 新增套件: preview.unit (反代/唤醒/回收/界面托管)、preview.browser
+  (真实 Chrome 隔离实测, 含平台强杀重启后同一地址就地恢复)。
+- 界面全链路 (ui-fullchain2): 88 点, 全量回归里按主面 / sim-flaky /
+  sim-broken 三相各起一套服务栈实跑。本轮新增 H14 (演示模式)、
+  R15 (下载代码)、X05 (工作区地址)、X06 (打不开的地址); K01/K02
+  (键盘可达性) 由「以代码为据」改为真实按键在浏览器里实测;
+  R05、X03 按新行为改写。点位清单见 docs/ui-fullchain2/FEATURE-MATRIX.md。
+- **全量回归实测**: `node scripts/test-all.mjs` 单次全跑 ALL GREEN
+  (退出码 0, 25 个门/套件, 711 项检查, 运行时 PASS 计数口径), 完整
+  汇总: docs/full-audit-20261215/testall-preview-proxy-round.txt。
+  逐套件: arch.fitness 11 / settings.unit 22 / qa.synth 6 / scan.unit 28 /
+  page.render 10 / codegen.snapshot 8 / provider.contract 28 / pool.unit 2 /
+  preview.unit 85 / sandbox.pool 29 / integration 20 / runner.gaps 39 /
+  e2e 132 / e2e-p2 81 / e2e-p3 14 / preview.browser 15 /
+  ui-fullchain2 主面 86 + sim-flaky 1 + sim-broken 1 / review.fable 93。
+  与上一轮 529 项不可直接相减: 第一轮界面套件的 69 项退役 (其结果
+  本就是空跑沿用的旧账), 新增与扩充的检查见上。
+
+### UNOBSERVED (未实测, 不作结论)
+
+- Docker 镜像与 docker compose: 本机无 Docker, 只做了静态核对; 同一套
+  单端口形态由 `pnpm start` 实测。
+- Linux 上的复跑: 本轮全部实测在 Windows 上; 套件此前在 Linux 上跑过,
+  但本轮改动之后没有在 Linux 复跑。
+- e2e.fastcode (付费, 真实模型): 本轮未跑。
+- 启动器在终端窗口被直接关掉时的收尾: 已接 SIGHUP/SIGBREAK (先停平台
+  再停数据库), 但本机无法模拟触发, 未实测。实测到的是另一条路: 启动器
+  被强杀后数据库留在后台, 下一次 `pnpm start` 能接管并继续 (数据仍在)。
+- 飞书文档里的「评估维度」原文: 该页面需要登录, 本轮没有读到原文,
+  对齐依据是仓库内既有的转述 (docs/SUBMISSION.md) 与参考产品公开页面。
+- anyone / codespecs / uispecs 三个技能: 本机上读取被拒 (权限), 本轮
+  只按全局说明里写明的原则执行, 未读到技能正文。

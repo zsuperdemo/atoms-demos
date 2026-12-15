@@ -116,9 +116,20 @@ server.listen(PORT, "127.0.0.1", () => {
   console.log(`app-runtime listening on 127.0.0.1:${PORT} project=${PROJECT_ID}`);
 });
 
-// 孤儿自清: 平台进程退出后本进程被 init 收养 (ppid=1), 此时预览已无
-// 意义, 自行退出防端口与进程泄漏 (池进程与冷启进程同适用)。
+// 孤儿自清: 平台进程退出后本进程已无意义, 自行退出防端口与进程泄漏
+// (池进程与冷启进程同适用)。两种系统两种表现都要认: POSIX 下孤儿被
+// init 收养, ppid 会变; Windows 不改挂父进程, ppid 永远是启动时的值,
+// 只能探测那个进程是否还在 (信号 0 只探测不投递; EPERM = 在但无权)。
 const bootPpid = process.ppid;
+function parentGone() {
+  if (process.ppid !== bootPpid) return true;
+  try {
+    process.kill(bootPpid, 0);
+    return false;
+  } catch (e) {
+    return e?.code !== "EPERM";
+  }
+}
 setInterval(() => {
-  if (process.ppid !== bootPpid) process.exit(0);
+  if (parentGone()) process.exit(0);
 }, 1000).unref();

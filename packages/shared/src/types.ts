@@ -42,6 +42,11 @@ export interface MeDTO {
   user: UserDTO;
   csrfToken: string;
   quota: { dailyBudgetCny: number; usedCny: number; activeRuns: number };
+  /**
+   * 平台当前的运行形态。demoMode = 生成走内置示例生成器 (不调用真实大模型):
+   * 界面据此如实标明, 免得使用者把固定套路的产出当成模型按描述写出来的。
+   */
+  platform: { demoMode: boolean };
 }
 
 /** 破坏性变更清单项 (G-04): 迭代增量相对基线删除字段或改变字段类型。 */
@@ -105,8 +110,9 @@ export interface MessageDTO {
 
 export interface PreviewDTO {
   status: string;
+  /** 平台反代路径 (/p/<访问键>/, 与平台同源); 项目尚无版本时为 null。
+   * 沙箱的本机端口是平台内部事实, 不出边界。 */
   url: string | null;
-  port: number | null;
 }
 
 export interface VersionDTO {

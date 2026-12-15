@@ -7,12 +7,13 @@
  */
 import type { Client } from "pg";
 import { bootSuite, createCheck, makeClient, sleep, type Session } from "./harness.js";
+import { scratchPath, tmpLog } from "./pg-env.js";
 
 const PG_PORT = 55434;
-const DATA_DIR = "/opt/atoms-test-scratch/atoms-pg-data-e2e"; // 迁盘面: /tmp 512MB tmpfs 多线共用曾写满 (ui-fullchain 先例)
+const DATA_DIR = scratchPath("atoms-pg-data-e2e");
 const HTTP_PORT = 18082;
 const BASE = `http://127.0.0.1:${HTTP_PORT}`;
-const PROJECTS_DIR = "/opt/atoms-test-scratch/atoms-projects-e2e";
+const PROJECTS_DIR = scratchPath("atoms-projects-e2e");
 
 const { check, bump, finish } = createCheck();
 const { guest, api, waitRunStatus, readSse } = makeClient(BASE);
@@ -30,7 +31,7 @@ const CASES: CaseDef[] = [
   { name: "待办清单", requirement: "做一个待办事项应用", markerField: "title",
     payload: { title: "E2E买牛奶", done: false } },
   { name: "记账本", requirement: "做一个记账本应用，记录每天的消费支出", markerField: "item",
-    payload: { item: "E2E午餐", amount: 25.5, category: "餐饮" } },
+    payload: { item: "E2E午餐", amount: 25.5, category: "餐饮", spent_on: "2026-12-15" } },
   { name: "图书管理", requirement: "做一个图书管理应用", markerField: "title",
     payload: { title: "E2E三体", author: "刘慈欣" } },
   { name: "留言板(澄清回合)", requirement: "做个留言板", markerField: "content",
@@ -89,15 +90,37 @@ async function runCase(s: Session, def: CaseDef, pg: Client): Promise<void> {
   );
   const previewUrl = detail.json.data.preview.url;
   check("预览 URL 存在", !!previewUrl);
+  // 对外地址是平台反代路径 (同源、带访问键), 不是沙箱的本机回环地址 —
+  // 后者离开本机不可达, 部署后预览与发布链接即全部失效。
+  check("预览地址是平台反代路径 /p/<项目id>-<访问键>/",
+    new RegExp(`^/p/${pid}-[0-9a-f]{16}/$`).test(previewUrl ?? ""), String(previewUrl));
+  check("详情不向浏览器暴露沙箱回环地址与端口",
+    !JSON.stringify(detail.json.data).includes("127.0.0.1") && !("port" in detail.json.data.preview),
+    JSON.stringify(detail.json.data.preview));
   const ver = detail.json.data.latestVersion;
   check("版本卡四要素 (分支/测试结果/预览链接/描述)",
     !!ver && !!ver.branch && !!ver.testResult && !!ver.previewUrl && ver.summary.length > 0,
     JSON.stringify(ver));
 
-  const base = previewUrl!.replace(/\/$/, "");
-  const home = await fetch(base);
+  check("版本卡预览链接即当前预览地址", ver?.previewUrl === previewUrl, String(ver?.previewUrl));
+  const base = `${BASE}${previewUrl!.replace(/\/$/, "")}`;
+  const home = await fetch(`${base}/`);
   const homeHtml = await home.text();
   check("预览首页 200 且含应用标题", home.status === 200 && homeHtml.includes("<h1>"), String(home.status));
+  // 生成页用根绝对地址取数 (fetch("/api/items")); 挂到 /p/<键>/ 下须由
+  // 注入的桥接脚本改写到本项目前缀, 否则会打到平台自己的 /api。
+  check("预览页已注入本项目前缀的地址桥接",
+    homeHtml.includes(`var B="${previewUrl!.replace(/\/$/, "")}"`));
+  // 生成应用是不可信内容且与平台同源: 响应级 CSP sandbox 把它关进
+  // 不透明源, 读不到平台 cookie、也调不动平台 API (含新标签页直接打开)。
+  const csp = home.headers.get("content-security-policy") ?? "";
+  check("预览响应带 CSP sandbox 且不放行同源",
+    csp.startsWith("sandbox ") && !csp.includes("allow-same-origin"), csp);
+  const noSlash = await fetch(base, { redirect: "manual" });
+  check("预览地址缺尾斜杠 308 补全", noSlash.status === 308 && noSlash.headers.get("location") === previewUrl,
+    `${noSlash.status} ${noSlash.headers.get("location")}`);
+  const wrongKey = await fetch(`${BASE}/p/${pid}-0000000000000000/`);
+  check("访问键不对 404 (只知道项目 id 打不开应用)", wrongKey.status === 404, String(wrongKey.status));
 
   const post = await fetch(`${base}/api/items`, {
     method: "POST", headers: { "content-type": "application/json" },
@@ -106,6 +129,11 @@ async function runCase(s: Session, def: CaseDef, pg: Client): Promise<void> {
   check("预览内 POST 数据 201", post.status === 201, String(post.status));
   const list1 = (await (await fetch(`${base}/api/items`)).json() as { data: { items: Record<string, unknown>[] } }).data;
   check("预览内读回数据", list1.items.some((r) => r[def.markerField] === def.payload[def.markerField]));
+  if (typeof def.payload["spent_on"] === "string") {
+    // 服务进程钉在东八区 (见 bootSuite env): 日期若被当成时刻, 这里读回的是前一天
+    const row = list1.items.find((r) => r[def.markerField] === def.payload[def.markerField]);
+    check("日期字段原样读回 (日历日期不随服务器时区漂移)", row?.["spent_on"] === def.payload["spent_on"], JSON.stringify(row?.["spent_on"]));
+  }
 
   // 持久化双验: 平台 detail 刷新 (等价页面刷新) + 沙箱进程重启后数据仍在
   const restart = await api(s, "POST", `/api/projects/${pid}/sandbox/restart`);
@@ -237,8 +265,9 @@ async function main(): Promise<void> {
   const suite = await bootSuite({
     pgPort: PG_PORT, dataDir: DATA_DIR, httpPort: HTTP_PORT, dbName: "atoms_p1",
     projectsDir: PROJECTS_DIR, sandboxStart: 19200, sandboxEnd: 19299,
-    pgLogFile: "/tmp/atoms-pg-e2e.log",
-    env: { PLATFORM_INTERNAL_URL: BASE, APPROVAL_TIMEOUT_MS: "3000", APPROVAL_SWEEP_MS: "200" },
+    pgLogFile: tmpLog("atoms-pg-e2e.log"),
+    // TZ: 服务进程固定跑在东八区 — 日期/时间面的时区问题在零时区的机器上不显形
+    env: { PLATFORM_INTERNAL_URL: BASE, APPROVAL_TIMEOUT_MS: "3000", APPROVAL_SWEEP_MS: "200", TZ: "Asia/Shanghai" },
   });
   try {
     const s = await guest();

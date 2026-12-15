@@ -3,4 +3,5 @@ dist/
 .env
 *.log
 .pgdata/
+.atoms-local/
 docs/submission-video/work/

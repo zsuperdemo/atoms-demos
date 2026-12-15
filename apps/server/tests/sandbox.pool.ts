@@ -4,22 +4,20 @@
  * 进程 (pid 相同) 且页面与数据零串扰; ③池关闭 (size=0) 时回到逐次
  * 冷启语义; ④池控制面无 secret 拒绝 (fail-closed)。
  */
-import { execFile } from "node:child_process";
 import { createServer } from "node:http";
-import { mkdir, rm } from "node:fs/promises";
-import { promisify } from "node:util";
+import { rm } from "node:fs/promises";
+import path from "node:path";
 import { createPool, type Db } from "../src/db/pool.js";
 import { runMigrations } from "../src/db/migrate.js";
 import { SandboxesRepo } from "../src/db/repositories/sandboxes.repo.js";
 import { loadSettings } from "../src/config/settings.js";
 import { SubprocessSandboxDriver } from "../src/sandbox/sandbox.service.js";
+import { listCommandLines, scratchPath, startPg, tmpLog } from "./pg-env.js";
 
-const execFileP = promisify(execFile);
-const PG_BIN = "/opt/atoms-pg/native/bin";
 const PG_PORT = 55443;
-const DATA_DIR = "/opt/atoms-gaps/pgdata-sandbox-pool";
+const DATA_DIR = scratchPath("pgdata-sandbox-pool");
 const DB_URL = `postgres://postgres@127.0.0.1:${PG_PORT}/postgres`;
-const PROJECTS_DIR = "/opt/atoms-gaps/projects-sandbox-pool";
+const PROJECTS_DIR = scratchPath("projects-sandbox-pool");
 
 let failures = 0;
 function check(name: string, cond: boolean, detail?: string): void {
@@ -58,13 +56,8 @@ const stub = createServer((req, res) => {
 });
 
 async function main(): Promise<void> {
-  await rm(DATA_DIR, { recursive: true, force: true });
-  await rm(PROJECTS_DIR, { recursive: true, force: true });
-  await mkdir(DATA_DIR, { recursive: true });
-  await execFileP("chown", ["-R", "atomspg:atomspg", "/opt/atoms-gaps"]);
-  const asPg = (bin: string, args: string[]) => execFileP("runuser", ["-u", "atomspg", "--", bin, ...args]);
-  await asPg(`${PG_BIN}/initdb`, ["-D", DATA_DIR, "-U", "postgres", "--auth=trust", "--no-instructions"]);
-  await asPg(`${PG_BIN}/pg_ctl`, ["-D", DATA_DIR, "-o", `-p ${PG_PORT} -k /tmp`, "-l", "/opt/atoms-gaps/pg-sandbox-pool.log", "start"]);
+  await rm(PROJECTS_DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  const cluster = await startPg({ port: PG_PORT, dataDir: DATA_DIR, logFile: tmpLog("pg-sandbox-pool.log") });
   const stubPort = await new Promise<number>((resolve) => {
     stub.listen(0, "127.0.0.1", () => resolve((stub.address() as { port: number }).port));
   });
@@ -76,7 +69,7 @@ async function main(): Promise<void> {
     const u = await pool.query<{ id: string }>(
       "insert into users (name) values ('pool-test') returning id");
     const owner = u.rows[0]!.id;
-    for (const pid of ["proja001", "projb001", "projc001"]) {
+    for (const pid of ["proja001", "projb001", "projc001", "projd001"]) {
       await pool.query(
         `insert into projects (id, owner_id, name, client_id, db_role, db_password_enc)
          values ($1, $2, $3, gen_random_uuid(), $4, '\\x00')`,
@@ -151,6 +144,61 @@ async function main(): Promise<void> {
     check("池关闭时重启换新进程 (冷启)", pidC2 !== pidC1, `${pidC1} vs ${pidC2}`);
     await cold.stop("projc001");
 
+    // ---- 端口登记让位: 已停止的行留着端口只为重启时优先复用, 不是占用;
+    //      另一个项目分到这个端口时旧行须让出登记, 否则撞端口唯一键 ----
+    const cRow = (await sandboxes.get("projc001"))!;
+    check("停止后的行留着端口作复用线索", cRow.status === "stopped" && cRow.port !== null, JSON.stringify(cRow));
+    await cold.writeAppFiles("projd001", page("DeltaApp"));
+    const optsD = { appToken: "tok-d", platformInternalUrl: platformUrl };
+    let dStart: { port: number } | null = null;
+    let dErr = "";
+    try {
+      dStart = await cold.start("projd001", optsD);
+    } catch (e) {
+      dErr = e instanceof Error ? e.message : String(e);
+    }
+    check("另一项目分到已停止项目留下的端口: 启动成功, 不撞唯一键",
+      dStart !== null && dStart.port === cRow.port, dErr || `${dStart?.port} vs ${cRow.port}`);
+    const cAfter = (await sandboxes.get("projc001"))!;
+    check("让位后旧行端口清空、状态仍为 stopped", cAfter.port === null && cAfter.status === "stopped", JSON.stringify(cAfter));
+
+    // ---- 闲置回收: 判定与停止在同一把项目锁内 ----
+    const age = () => pool.query("update sandboxes set last_active_at = now() - interval '2 hours' where project_id = 'projd001'");
+    const statusD = async () => (await sandboxes.get("projd001"))!.status;
+    const healthyD = async () => {
+      const row = (await sandboxes.get("projd001"))!;
+      if (row.status !== "ready" || !row.port) return false;
+      return fetch(`http://127.0.0.1:${row.port}/healthz`).then((r) => r.ok).catch(() => false);
+    };
+    check("刚启动的沙箱不算闲置, 不回收",
+      (await cold.stopIfIdle("projd001", 60_000)) === false && (await statusD()) === "ready");
+    await age();
+    check("超时未访问的在线沙箱进入闲置清单", (await sandboxes.listIdle(60_000)).includes("projd001"));
+    await sandboxes.touch("projd001");
+    check("访问记账后退出闲置清单", !(await sandboxes.listIdle(60_000)).includes("projd001"));
+    // 回收与重启撞在一起: 无论谁先拿到锁, 结束时沙箱必须在线
+    await age();
+    const [reapedFirst] = await Promise.all([cold.stopIfIdle("projd001", 60_000), cold.restart("projd001", optsD)]);
+    check("回收先到、重启后到: 回收生效, 重启把它拉回在线", reapedFirst === true && await healthyD());
+    await age();
+    const [, reapedSecond] = await Promise.all([cold.restart("projd001", optsD), cold.stopIfIdle("projd001", 60_000)]);
+    check("重启先到、回收后到: 锁内复核已不闲置, 不误杀新进程", reapedSecond === false && await healthyD());
+    await age();
+    const pidD = (await sandboxes.get("projd001"))!.pid!;
+    check("闲置沙箱被回收: 进程退出、账本改记 stopped",
+      (await cold.stopIfIdle("projd001", 60_000)) === true && (await statusD()) === "stopped");
+    await sleep(300);
+    check("被回收的冷启进程确已退出", !alive(pidD));
+
+    // ---- 启动对账: 上一代登记的在线行全部改记停止, 不再计作端口占用 ----
+    const dAgain = await cold.start("projd001", optsD);
+    check("对账前在线行计入端口占用", (await sandboxes.usedPorts()).has(dAgain.port));
+    const marked = await sandboxes.markAllStopped();
+    check("启动对账改记在线行并返回行数", marked === 1 && (await statusD()) === "stopped", String(marked));
+    check("对账后不再计作端口占用", !(await sandboxes.usedPorts()).has(dAgain.port));
+    check("再对一次无行可改 (幂等)", (await sandboxes.markAllStopped()) === 0);
+    await cold.stop("projd001");
+
     // ---- 项目锁条目回收 (全链路梳理 A-05): 全部锁链走完后表中不留条目 ----
     const locksOf = (d: unknown) => (d as { projectLocks: Map<string, unknown> }).projectLocks;
     check("A-05 项目锁条目已回收 (两驱动锁表为空)",
@@ -161,17 +209,15 @@ async function main(): Promise<void> {
     // 池进程按设计在 stop 后存活待复用, 测试退出前须按运行时路径认领
     // 本套件的池进程并终止, 否则逐轮泄漏占满端口区间 (实测教训)。
     try {
-      const { readdir, readFile } = await import("node:fs/promises");
-      for (const name of await readdir("/proc")) {
-        if (!/^\d+$/.test(name)) continue;
-        const cmd = await readFile(`/proc/${name}/cmdline`, "utf8").catch(() => "");
-        if (cmd.includes(`${PROJECTS_DIR}/.pool/server.mjs`) || cmd.includes(`${PROJECTS_DIR}-cold`)) {
-          try { process.kill(Number(name), "SIGKILL"); } catch { /* gone */ }
+      const poolRuntime = path.join(PROJECTS_DIR, ".pool", "server.mjs");
+      for (const { pid, cmd } of await listCommandLines()) {
+        if (cmd.includes(poolRuntime) || cmd.includes(`${PROJECTS_DIR}-cold`)) {
+          try { process.kill(pid, "SIGKILL"); } catch { /* gone */ }
         }
       }
     } catch { /* cleanup best effort */ }
     await pool.end().catch(() => undefined);
-    await asPg(`${PG_BIN}/pg_ctl`, ["-D", DATA_DIR, "stop", "-m", "fast"]).catch(() => undefined);
+    await cluster.stop().catch(() => undefined);
   }
   console.log(failures === 0 ? "\nSANDBOX POOL ALL GREEN" : `\nSANDBOX POOL FAILURES: ${failures}`);
   process.exit(failures === 0 ? 0 : 1);

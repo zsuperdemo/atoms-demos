@@ -9,13 +9,14 @@
 import { writeFile, unlink } from "node:fs/promises";
 import path from "node:path";
 import type { Client } from "pg";
-import { bootSuite, createCheck, makeClient, sleep, type Session } from "./harness.js";
+import { bootSuite, createCheck, makeClient, readZip, sleep, type Session } from "./harness.js";
+import { scratchPath, tmpLog } from "./pg-env.js";
 
 const PG_PORT = 55435;
-const DATA_DIR = "/opt/atoms-test-scratch/atoms-pg-data-e2e-p2"; // 迁盘面: /tmp 512MB tmpfs 多线共用曾写满 (ui-fullchain 先例)
+const DATA_DIR = scratchPath("atoms-pg-data-e2e-p2");
 const HTTP_PORT = 18083;
 const BASE = `http://127.0.0.1:${HTTP_PORT}`;
-const PROJECTS_DIR = "/opt/atoms-test-scratch/atoms-projects-e2e-p2";
+const PROJECTS_DIR = scratchPath("atoms-projects-e2e-p2");
 
 const { check, bump, finish } = createCheck();
 const { guest, api, waitRunStatus } = makeClient(BASE, { waitTimeoutMs: 120_000 });
@@ -56,7 +57,7 @@ async function scenarioA(s: Session, pg: Client): Promise<void> {
   let d = await detail(s, pid);
   check("v1 版本落账 (latest=1)", d.latestVersionNo === 1 && d.versions.length === 1, JSON.stringify(d.latestVersionNo));
   check("v1 版本带对话锚点", !!d.versions[0]?.anchorMessageId);
-  const base1 = d.preview.url!.replace(/\/$/, "");
+  const base1 = `${BASE}${d.preview.url!.replace(/\/$/, "")}`;
 
   const post1 = await fetch(`${base1}/api/items`, {
     method: "POST", headers: { "content-type": "application/json" },
@@ -71,7 +72,7 @@ async function scenarioA(s: Session, pg: Client): Promise<void> {
   check("迭代 run succeeded", st2 === "succeeded", st2);
   d = await detail(s, pid);
   check("迭代后版本=2", d.latestVersionNo === 2 && d.versions.length === 2, JSON.stringify(d.latestVersionNo));
-  const base2 = d.preview.url!.replace(/\/$/, "");
+  const base2 = `${BASE}${d.preview.url!.replace(/\/$/, "")}`;
 
   const listOld = (await (await fetch(`${base2}/api/items`)).json() as { data: { items: Record<string, unknown>[] } }).data;
   const oldRow = listOld.items.find((r) => r["title"] === "迭代前数据");
@@ -105,7 +106,7 @@ async function scenarioA(s: Session, pg: Client): Promise<void> {
   check("回滚版本带对话锚点", !!rb.json.data.version.anchorMessageId);
   d = await detail(s, pid);
   check("回滚后当前版本=3 (restore 行)", d.latestVersionNo === 3 && d.versions.length === 3, JSON.stringify(d.latestVersionNo));
-  const base3 = d.preview.url!.replace(/\/$/, "");
+  const base3 = `${BASE}${d.preview.url!.replace(/\/$/, "")}`;
   const home3 = await (await fetch(base3)).text();
   check("回滚后页面回到 v1 (无 priority 输入项)", !home3.includes('name="priority"'));
   const listAfterRb = (await (await fetch(`${base3}/api/items`)).json() as { data: { items: Record<string, unknown>[] } }).data;
@@ -116,6 +117,37 @@ async function scenarioA(s: Session, pg: Client): Promise<void> {
   check("回滚动作进对话流", msgs.json.data.items.some((m) => m.content.includes("已回滚到版本 1")),
     JSON.stringify(msgs.json.data.items.map((m) => m.content.slice(0, 20))));
 
+  // --- 导出代码: 任何一版都能导, 旧版不必先回滚 (此刻运行的是 v3 = v1 的内容) ---
+  const exportZip = (no: string, cookie = s.cookie) =>
+    fetch(`${BASE}/api/projects/${pid}/versions/${no}/export`, { headers: cookie ? { cookie } : {} });
+  const ex2 = await exportZip("2");
+  check("导出 v2: 200 + zip 附件头", ex2.status === 200
+    && ex2.headers.get("content-type") === "application/zip"
+    && ex2.headers.get("content-disposition") === `attachment; filename="app-${pid}-v2.zip"`
+    && ex2.headers.get("cache-control") === "no-store",
+    `${ex2.status} ${ex2.headers.get("content-type")} ${ex2.headers.get("content-disposition")}`);
+  const zip2 = readZip(Buffer.from(await ex2.arrayBuffer()));
+  const dir2 = `app-${pid}-v2/`;
+  const expected = ["README.md", "app.json", "db/schema.sql", "server.mjs", "web/index.html"];
+  check("导出包含页面/表结构/应用说明/运行脚本/说明文件", expected.every((f) => zip2.has(dir2 + f)),
+    [...zip2.keys()].join(","));
+  check("导出包不夹带版本库与运行日志", [...zip2.keys()].every((k) => k.startsWith(dir2) && !k.includes(".git") && !k.includes("sandbox.log")),
+    [...zip2.keys()].join(","));
+  check("导出的 v2 页面是 v2 的内容 (含 priority 输入项), 不是当前运行的那一版",
+    (zip2.get(`${dir2}web/index.html`)?.toString("utf8") ?? "").includes('name="priority"'));
+  check("导出的 v2 表结构含 priority 列", (zip2.get(`${dir2}db/schema.sql`)?.toString("utf8") ?? "").includes("priority"));
+  check("说明文件中文未乱码且标明版本", (zip2.get(`${dir2}README.md`)?.toString("utf8") ?? "").includes("应用代码 (第 2 版)"),
+    (zip2.get(`${dir2}README.md`)?.toString("utf8") ?? "").slice(0, 40));
+  const zip1 = readZip(Buffer.from(await (await exportZip("1")).arrayBuffer()));
+  check("导出的 v1 页面不含 priority 输入项",
+    zip1.has(`app-${pid}-v1/web/index.html`) && !zip1.get(`app-${pid}-v1/web/index.html`)!.toString("utf8").includes('name="priority"'));
+  check("导出不存在的版本 404", (await exportZip("99")).status === 404);
+  check("导出版本号非法 422", (await exportZip("2abc")).status === 422);
+  check("未登录导出 401", (await exportZip("2", "")).status === 401);
+  const stranger = await guest();
+  const exOther = await exportZip("2", stranger.cookie);
+  check("别人的会话导不出我的代码", exOther.status === 404 || exOther.status === 403, String(exOther.status));
+
   // --- 从回滚点再迭代: 基线应为 v1 (无 priority), 再次加同字段应成功成 v4 ---
   const r3 = await createRunAuto(s, pid, "在待办应用里新增一个优先级字段 priority, 类型整数, 展示名 优先级");
   check("回滚后再迭代 kind=iterate", r3.json.data.run.kind === "iterate", r3.json.data.run.kind);
@@ -123,7 +155,7 @@ async function scenarioA(s: Session, pg: Client): Promise<void> {
   check("回滚后再迭代 succeeded", st3 === "succeeded", st3);
   d = await detail(s, pid);
   check("再迭代后版本=4", d.latestVersionNo === 4, JSON.stringify(d.latestVersionNo));
-  const home4 = await (await fetch(d.preview.url!.replace(/\/$/, ""))).text();
+  const home4 = await (await fetch(`${BASE}${d.preview.url!}`)).text();
   check("v4 页面含 priority 输入项", home4.includes('name="priority"'));
 }
 
@@ -392,7 +424,7 @@ async function scenarioC(s: Session): Promise<void> {
   const st3 = await waitRunStatus(s, pid, rid3, ["succeeded"]);
   check("确认删除后 succeeded", st3 === "succeeded", st3);
   let d = await detail(s, pid);
-  const home3 = await (await fetch(d.preview.url!.replace(/\/$/, ""))).text();
+  const home3 = await (await fetch(`${BASE}${d.preview.url!}`)).text();
   check("确认删除后页面无 due_date 输入项", !home3.includes('name="due_date"'));
   const d3b = await runDetailFull(s, pid, rid3);
   check("处置后待确认清单清空", d3b.run.destructiveChanges === null, JSON.stringify(d3b.run.destructiveChanges));
@@ -411,7 +443,7 @@ async function scenarioC(s: Session): Promise<void> {
   const st4 = await waitRunStatus(s, pid, rid4, ["succeeded"]);
   check("拒绝改型后 run 继续并 succeeded (未取消)", st4 === "succeeded", st4);
   d = await detail(s, pid);
-  const home4 = await (await fetch(d.preview.url!.replace(/\/$/, ""))).text();
+  const home4 = await (await fetch(`${BASE}${d.preview.url!}`)).text();
   check("拒绝改型后 done 仍为勾选框", home4.includes('name="done"') && home4.includes('type="checkbox"'));
 }
 
@@ -419,7 +451,7 @@ async function main(): Promise<void> {
   const suite = await bootSuite({
     pgPort: PG_PORT, dataDir: DATA_DIR, httpPort: HTTP_PORT, dbName: "atoms_p2",
     projectsDir: PROJECTS_DIR, sandboxStart: 19300, sandboxEnd: 19399,
-    pgLogFile: "/tmp/atoms-pg-e2e-p2.log",
+    pgLogFile: tmpLog("atoms-pg-e2e-p2.log"),
   });
   try {
     const s = await guest();

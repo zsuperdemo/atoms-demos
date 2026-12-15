@@ -6,6 +6,7 @@ import type { AppDataRepo } from "../db/repositories/appdata.repo.js";
 import type { EventsRepo } from "../db/repositories/events.repo.js";
 import type { EventBusPort } from "../events/bus.js";
 import type { SandboxDriverPort } from "../sandbox/sandbox.service.js";
+import { previewPathFor } from "../lib/preview-url.js";
 import { findingHash, scanAppFiles } from "../security/scan.js";
 
 export interface PublishDeps {
@@ -228,7 +229,9 @@ export class PublishService {
       versionNo: version.no, decision, findings: findings.length,
       critical: critical.length, anywayReason,
     });
-    const url = version.previewUrl;
+    // 发布链接恒为平台反代路径 (由项目 id 派生, 不取版本行里的存量值):
+    // 早期版本行存的是沙箱回环地址, 发给第三方即打不开。
+    const url = previewPathFor(this.deps.settings.storage.masterKey, projectId);
     await this.deps.appData.publishVersion(projectId, version.no, url);
     await this.emit(projectId, "publish.live", { versionNo: version.no, url, decision });
     return {

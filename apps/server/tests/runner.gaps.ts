@@ -4,9 +4,8 @@
  * 供应商行为才能触发的生产路径 (记账金额 / QA 修复回路 / 供应商失败出口)。
  * 平台 HTTP 面真实启动, 因为生成应用经内部数据 API 回连平台, 缺了它冒烟必假失败。
  */
-import { execFile } from "node:child_process";
-import { mkdir, rm } from "node:fs/promises";
-import { promisify } from "node:util";
+import { rm } from "node:fs/promises";
+import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { serve } from "@hono/node-server";
 import { Client } from "pg";
@@ -19,6 +18,7 @@ import { ProjectsRepo } from "../src/db/repositories/projects.repo.js";
 import { RunsRepo } from "../src/db/repositories/runs.repo.js";
 import { EventsRepo } from "../src/db/repositories/events.repo.js";
 import { SandboxesRepo } from "../src/db/repositories/sandboxes.repo.js";
+import { PreviewService } from "../src/services/preview.service.js";
 import { AppDataRepo } from "../src/db/repositories/appdata.repo.js";
 import { FilesRepo } from "../src/db/repositories/files.repo.js";
 import { InProcEventBus } from "../src/events/bus.js";
@@ -32,13 +32,12 @@ import { AuthService } from "../src/services/auth.service.js";
 import { ProjectsService } from "../src/services/projects.service.js";
 import { createApp } from "../src/http/app.js";
 import type { RunDTO, Spec } from "@atoms/shared";
+import { killByCommandLine, scratchPath, startPg, tmpLog } from "./pg-env.js";
 
-const execFileP = promisify(execFile);
-const PG_BIN = "/opt/atoms-pg/native/bin";
 const PG_PORT = 55437;
-const DATA_DIR = "/opt/atoms-gaps/pgdata";
+const DATA_DIR = scratchPath("pgdata");
 const HTTP_PORT = 18087;
-const PROJECTS_DIR = "/opt/atoms-gaps/projects";
+const PROJECTS_DIR = scratchPath("projects");
 const DB_URL = `postgres://postgres@127.0.0.1:${PG_PORT}/atoms_gaps`;
 
 let failures = 0;
@@ -75,7 +74,7 @@ interface NetOpts { dbUrl: string; httpPort: number; projectsDir: string; sbStar
 const NET1: NetOpts = { dbUrl: DB_URL, httpPort: HTTP_PORT, projectsDir: PROJECTS_DIR, sbStart: "19300", sbEnd: "19399" };
 const NET2: NetOpts = {
   dbUrl: `postgres://postgres@127.0.0.1:55439/atoms_gaps2`, httpPort: 18088,
-  projectsDir: "/opt/atoms-gaps/projects2", sbStart: "19400", sbEnd: "19499",
+  projectsDir: scratchPath("projects2"), sbStart: "19400", sbEnd: "19499",
 };
 
 async function bootHarness(provider: LLMProviderPort, net: NetOpts = NET1): Promise<Harness> {
@@ -107,10 +106,11 @@ async function bootHarness(provider: LLMProviderPort, net: NetOpts = NET1): Prom
     provider, sandbox, qa: new DeterministicQaJudge(),
   });
   const publish = new PublishService({ appData: appDataRepo, events: eventsRepo, bus, sandbox, settings, ownSecrets: async () => [] });
+  const preview = new PreviewService({ settings, sandboxesRepo, sandbox, appData: appDataRepo, runs: runsRepo });
   const app = createApp({
     settings, db: pool, auth, projects: projectsService,
     runs: runsRepo, events: eventsRepo, bus, appData: appDataRepo, files: filesRepo,
-    sandboxesRepo, sandboxes: sandbox, runner, publish,
+    sandboxesRepo, sandboxes: sandbox, runner, publish, preview,
   });
   const server = serve({ fetch: app.fetch, hostname: "127.0.0.1", port: net.httpPort });
   const owner = await usersRepo.create({ email: null, name: "访客", role: "guest" });
@@ -354,7 +354,9 @@ async function scenarioDataApiPut(): Promise<void> {
     const { rows } = await h.pool.query<{ preview_url: string }>(
       "select preview_url from versions where project_id = $1 order by no desc limit 1", [project.id],
     );
-    const base = rows[0]!.preview_url.replace(/\/?$/, "/");
+    // 版本行存的是平台反代路径 (/p/<访问键>/), 经本套件自起的平台端口访问
+    check("版本行预览地址是平台反代路径", /^\/p\/[0-9a-f]{8}-[0-9a-f]{16}\/$/.test(rows[0]!.preview_url), rows[0]!.preview_url);
+    const base = `http://127.0.0.1:${HTTP_PORT}${rows[0]!.preview_url}`;
     const post = await fetch(`${base}api/items`, {
       method: "POST", headers: { "content-type": "application/json" },
       body: JSON.stringify({ title: "原始标题", done: false }),
@@ -377,27 +379,22 @@ async function scenarioDataApiPut(): Promise<void> {
 }
 
 async function startCluster(pgPort: number, dataDir: string, dbName: string): Promise<() => Promise<void>> {
-  const asPg = (bin: string, args: string[]) => execFileP("runuser", ["-u", "atomspg", "--", bin, ...args]);
-  await rm(dataDir, { recursive: true, force: true });
-  await mkdir(dataDir, { recursive: true });
-  // mkdir 以 root 身份建目录, initdb 以 atomspg 运行, 须先转归属
-  await execFileP("chown", ["-R", "atomspg:atomspg", dataDir]);
-  await asPg(`${PG_BIN}/initdb`, ["-D", dataDir, "-U", "postgres", "--auth=trust", "--no-instructions"]);
-  await asPg(`${PG_BIN}/pg_ctl`, ["-D", dataDir, "-o", `-p ${pgPort} -k /tmp`, "-l", `${dataDir}.log`, "start"]);
-  const admin = new Client({ connectionString: `postgres://postgres@127.0.0.1:${pgPort}/postgres` });
+  // 集群启停经 pg-env 单点 (数据目录归属 / 运行身份由其按平台处置)
+  const cluster = await startPg({
+    port: pgPort, dataDir, logFile: tmpLog(`atoms-gaps-${path.basename(dataDir)}.log`),
+  });
+  const admin = new Client({ connectionString: cluster.adminUrl });
   await admin.connect();
   await admin.query(`create database ${dbName}`);
   await admin.end();
-  return async () => { await asPg(`${PG_BIN}/pg_ctl`, ["-D", dataDir, "stop", "-m", "fast"]).catch(() => undefined); };
+  return async () => { await cluster.stop().catch(() => undefined); };
 }
 
 async function main(): Promise<void> {
-  await rm(PROJECTS_DIR, { recursive: true, force: true });
-  await rm(NET2.projectsDir, { recursive: true, force: true });
-  // 父目录 /opt/atoms-gaps 为 770 root, atomspg 无穿越权, 须整目录归属 atomspg
-  await execFileP("chown", ["-R", "atomspg:atomspg", "/opt/atoms-gaps"]);
+  await rm(PROJECTS_DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  await rm(NET2.projectsDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   const stop1 = await startCluster(PG_PORT, DATA_DIR, "atoms_gaps");
-  const stop2 = await startCluster(55439, "/opt/atoms-gaps/pgdata2", "atoms_gaps2");
+  const stop2 = await startCluster(55439, scratchPath("pgdata2"), "atoms_gaps2");
   try {
     await scenarioCost();
     await scenarioRepairSuccess();
@@ -408,8 +405,8 @@ async function main(): Promise<void> {
     await scenarioStepErrorSummary();
     await scenarioDataApiPut();
   } finally {
-    await execFileP("pkill", ["-f", PROJECTS_DIR]).catch(() => undefined);
-    await execFileP("pkill", ["-f", NET2.projectsDir]).catch(() => undefined);
+    await killByCommandLine(PROJECTS_DIR);
+    await killByCommandLine(NET2.projectsDir);
     await stop1();
     await stop2();
   }

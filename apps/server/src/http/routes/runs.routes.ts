@@ -15,11 +15,21 @@ import {
 import type { AppDeps, AppEnv } from "../app.js";
 import { requireSession } from "../app.js";
 import { verifyAppToken } from "../../lib/app-token.js";
+import { previewPathFor } from "../../lib/preview-url.js";
+import { sandboxStartOpts } from "../../sandbox/start-opts.js";
 
 function badSchema(result: { success: boolean; error?: { issues: unknown } }) {
   if (!result.success) {
     throw new AppError("VALIDATION_FAILED", "请求体不符合 schema", result.error?.issues);
   }
+}
+
+/** 路径里的版本号: 严格正整数串 (审查 F4-6: parseInt("2abc") 得 2 会静默放行)。 */
+function versionNoParam(raw: string): number {
+  if (!/^\d+$/.test(raw)) throw new AppError("VALIDATION_FAILED", "版本号不合法");
+  const no = Number.parseInt(raw, 10);
+  if (!Number.isInteger(no) || no < 1) throw new AppError("VALIDATION_FAILED", "版本号不合法");
+  return no;
 }
 
 export function runRoutes(deps: AppDeps) {
@@ -40,18 +50,24 @@ export function runRoutes(deps: AppDeps) {
     const ledger = await appData.listFindingLedger(project.id);
     const openRows = ledger.filter((l) => l.state === "open");
     const openHashes = new Set(openRows.map((l) => l.hash));
+    // 对外预览地址只有一个: 平台反代路径 (由项目 id 派生)。沙箱账本里的
+    // 回环地址与端口是平台内部事实, 不出边界 — 离开本机不可达, 且反代
+    // 会在沙箱不在线时就地唤醒, 故只要项目有版本这个地址就成立, 不随
+    // 账本状态有无。同一时刻只有当前版本在运行, 版本卡的「打开」也只
+    // 挂在当前版本上 (旧版本要看须先回到那一版)。
+    const publicUrl = latestVersion ? previewPathFor(deps.settings.storage.masterKey, project.id) : null;
+    const publicVersion = <V extends { no: number; previewUrl: string | null }>(v: V): V =>
+      ({ ...v, previewUrl: v.no === latestVersion?.no ? publicUrl : null });
     const detail: ProjectDetailDTO = {
       project,
-      preview: previewRow
-        ? { status: previewRow.status, url: previewRow.url, port: previewRow.port }
-        : { status: "none", url: null, port: null },
+      preview: { status: previewRow?.status ?? "none", url: publicUrl },
       activeRun,
       lastRunId,
       latestVersionNo: project.currentVersionNo,
-      latestVersion,
-      versions,
+      latestVersion: latestVersion ? publicVersion(latestVersion) : null,
+      versions: versions.map(publicVersion),
       publish: live
-        ? { versionNo: live.versionNo, url: live.url, publishedAt: (live.liveAt ?? live.createdAt).toISOString() }
+        ? { versionNo: live.versionNo, url: publicUrl, publishedAt: (live.liveAt ?? live.createdAt).toISOString() }
         : null,
       // E-08 治理面: 待复扫清单取项目账本 open 项; scanAlert 取 live
       // 版本最近一次被拦扫描中未被清单跟踪的 critical (发布后复扫新
@@ -154,13 +170,22 @@ export function runRoutes(deps: AppDeps) {
   r.post("/projects/:id/versions/:no/rollback", async (c) => {
     const session = requireSession(c);
     const project = await projects.getOwned(session.user.id, c.req.param("id"));
-    // 严格整数串 (审查 F4-6): parseInt("2abc") 旧实现得 2 静默放行。
-    const noRaw = c.req.param("no");
-    if (!/^\d+$/.test(noRaw)) throw new AppError("VALIDATION_FAILED", "版本号不合法");
-    const no = Number.parseInt(noRaw, 10);
-    if (!Number.isInteger(no) || no < 1) throw new AppError("VALIDATION_FAILED", "版本号不合法");
-    const version = await runner.rollback(project.id, no);
+    const version = await runner.rollback(project.id, versionNoParam(c.req.param("no")));
     return c.json({ data: { version } });
+  });
+
+  // 导出某一版的应用代码 (zip 下载; 只读, 任何一版都可导)
+  r.get("/projects/:id/versions/:no/export", async (c) => {
+    const session = requireSession(c);
+    const project = await projects.getOwned(session.user.id, c.req.param("id"));
+    const { filename, archive } = await runner.exportVersion(project.id, versionNoParam(c.req.param("no")));
+    return c.body(new Uint8Array(archive), 200, {
+      "content-type": "application/zip",
+      "content-disposition": `attachment; filename="${filename}"`,
+      "content-length": String(archive.byteLength),
+      "cache-control": "no-store",
+      "x-content-type-options": "nosniff",
+    });
   });
 
   // 基础发布 + 安全扫描门 (P2): 有发现且未显式确认 → 409 blocked (两路出路见 PublishService)
@@ -275,12 +300,10 @@ export function runRoutes(deps: AppDeps) {
   r.post("/projects/:id/sandbox/restart", async (c) => {
     const session = requireSession(c);
     const project = await projects.getOwned(session.user.id, c.req.param("id"));
-    const { appTokenFor } = await import("../../lib/app-token.js");
-    const started = await sandboxes.restart(project.id, {
-      appToken: appTokenFor(deps.settings.storage.masterKey, project.id),
-      platformInternalUrl: `http://127.0.0.1:${deps.settings.server.port}`,
+    await sandboxes.restart(project.id, sandboxStartOpts(deps.settings, project.id));
+    return c.json({
+      data: { preview: { status: "ready", url: previewPathFor(deps.settings.storage.masterKey, project.id) } },
     });
-    return c.json({ data: { preview: { status: "ready", url: started.previewUrl, port: started.port } } });
   });
 
   // SSE (D6): 先按 Last-Event-Id / ?after= 从 events 表补发, 再订阅进程内总线;

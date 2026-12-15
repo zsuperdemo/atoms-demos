@@ -90,3 +90,15 @@
 - 截图：`docs/ui-fullchain2/shots/`（32 张）
 - 新工装：`apps/server/tests/ui-fullchain2.ts`（分相 + 分批 + 结果合并）、`apps/server/tests/ui-sim-server.ts`（仿真引导）
 - 运行日志：`docs/ui-fullchain2/test-all.log`、`test-all-final.log`、`fastcode-run3.log`（工作区留存，未入库）
+
+## 8. 后续轮次补记
+
+本报告是第二轮当时的记录 (78 点), 正文数字不随后续轮次改写。此后清单
+与结果的变化:
+
+- F-UI-01 / F-UI-10 / 发布门增强包: 增 M05a、V04、R13、R14。
+- 预览反代轮 (2026-12-15): 增 H14 (演示模式说明)、R15 (下载代码)、
+  X05 (工作区地址)、X06 (打不开的地址); K01/K02 (键盘可达性) 改为真实
+  按键在浏览器实测; R05、X03 按新行为改写。现行清单 88 点, 全量回归
+  里三相实跑 88/88 通过; `results.json` 与截图为该轮产物。详见
+  docs/STATUS.md「预览反代与全链路梳理轮」。

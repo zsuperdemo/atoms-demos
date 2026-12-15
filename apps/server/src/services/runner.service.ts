@@ -23,14 +23,15 @@ import type { EventBusPort } from "../events/bus.js";
 import type { DraftProgress } from "../agents/ports.js";
 import { routeRequirement } from "../agents/mike.js";
 import { stripDestructiveChanges } from "../codegen/codegen.js";
-import { appTokenFor } from "../lib/app-token.js";
+import { previewPathFor } from "../lib/preview-url.js";
+import { sandboxStartOpts } from "../sandbox/start-opts.js";
 import { logError } from "../lib/log.js";
 import { StopSignal, type RunnerDeps, type StageContext } from "./runner/stage-context.js";
 import { producePrd } from "./runner/prd.stage.js";
 import { specStage } from "./runner/spec.stage.js";
 import { approvalGate } from "./runner/gates.js";
 import { buildStage } from "./runner/build.stage.js";
-import { gitBranch, gitCheckoutPaths, commitWithRetry, gitCommitAll } from "./runner/git.js";
+import { gitArchiveZip, gitBranch, gitCheckoutPaths, commitWithRetry, gitCommitAll } from "./runner/git.js";
 
 export type { RunnerDeps };
 export { gitBranch, gitCheckoutPaths, commitWithRetry, gitCommitAll };
@@ -97,7 +98,6 @@ export class RunnerService {
       step: (run, stepKey, agent, kind, fn) => this.step(run, stepKey, agent, kind, fn),
       noteUsage: (runId, usage) => this.noteUsage(runId, usage),
       progressSink: (run, stepKey, agent) => this.progressSink(run, stepKey, agent),
-      platformInternalUrl: () => this.platformInternalUrl(),
       checkStop: (runId) => this.checkStop(runId),
       failRun: (runId, e) => this.failRun(runId, e),
       flushUsage: (runId) => this.flushUsage(runId),
@@ -106,10 +106,6 @@ export class RunnerService {
 
   private get settings(): Settings {
     return this.deps.settings;
-  }
-
-  private platformInternalUrl(): string {
-    return `http://127.0.0.1:${this.settings.server.port}`;
   }
 
   private async emit(
@@ -673,6 +669,32 @@ export class RunnerService {
    * 数据面 (项目 schema 与既有数据行) 完全不动。新版本行锚点指向回滚消息,
    * 后续对话迭代以该版本工件为基线 (baseContext 取最新版本) 继续。
    */
+  /**
+   * 导出某一版的应用代码 (zip)。任何一版都能导 — 旧版不必先回滚;
+   * 取的是该版提交里的 app 目录, 与当时交付的内容逐字节一致。
+   */
+  async exportVersion(projectId: string, no: number): Promise<{ filename: string; archive: Buffer }> {
+    const version = await this.deps.appData.getVersion(projectId, no);
+    if (!version) throw new AppError("NOT_FOUND", "这一版不存在");
+    const name = `app-${projectId}-v${no}`;
+    const readme = [
+      `# 应用代码 (第 ${no} 版)`,
+      "",
+      "这是「应用工坊」为你生成的应用代码, 内容与这一版交付时完全一致。",
+      "",
+      "- web/index.html  应用页面: 界面与交互都在这一个文件里",
+      "- db/schema.sql   数据表结构",
+      "- app.json        应用说明: 名称与记录的信息项",
+      "- server.mjs      运行脚本: 托管页面, 并把 /api/items 的读写转给平台的数据服务",
+      "",
+      "数据由平台托管, 不在这个包里。把代码拿到别处单独运行时, 需要自己提供",
+      "/api/items 这组增删改查接口 (表结构见 db/schema.sql)。",
+      "",
+    ].join("\n");
+    const archive = await gitArchiveZip(this.deps.sandbox.workdirFor(projectId), version.commitSha, "app", name, readme);
+    return { filename: `${name}.zip`, archive };
+  }
+
   async rollback(projectId: string, targetNo: number): Promise<VersionDTO> {
     // 审查 F1-11: 回滚全程持项目锁 — 与并发回滚互斥, 与 createRun 互斥
     // (createRun 遇锁拒绝), 防两条回滚的 checkout/版本序列交错。
@@ -705,10 +727,7 @@ export class RunnerService {
           });
         }
       }
-      const started = await this.deps.sandbox.restart(projectId, {
-        appToken: appTokenFor(this.settings.storage.masterKey, projectId),
-        platformInternalUrl: this.platformInternalUrl(),
-      });
+      await this.deps.sandbox.restart(projectId, sandboxStartOpts(this.settings, projectId));
       const msg = await this.deps.runs.appendMessage({
         projectId, runId: null, role: "system", agent: null,
         content: `已回滚到版本 ${targetNo} (仅代码面, 数据保持不变)。可从该版本继续对话迭代。`,
@@ -719,7 +738,8 @@ export class RunnerService {
       const no = await this.deps.appData.createVersion({
         projectId, commitSha: sha, migrationNo: latest?.no ?? targetNo, runId: target.runId,
         summary: `回滚到版本 ${targetNo}: ${target.summary}`,
-        branch, testResult: target.testResult, previewUrl: started.previewUrl,
+        branch, testResult: target.testResult,
+        previewUrl: previewPathFor(this.settings.storage.masterKey, projectId),
         source: "restore", anchorMessageId: msg.id,
       });
       await this.deps.appData.setCurrentVersion(projectId, no);
@@ -738,10 +758,7 @@ export class RunnerService {
         try {
           const workdir = this.deps.sandbox.workdirFor(projectId);
           await gitCheckoutPaths(workdir, latest.commitSha, ["app"]);
-          await this.deps.sandbox.restart(projectId, {
-            appToken: appTokenFor(this.settings.storage.masterKey, projectId),
-            platformInternalUrl: this.platformInternalUrl(),
-          });
+          await this.deps.sandbox.restart(projectId, sandboxStartOpts(this.settings, projectId));
         } catch (e2) {
           logError("runner", `rollback compensation ${projectId} failed`, e2);
         }

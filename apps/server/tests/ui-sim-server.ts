@@ -17,6 +17,7 @@ import { ProjectsRepo } from "../src/db/repositories/projects.repo.js";
 import { RunsRepo } from "../src/db/repositories/runs.repo.js";
 import { EventsRepo } from "../src/db/repositories/events.repo.js";
 import { SandboxesRepo } from "../src/db/repositories/sandboxes.repo.js";
+import { PreviewService } from "../src/services/preview.service.js";
 import { AppDataRepo } from "../src/db/repositories/appdata.repo.js";
 import { FilesRepo } from "../src/db/repositories/files.repo.js";
 import { InProcEventBus } from "../src/events/bus.js";
@@ -93,10 +94,14 @@ const publish = new PublishService({
   settings, ownSecrets: async () => [],
 });
 
+const preview = new PreviewService({
+  settings, sandboxesRepo, sandbox: sandboxDriver, appData: appDataRepo, runs: runsRepo,
+});
+
 const app = createApp({
   settings, db, auth, projects,
   runs: runsRepo, events: eventsRepo, bus, appData: appDataRepo, files: filesRepo,
-  sandboxesRepo, sandboxes: sandboxDriver, runner, publish,
+  sandboxesRepo, sandboxes: sandboxDriver, runner, publish, preview,
 });
 
 serve({ fetch: app.fetch, hostname: settings.server.host, port: settings.server.port }, (info) => {

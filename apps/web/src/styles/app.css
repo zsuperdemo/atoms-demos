@@ -78,6 +78,15 @@ input { min-height: var(--control-h); padding: 0 var(--space-3); }
 textarea { padding: var(--space-3); line-height: 1.6; resize: vertical; width: 100%; }
 input::placeholder, textarea::placeholder { color: var(--ink-3); }
 
+/* ---------- 应用外壳: 启动占位与跨页提示 ---------- */
+.app-boot { padding: var(--space-6); }
+.app-notice {
+  max-width: 1080px; margin: var(--space-4) auto 0; padding: var(--space-3) var(--space-4);
+  display: flex; align-items: center; justify-content: space-between; gap: var(--space-4);
+  background: var(--error-container); color: var(--error);
+  border-radius: var(--radius-2); font-size: var(--text-body-sm);
+}
+
 /* ---------- 项目页 ---------- */
 .page { max-width: 1080px; margin: 0 auto; padding: var(--space-8) var(--space-6) var(--space-12); }
 .page-head { display: flex; align-items: center; gap: var(--space-3); margin-bottom: var(--space-8); }
@@ -109,6 +118,12 @@ input::placeholder, textarea::placeholder { color: var(--ink-3); }
 .hero-input textarea:focus-visible { outline: none; }
 .hero-input:focus-within { border-color: var(--primary); box-shadow: var(--shadow-overlay), 0 0 0 2px var(--primary-container); }
 .hero-input-foot { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); }
+.demo-note { position: relative; margin: var(--space-3) 0 0; }
+.demo-badge {
+  display: inline-block; margin-right: var(--space-2); padding: 1px 9px;
+  border: 1px solid var(--outline-variant); border-radius: var(--radius-full);
+  font-size: var(--text-label); font-weight: 700; color: var(--ink-2);
+}
 .example-cards { position: relative; margin-top: var(--space-6); }
 .example-lead { display: block; margin-bottom: var(--space-3); }
 .example-grid { display: flex; gap: var(--space-3); justify-content: center; flex-wrap: wrap; }
@@ -152,7 +167,9 @@ input::placeholder, textarea::placeholder { color: var(--ink-3); }
 .status-dot.tone-error { background: var(--status-error); }
 
 /* ---------- 工作区骨架 ---------- */
-.workspace { display: grid; grid-template-columns: 308px 1fr 408px; height: 100vh; }
+/* 右栏承载产出物 (生成应用的预览): 随屏宽伸展, 宽屏上给到约三分之一强,
+   下限 408px; 中栏 minmax(0, 1fr) 让位不溢出。 */
+.workspace { display: grid; grid-template-columns: 308px minmax(0, 1fr) clamp(408px, 36vw, 720px); height: 100vh; }
 .ws-rail {
   background: var(--inverse-surface); color: var(--on-inverse);
   overflow-y: auto; padding: var(--space-4); display: flex; flex-direction: column;
@@ -382,9 +399,11 @@ li.stage-active .stage-dot { background: var(--accent); border-color: var(--acce
 .device-frame[data-device="tablet"] { max-width: 560px; }
 .device-frame[data-device="mobile"] { max-width: 320px; }
 .device-notch { width: 56px; height: 5px; border-radius: var(--radius-full); background: var(--on-inverse-35); margin: 0 auto 8px; }
-.device-frame iframe { width: 100%; height: 500px; border: none; border-radius: var(--radius-2); background: var(--surface-raised); display: block; }
+/* 预览高度跟随视口: 矮屏不低于 500px, 高屏把余下高度用上 (不留半屏空白) */
+.device-frame iframe, .device-empty { height: clamp(500px, calc(100vh - 260px), 920px); }
+.device-frame iframe { width: 100%; border: none; border-radius: var(--radius-2); background: var(--surface-raised); display: block; }
 .device-empty {
-  height: 500px; border-radius: var(--radius-2); background: var(--surface);
+  border-radius: var(--radius-2); background: var(--surface);
   display: grid; place-items: center; color: var(--ink-3); text-align: center; padding: var(--space-6);
 }
 .preview-foot { margin-top: var(--space-3); justify-content: space-between; }
@@ -437,6 +456,10 @@ li.stage-active .stage-dot { background: var(--accent); border-color: var(--acce
 .version-card.latest { box-shadow: inset 3px 0 0 var(--accent); }
 .version-head { display: flex; align-items: center; gap: var(--space-2); }
 .version-head h3 { margin: 0; font-size: 16px; }
+/* 版本卡的动作行: 链接与按钮混排 (打开 / 下载 / 回到), 统一左对齐、等间距 —
+   文字按钮自带的左右内边距在这里会让「链接+按钮」比「链接+链接」宽一倍 */
+.version-card .row-gap { gap: var(--space-4); }
+.version-card .row-gap button.btn-text { padding: 0; }
 .latest-badge {
   background: var(--accent); color: var(--on-accent);
   font-size: var(--text-label); font-weight: 700;

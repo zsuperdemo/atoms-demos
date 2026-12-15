@@ -1,6 +1,8 @@
 // 配置类型化 (v4 定案 4.2): 分组 Settings 对象, 启动时全量校验,
 // 坏键点名退出; 业务代码禁止直读 process.env, 只经组合根注入本对象。
 
+import { existsSync } from "node:fs";
+import path from "node:path";
 import { AGENT_ROLES, type AgentRole } from "@atoms/shared";
 
 // 角色集合单点真源在 @atoms/shared (entropy EG-04): 本文件只消费,
@@ -75,6 +77,9 @@ export interface Settings {
     cookieName: string;
     cookieSecure: boolean;
     sessionTtlDays: number;
+    /** 前端构建产物目录 (WEB_DIST_DIR): 设置后平台在同一端口托管界面
+     * (单端口形态, 界面与 API 同源); 为空表示界面由外部提供 (开发期 vite)。 */
+    webDistDir: string | null;
   };
   db: { url: string };
   auth: { guestTtlDays: number };
@@ -106,6 +111,9 @@ export interface Settings {
     /** 沙箱常驻池大小 (B3): 预启的空白运行时进程数, start 时绑定复用
      * 免冷启; 0 = 关闭池 (逐次冷启, 原形态)。env SANDBOX_POOL_SIZE。 */
     poolSize: number;
+    /** 闲置回收阈值 (SANDBOX_IDLE_STOP_MS): 在线沙箱超过此时长无人访问即
+     * 停掉让出进程与端口, 下次访问由预览反代就地唤醒; 0 = 不回收。 */
+    idleStopMs: number;
   };
   llm: {
     /** 供应商注册表键 (E1: 走注册表不硬编码): fake | fastcode */
@@ -246,6 +254,13 @@ export function loadSettings(env: NodeJS.ProcessEnv = process.env): Settings {
   if (cookieName.startsWith("__Host-") && !cookieSecure) {
     problems.push("SESSION_COOKIE_NAME: __Host- 前缀要求 COOKIE_SECURE 开启");
   }
+  // 单端口形态的界面目录: 设了就必须真有入口页 — 否则进程照常起来、
+  // API 正常, 而所有页面请求 404, 故障形态与配置点相距甚远。
+  const webDistRaw = strIn(env, "WEB_DIST_DIR", "");
+  const webDistDir = webDistRaw ? path.resolve(webDistRaw) : null;
+  if (webDistDir && !existsSync(path.join(webDistDir, "index.html"))) {
+    problems.push(`WEB_DIST_DIR: ${webDistDir} 下没有 index.html (先构建前端: pnpm --filter @atoms/web build)`);
+  }
   const fastcodeBaseUrl = strIn(env, "FASTCODE_BASE_URL", "https://fastcode.world/v1");
   try {
     const u = new URL(fastcodeBaseUrl);
@@ -262,6 +277,7 @@ export function loadSettings(env: NodeJS.ProcessEnv = process.env): Settings {
       cookieName,
       cookieSecure,
       sessionTtlDays: intIn(env, "SESSION_TTL_DAYS", 30, 1, 365, problems),
+      webDistDir,
     },
     db: { url: dbUrl },
     auth: { guestTtlDays: intIn(env, "GUEST_TTL_DAYS", 7, 1, 90, problems) },
@@ -281,6 +297,7 @@ export function loadSettings(env: NodeJS.ProcessEnv = process.env): Settings {
       portEnd: intIn(env, "SANDBOX_PORT_END", 19_199, 1_024, 65_535, problems),
       pathEnv: env["PATH"] ?? "",
       poolSize: intIn(env, "SANDBOX_POOL_SIZE", 2, 0, 16, problems),
+      idleStopMs: intIn(env, "SANDBOX_IDLE_STOP_MS", 900_000, 0, 86_400_000, problems),
     },
     llm: {
       provider: strIn(env, "LLM_PROVIDER", "fake"),

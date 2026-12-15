@@ -17,6 +17,9 @@ export interface SandboxDriverPort {
   start(projectId: string, opts: { appToken: string; platformInternalUrl: string }): Promise<{ port: number; previewUrl: string; workdir: string }>;
   stop(projectId: string): Promise<void>;
   restart(projectId: string, opts: { appToken: string; platformInternalUrl: string }): Promise<{ port: number; previewUrl: string; workdir: string }>;
+  /** 闲置回收: 仅当项目沙箱在线且已超过 idleMs 无访问时停掉, 返回是否停了。
+   * 判定与停止须在同一把项目锁内 — 判定后被并发 start 抢先时不得误杀新进程。 */
+  stopIfIdle(projectId: string, idleMs: number): Promise<boolean>;
 }
 
 const TEMPLATE_SERVER = fileURLToPath(new URL("../../../../template/app/server.mjs", import.meta.url));
@@ -81,6 +84,8 @@ export class SubprocessSandboxDriver implements SandboxDriverPort {
   /** 项目级串行锁 (审查 F3-3): 同一项目的 start/stop/restart 串行执行,
    * 不让并发调用交错出「账本指向已死进程」类撕裂态。 */
   private readonly projectLocks = new Map<string, Promise<void>>();
+  /** 已关停: 池条目退出时不再回填 (关停后回填只会对着已关闭的库连接报错)。 */
+  private closed = false;
 
   constructor(
     private readonly settings: Settings,
@@ -206,7 +211,7 @@ export class SubprocessSandboxDriver implements SandboxDriverPort {
 
   // ---------- 常驻池 (B3) ----------
   private refillPool(): void {
-    if (this.settings.sandbox.poolSize <= 0 || this.refilling) return;
+    if (this.closed || this.settings.sandbox.poolSize <= 0 || this.refilling) return;
     this.refilling = (async () => {
       try {
         for (;;) {
@@ -513,7 +518,10 @@ export class SubprocessSandboxDriver implements SandboxDriverPort {
       // (僵尸的监听套接字已由内核关闭, 端口即刻可用)。
       const alive = async (): Promise<boolean> => {
         if (!ownedInMemory) return isOurProcess(pid, appDir, this.poolRuntimePath());
-        if (child!.exitCode !== null) return false;
+        if (child!.exitCode !== null || child!.signalCode !== null) return false;
+        // 非 Linux 没有 /proc: 以内存中的退出状态为准 (上一行已判), 仍在则
+        // 继续等到升级 SIGKILL — 不能把「读不到 /proc」当成「已退出」。
+        if (process.platform !== "linux") return true;
         try {
           const stat = await readFile(`/proc/${pid}/stat`, "utf8");
           const state = stat.slice(stat.lastIndexOf(")") + 2).split(" ")[0];
@@ -539,6 +547,16 @@ export class SubprocessSandboxDriver implements SandboxDriverPort {
     this.refillPool();
   }
 
+  async stopIfIdle(projectId: string, idleMs: number): Promise<boolean> {
+    return this.withProjectLock(projectId, async () => {
+      // 锁内复核: start 在登记时刷新访问时间, 故刚被 (重新) 启动的沙箱
+      // 在这里必然不再闲置。
+      if (!(await this.sandboxes.isIdle(projectId, idleMs))) return false;
+      await this.stopLocked(projectId);
+      return true;
+    });
+  }
+
   async restart(projectId: string, opts: { appToken: string; platformInternalUrl: string }) {
     // 审查 F3-3: restart 在同一把项目锁内完成停+启, 不与并发 start/stop 交错。
     return this.withProjectLock(projectId, async () => {
@@ -553,6 +571,7 @@ export class SubprocessSandboxDriver implements SandboxDriverPort {
    * 处理调用; 账本状态由下次启动的回收面处理, 此处只管进程本身。
    */
   async shutdown(): Promise<void> {
+    this.closed = true;
     const targets = new Set<ChildProcess>([
       ...this.children.values(),
       ...this.pool.keys(),

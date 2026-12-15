@@ -2,7 +2,7 @@
   {
     "id": "SMK01",
     "result": "pass",
-    "detail": "金路走通 (生成完成=true, 预览新增=true, 发布=true); 分段ms={\"stackReadyMs\":5174,\"homeMs\":707,\"generateMs\":3058,\"previewMs\":493,\"publishMs\":1321,\"totalMs\":5579}",
+    "detail": "金路走通 (生成完成=true, 预览新增=true, 发布=true); 分段ms={\"stackReadyMs\":16068,\"homeMs\":1859,\"generateMs\":2049,\"previewMs\":498,\"publishMs\":1279,\"totalMs\":5685}",
     "shot": "shots/S-smoke-done.png"
   },
   {
@@ -10,6 +10,11 @@
     "result": "pass",
     "detail": "无登录页, 品牌与主标题呈现",
     "shot": "shots/A-home.png"
+  },
+  {
+    "id": "H14",
+    "result": "pass",
+    "detail": "首页标明演示模式 (演示模式现在用的是内置的示例生成器, 没有接入真实大模型: )"
   },
   {
     "id": "H02",
@@ -45,6 +50,17 @@
     "id": "L01",
     "result": "pass",
     "detail": "工作区返回按钮回项目列表"
+  },
+  {
+    "id": "X05",
+    "result": "pass",
+    "detail": "工作区地址 /projects/e222912a: 后退回工作区=true, 前进回列表=true, 地址直开=true"
+  },
+  {
+    "id": "X06",
+    "result": "pass",
+    "detail": "打不开的项目地址: 呈现说明并回到首页",
+    "shot": "shots/A-notice.png"
   },
   {
     "id": "H05",
@@ -100,6 +116,12 @@
     "shot": "shots/B-approval-merged.png"
   },
   {
+    "id": "M05a",
+    "result": "pass",
+    "detail": "重新进入后方案确认面呈现 (合并授权不跨页面存续)",
+    "shot": "shots/B-approval-spec.png"
+  },
+  {
     "id": "M05",
     "result": "pass",
     "detail": "驳回方案后本轮收口, 消息指明没有通过的是搭建方案"
@@ -112,7 +134,7 @@
   {
     "id": "M07",
     "result": "pass",
-    "detail": "确认方案后构建推进至完成 (途经动手搭建=false)"
+    "detail": "确认方案后构建推进至完成 (途经动手搭建=true)"
   },
   {
     "id": "M08",
@@ -143,7 +165,7 @@
   {
     "id": "R05",
     "result": "pass",
-    "detail": "版本卡含版本号/摘要/检查词/打开这一版",
+    "detail": "版本卡含版本号/摘要/检查词; 仅最新版可直接打开, 旧版给「回到这一版」",
     "shot": "shots/B-version-tab.png"
   },
   {
@@ -152,9 +174,19 @@
     "detail": "预览/版本/详细记录三页签可切换"
   },
   {
+    "id": "R15",
+    "result": "pass",
+    "detail": "每张版本卡都有「下载代码」(2/2), 下载得到 zip (200 application/zip)"
+  },
+  {
+    "id": "K01",
+    "result": "pass",
+    "detail": "页签键盘漫游 (右/右回绕/End/Home/左回绕): tab-records → tab-preview → tab-records → tab-preview → tab-records"
+  },
+  {
     "id": "R02",
     "result": "pass",
-    "detail": "设备切换至手机后预览框变窄 (376→320)"
+    "detail": "设备切换至手机后预览框变窄 (480→320)"
   },
   {
     "id": "A01",
@@ -270,6 +302,18 @@
     "shot": "shots/F-anyway.png"
   },
   {
+    "id": "R13",
+    "result": "pass",
+    "detail": "放行后版本页签呈现待复扫清单 (fix-later 留 open)",
+    "shot": "shots/F-open-list.png"
+  },
+  {
+    "id": "R14",
+    "result": "pass",
+    "detail": "仅 high 发现时直接发布成功并呈现分级提醒清单",
+    "shot": "shots/H-warnings.png"
+  },
+  {
     "id": "M09",
     "result": "pass",
     "detail": "澄清回答提交后继续至计划确认面",
@@ -305,6 +349,11 @@
     "id": "L10",
     "result": "pass",
     "detail": "点取消后主导 chip 消失"
+  },
+  {
+    "id": "K02",
+    "result": "pass",
+    "detail": "@ 浮层键盘: 下移 Mike→Emma, 上移回 Mike, Escape 关闭=true, Enter 选中 Emma (chip=true)"
   },
   {
     "id": "L05",
@@ -348,7 +397,7 @@
   {
     "id": "X03",
     "result": "pass",
-    "detail": "生成中 (Bob 正在定搭建方案) 刷新后恢复并完成, 时间线 29 条, 当前 headline=做好了",
+    "detail": "生成中 (Alex 正在动手搭建) 刷新后原地留在工作区 (/projects/ea7d91b9, 留在原地=true) 并恢复完成, 时间线 29 条, 当前 headline=做好了",
     "shot": "shots/J-reload.png"
   },
   {
@@ -360,7 +409,7 @@
   {
     "id": "N02",
     "result": "pass",
-    "detail": "进度条目: 时间线活捕=true (样例「A Alex 正在动手搭建 · 已生成约 7,074 字 刚刚」), 同时可见峰值=1 (折叠上限内), 详细记录含 step.progress=true, 全程完成=true",
+    "detail": "进度条目: 时间线活捕=true (样例「A Alex 正在动手搭建 · 已生成约 3,537 字 刚刚」), 同时可见峰值=1 (折叠上限内), 详细记录含 step.progress=true, 全程完成=true",
     "shot": "shots/N-streaming.png"
   },
   {
@@ -405,6 +454,12 @@
     "shot": "shots/K-mobile-done.png"
   },
   {
+    "id": "V04",
+    "result": "pass",
+    "detail": "移动纵排顺序实测: 状态与主动作 → 预览 → 进程 → 对话",
+    "shot": "shots/K-mobile-order.png"
+  },
+  {
     "id": "V03",
     "result": "pass",
     "detail": "移动视口预览内新增记录成功"
@@ -420,29 +475,5 @@
     "result": "pass",
     "detail": "终局呈现: 没做成=true, 问题清单消息=true, 途经修复态=true, 详细记录含两轮检查步留痕=true",
     "shot": "shots/SIM2-failed.png"
-  },
-  {
-    "id": "M05a",
-    "result": "pass",
-    "detail": "重新进入后方案确认面呈现 (合并授权不跨页面存续)",
-    "shot": "shots/B-approval-spec.png"
-  },
-  {
-    "id": "V04",
-    "result": "pass",
-    "detail": "移动纵排顺序实测: 状态与主动作 → 预览 → 进程 → 对话",
-    "shot": "shots/K-mobile-order.png"
-  },
-  {
-    "id": "R13",
-    "result": "pass",
-    "detail": "放行后版本页签呈现待复扫清单 (fix-later 留 open)",
-    "shot": "shots/F-open-list.png"
-  },
-  {
-    "id": "R14",
-    "result": "pass",
-    "detail": "仅 high 发现时直接发布成功并呈现分级提醒清单",
-    "shot": "shots/H-warnings.png"
   }
 ]

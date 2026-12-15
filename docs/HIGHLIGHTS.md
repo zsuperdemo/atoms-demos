@@ -30,17 +30,34 @@ SLOT_LOST 关闭旧 run，不出现双活跃。reject 有明确转移（run 以 
 收口并记录原因，项目回可提交态）。证据：apps/server/tests/e2e.ts 中
 超时/停止/驳回专项检查；docs/state-machine.md 的 G1 一节。
 
-### 4. 沙箱端口漂移根治
-沙箱端口走账本登记分配，重启时以 connect 探测确认原端口真实可用并有界
-重试，不再出现重启后预览指向错误端口或数据读不到（根因见难点 1）。
-证据：apps/server/tests/e2e.ts 五样例均含沙箱重启后数据仍在检查。
+### 4. 预览与发布地址：恒定地址，按需进程
+生成应用跑在平台的子进程沙箱里，监听本机回环端口。早期形态把这个
+回环地址直接交给浏览器当预览与发布链接——离开开发机即不可达，平台
+一重启全部失效。现形态由平台反代统一出口：对外地址是同源路径
+`/p/<项目id>-<访问键>/`（访问键由主密钥对项目 id 做 HMAC 派生，
+无状态可复算），不随端口、版本、平台重启变化；沙箱进程按需存在——
+不在线时访问即就地唤醒（并发访问合并为一次启动），久无访问自动回收，
+平台重启后对账并在下次访问时恢复。同源带来的隔离问题在响应头上
+解决：反代响应一律带 `Content-Security-Policy: sandbox`（不含
+allow-same-origin），生成应用无论在 iframe 里还是被单独打开都落在
+不透明源，读不到平台会话、调不动平台接口；生成页沿用根绝对地址
+（`fetch("/api/items")`）的写法由注入的桥接脚本改写到本项目前缀，
+既有项目无需重新生成。
+证据：apps/server/tests/preview.unit.ts（85 项：访问键、桥接改写、
+反代隔离头、陈旧账本唤醒、单飞、闲置回收、界面托管）；
+apps/server/tests/sandbox.pool.ts（端口让位、回收与重启并发、启动对账）；
+apps/server/tests/e2e.ts 五样例均经反代地址读写并含沙箱重启后数据仍在检查；
+apps/server/tests/preview.browser.ts（15 项，真实 Chrome：发布地址直开、
+不透明源、读不到平台会话、越权读写被拦、平台强杀重启后同一地址就地恢复）。
 
 ### 5. 安全扫描门两路放行留痕
 发布前对生成应用全量文件做确定性扫描（私钥块、sk-/AKIA/ghp_ 形态、密钥
-赋值；占位值与 env 引用豁免）。有发现默认 409 拦截，给出两条出路：
-Resolve All（清除问题后复扫通过）与 Publish Anyway（显式确认放行）；
-clean / blocked / resolved / publish_anyway 全部决策写入 security_scans
-账可查。证据：apps/server/tests/scan.unit.ts（4 项）；
+赋值、高熵串；占位值与 env 引用豁免）。发现分级，只有 critical 级默认
+409 拦截（high 及以下随发布留痕、不阻断），给出两条出路：Resolve All
+（清除问题后复扫通过）与 Publish Anyway（必须选理由：稍后修 / 误报 /
+紧急；被放行的发现入待复扫清单或误报 baseline，修复后复扫自动销账）；
+clean / warnings / blocked / resolved / publish_anyway 全部决策写入
+security_scans 账可查。证据：apps/server/tests/scan.unit.ts（4 项）；
 apps/server/tests/e2e-p2.ts 场景 B（34 项中的发布段）。
 
 ### 6. 按角色分模型
@@ -59,7 +76,8 @@ apps/server/tests/provider.contract.ts（17 项，含角色路由断言）。
   而漂移换口，预览进程实际未在预期端口就绪；另有探测瞬时状态抖动叠加。
 - 解法：改为对既有端口做 connect 探测加有界重试，确认真实可达才复用；
   修复后五样例全部含「重启后数据仍在」检查并全绿。纪律沉淀：
-  docs/LESSONS-GUARD.md D3 与状态账 P1 一节。
+  docs/LESSONS-GUARD.md D3 与状态账 P1 一节。后续结构升维：对外地址
+  改为平台反代路径（亮点 4），端口是否漂移已不影响任何对外链接。
 
 ### 难点 2：QA 契约探针误杀合法数据
 - 现象：P2 QA 三态首跑，记账本与库存两例被契约探针判 fail，但应用本身

@@ -1,9 +1,17 @@
 import type { Db } from "../pool.js";
-import type { PreviewDTO } from "@atoms/shared";
 
 interface SandboxRow {
   status: string;
   preview_url: string | null;
+  port: number | null;
+  pid: number | null;
+  workdir: string | null;
+}
+
+/** 账本行 (平台内部事实: 回环地址与端口不出 HTTP 边界)。 */
+export interface SandboxLedgerRow {
+  status: string;
+  url: string | null;
   port: number | null;
   pid: number | null;
   workdir: string | null;
@@ -21,6 +29,14 @@ export class SandboxesRepo {
     workdir: string;
     previewUrl: string;
   }): Promise<void> {
+    // 端口唯一键对「port 非空」的全部行生效, 而端口分配只把 ready 行计作
+    // 占用 (已停止/出错的行留着端口只为重启时优先复用)。别的项目分到
+    // 这样一个端口时, 先让旧行让出登记, 否则本次登记撞唯一键、启动失败。
+    await this.db.query(
+      `update sandboxes set pid = null, port = null, preview_url = null, updated_at = now()
+        where port = $2 and project_id <> $1 and status <> 'ready'`,
+      [input.projectId, input.port],
+    );
     await this.db.query(
       `insert into sandboxes (project_id, status, pid, port, workdir, preview_url, last_active_at, updated_at)
        values ($1, $2, $3, $4, $5, $6, now(), now())
@@ -32,7 +48,7 @@ export class SandboxesRepo {
     );
   }
 
-  async get(projectId: string): Promise<(PreviewDTO & { pid: number | null; workdir: string | null }) | null> {
+  async get(projectId: string): Promise<SandboxLedgerRow | null> {
     const { rows } = await this.db.query<SandboxRow>(
       "select status, preview_url, port, pid, workdir from sandboxes where project_id = $1",
       [projectId],
@@ -58,6 +74,41 @@ export class SandboxesRepo {
       "update sandboxes set status = $2, updated_at = now() where project_id = $1",
       [projectId, status],
     );
+  }
+
+  /** 启动对账: 沙箱是平台进程的子进程, 不跨平台重启存活 — 上一代留下的
+   * ready 行全部陈旧, 统一改记 stopped (端口留作复用线索, 不计占用)。
+   * 返回改记行数。 */
+  async markAllStopped(): Promise<number> {
+    const r = await this.db.query(
+      "update sandboxes set status = 'stopped', pid = null, updated_at = now() where status = 'ready'",
+    );
+    return r.rowCount ?? 0;
+  }
+
+  /** 访问记账 (闲置回收的依据): 调用方自行节流, 不逐请求写库。 */
+  async touch(projectId: string): Promise<void> {
+    await this.db.query("update sandboxes set last_active_at = now() where project_id = $1", [projectId]);
+  }
+
+  /** 在线且超过 idleMs 没有访问的项目。 */
+  async listIdle(idleMs: number): Promise<string[]> {
+    const { rows } = await this.db.query<{ project_id: string }>(
+      `select project_id from sandboxes
+        where status = 'ready' and last_active_at < now() - make_interval(secs => $1::double precision / 1000)`,
+      [idleMs],
+    );
+    return rows.map((r) => r.project_id);
+  }
+
+  async isIdle(projectId: string, idleMs: number): Promise<boolean> {
+    const { rows } = await this.db.query(
+      `select 1 from sandboxes
+        where project_id = $1 and status = 'ready'
+          and last_active_at < now() - make_interval(secs => $2::double precision / 1000)`,
+      [projectId, idleMs],
+    );
+    return rows.length > 0;
   }
 
   async usedPorts(): Promise<Set<number>> {

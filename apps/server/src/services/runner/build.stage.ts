@@ -3,7 +3,8 @@ import { AppError, type Prd, type QaReport, type RunDTO, type Spec } from "@atom
 import {
   runCodegen, codegenAddedColumnsSql, codegenDestructiveChanges,
 } from "../../codegen/codegen.js";
-import { appTokenFor } from "../../lib/app-token.js";
+import { previewPathFor } from "../../lib/preview-url.js";
+import { sandboxStartOpts } from "../../sandbox/start-opts.js";
 import { probeContract, probeSmoke, probeUi } from "../qa-probes.js";
 import { destructiveGate } from "./gates.js";
 import { commitWithRetry, gitBranch, gitCheckoutPaths, gitCommitAll } from "./git.js";
@@ -53,10 +54,7 @@ async function restoreCodeFace(
     ...settings,
     app: { appName: base.spec.core.appName, entity: base.spec.core.entity },
   });
-  await ctx.deps.sandbox.restart(projectId, {
-    appToken: appTokenFor(ctx.settings.storage.masterKey, projectId),
-    platformInternalUrl: ctx.platformInternalUrl(),
-  });
+  await ctx.deps.sandbox.restart(projectId, sandboxStartOpts(ctx.settings, projectId));
 }
 
 async function buildStageBody(
@@ -83,25 +81,25 @@ async function buildStageBody(
       app: { appName: spec.core.appName, entity: spec.core.entity },
     });
     await ctx.deps.appData.setProjectStatus(projectId, "building");
-    const started = await ctx.deps.sandbox.start(projectId, {
-      appToken: appTokenFor(ctx.settings.storage.masterKey, projectId),
-      platformInternalUrl: ctx.platformInternalUrl(),
-    });
+    const started = await ctx.deps.sandbox.start(projectId, sandboxStartOpts(ctx.settings, projectId));
     await ctx.emit(projectId, run.id, "sandbox.status", "alex", { status: "ready", port: started.port });
-    return { appDir, files: files.map((f) => f.path), port: started.port, previewUrl: started.previewUrl };
+    return { appDir, files: files.map((f) => f.path), port: started.port, probeUrl: started.previewUrl };
   });
 
   // 审查 F1-2: 构建段协作取消检查点 (生成期可达数十秒, 此前整段无检查)。
   ctx.checkStop(run.id);
   await ctx.setStatus(run, "verifying");
-  let qaReport = await verifyStage(ctx, run, spec, generated.previewUrl);
-  await ctx.emit(run.projectId, run.id, "preview.ready", "qa", { url: generated.previewUrl });
+  // 两个地址两种用途: probeUrl 是沙箱的本机回环地址, 只供平台自己的 QA
+  // 探针直连取证; 对外 (事件 / 版本卡 / 发布链接) 一律给平台反代路径 —
+  // 回环地址离开本机即不可达, 且会把内部端口暴露给浏览器。
+  const publicUrl = previewPathFor(ctx.settings.storage.masterKey, projectId);
+  let qaReport = await verifyStage(ctx, run, spec, generated.probeUrl);
+  await ctx.emit(run.projectId, run.id, "preview.ready", "qa", { url: publicUrl });
   if (qaReport.status === "fail") {
     // G-03 修复回路: Alex 按 QA 问题清单重生成页面并复检一次; 复检仍 fail
     // 才以 QA_FAILED 终局 (问题清单已在 repairStage 呈现给用户)。
     const repaired = await repairStage(ctx, run, spec);
     qaReport = repaired.report;
-    generated.previewUrl = repaired.previewUrl;
   }
   if (qaReport.status === "fail") {
     // G2: fail 一票否决 — 判定证据已落 qa_report 工件, run 以 QA_FAILED 终局
@@ -126,7 +124,7 @@ async function buildStageBody(
     const no = await ctx.deps.appData.createVersion({
       projectId, commitSha: sha, migrationNo: base ? base.versionNo + 1 : 1, runId: run.id,
       summary: `${spec.core.appName} — ${run.requirement ?? ""}`,
-      branch, testResult, previewUrl: generated.previewUrl,
+      branch, testResult, previewUrl: publicUrl,
     });
     await ctx.deps.appData.setCurrentVersion(projectId, no);
     await ctx.deps.appData.setProjectStatus(projectId, "ready");
@@ -150,15 +148,15 @@ async function buildStageBody(
 
 // ---------- QA 验证段 (P2 三态): 探针取证 → 判定端口合成 → 工件落账 ----------
 export async function verifyStage(
-  ctx: StageContext, run: RunDTO, spec: Spec, previewUrl: string,
+  ctx: StageContext, run: RunDTO, spec: Spec, probeUrl: string,
 ): Promise<QaReport> {
-  const smoke = await ctx.step(run, "qa.smoke", "qa", "gate", () => probeSmoke(spec, previewUrl));
+  const smoke = await ctx.step(run, "qa.smoke", "qa", "gate", () => probeSmoke(spec, probeUrl));
   // B2: contract 依赖 smoke 的样本行 id, ui 与二者无依赖 — contract 与
   // ui 并行取证; 合成仍在三者齐备后由 judge 单点完成, 三态与弃权传播
   // 语义不变 (contract 在 rowId 缺失时仍 abstain)。
   const [contract, ui] = await Promise.all([
-    ctx.step(run, "qa.contract", "qa", "gate", () => probeContract(spec, previewUrl, smoke.rowId)),
-    ctx.step(run, "qa.ui", "qa", "gate", () => probeUi(spec, previewUrl)),
+    ctx.step(run, "qa.contract", "qa", "gate", () => probeContract(spec, probeUrl, smoke.rowId)),
+    ctx.step(run, "qa.ui", "qa", "gate", () => probeUi(spec, probeUrl)),
   ]);
   const checks = [smoke.check, contract, ui];
   const report = await ctx.step(run, "qa.judge", "qa", "gate", async () => ctx.deps.qa.judge(checks));
@@ -185,7 +183,7 @@ export async function verifyStage(
  */
 export async function repairStage(
   ctx: StageContext, run: RunDTO, spec: Spec,
-): Promise<{ report: QaReport; previewUrl: string }> {
+): Promise<{ report: QaReport }> {
   await ctx.setStatus(run, "repairing");
   const problemsOf = (r: QaReport) =>
     r.checks.filter((ch) => ch.verdict === "fail").map((ch) => `${ch.name}: ${ch.evidence}`).join("; ");
@@ -201,16 +199,15 @@ export async function repairStage(
     const pageDraft = await ctx.deps.provider.draftAppPage(spec, ctx.progressSink(run, "alex.repair", "alex"));
     ctx.noteUsage(run.id, pageDraft.usage);
     await ctx.deps.sandbox.writeAppFiles(run.projectId, [pageDraft.value]);
-    const started = await ctx.deps.sandbox.restart(run.projectId, {
-      appToken: appTokenFor(ctx.settings.storage.masterKey, run.projectId),
-      platformInternalUrl: ctx.platformInternalUrl(),
-    });
+    const started = await ctx.deps.sandbox.restart(run.projectId, sandboxStartOpts(ctx.settings, run.projectId));
     await ctx.emit(run.projectId, run.id, "sandbox.status", "alex", { status: "ready", port: started.port });
     return started;
   });
   await ctx.setStatus(run, "verifying");
   const report = await verifyStage(ctx, run, spec, restarted.previewUrl);
-  await ctx.emit(run.projectId, run.id, "preview.ready", "qa", { url: restarted.previewUrl });
+  await ctx.emit(run.projectId, run.id, "preview.ready", "qa", {
+    url: previewPathFor(ctx.settings.storage.masterKey, run.projectId),
+  });
   if (report.status === "fail") {
     await ctx.deps.runs.appendMessage({
       projectId: run.projectId, runId: run.id, role: "agent", agent: "qa",
@@ -218,5 +215,5 @@ export async function repairStage(
     });
     await ctx.emit(run.projectId, run.id, "message.created", "qa", { role: "agent" });
   }
-  return { report, previewUrl: restarted.previewUrl };
+  return { report };
 }

@@ -23,7 +23,10 @@ function walk(dir: string): string[] {
   for (const e of readdirSync(dir)) {
     const full = path.join(dir, e);
     if (statSync(full).isDirectory()) out.push(...walk(full));
-    else if (/\.tsx?$/.test(e)) out.push(full);
+    // 路径统一为正斜杠: 下方规则按 "/src/<层>/" 与 "config/settings.ts" 字面
+    // 匹配, 反斜杠路径 (Windows) 下 inDir 恒空 — R3–R6 会空集假绿、R7/R8/R9
+    // 的豁免文件认不出而假红。
+    else if (/\.tsx?$/.test(e)) out.push(full.split(path.sep).join("/"));
   }
   return out;
 }

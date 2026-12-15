@@ -1,42 +1,20 @@
 // P0 集成测试: 真实 PG + 真实 HTTP 打本地 server, 不 mock 自有代码。
 // 覆盖: 迁移实跑 / 游客会话 / CSRF / 项目空壳幂等 / SSE 长补发 / 登出。
-// PG 供给 (LESSONS-GUARD D4): 本机以 root 运行, embedded-postgres 的 initdb 提权
-// 交接会秒退; 改手工建集群 —— 用 embedded-postgres 包自带的 PG 二进制, 以非 root
-// 系统用户 atomspg 跑 initdb/pg_ctl, server 与测试只经 DATABASE_URL 注入连接。
-import { spawn, execFile, type ChildProcess } from "node:child_process";
-import { promisify } from "node:util";
-import { existsSync, readdirSync } from "node:fs";
+// PG 供给: 集群启停经 tests/pg-env.ts 单点 (二进制发现 + 按运行身份选路线 —
+// Linux root 沿 LESSONS-GUARD D4 以 atomspg 代跑, 其余平台以当前用户直跑),
+// server 与测试只经 DATABASE_URL 注入连接。
+import { spawn, type ChildProcess } from "node:child_process";
 import pg from "pg";
-import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { randomUUID } from "node:crypto";
+import { SERVER_DIR, killByCommandLine, scratchPath, startPg, tmpLog } from "./pg-env.js";
 
-const serverDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const PG_PORT = 55433;
 const HTTP_PORT = 18081;
 const BASE = `http://127.0.0.1:${HTTP_PORT}`;
 const DB_URL = `postgres://postgres@127.0.0.1:${PG_PORT}/atoms_platform`;
-const execFileP = promisify(execFile);
-
-function pgBinDir(): string {
-  // 首选 /opt/atoms-pg: /home/hatch 对非 root 用户不可穿越, 二进制须落在公共路径。
-  const optBin = "/opt/atoms-pg/native/bin";
-  if (existsSync(path.join(optBin, "initdb"))) return optBin;
-  const pnpmDir = path.resolve(serverDir, "../../node_modules/.pnpm");
-  for (const entry of readdirSync(pnpmDir)) {
-    if (entry.startsWith("@embedded-postgres+linux-x64@")) {
-      const bin = path.join(pnpmDir, entry, "node_modules/@embedded-postgres/linux-x64/native/bin");
-      if (existsSync(path.join(bin, "initdb"))) return bin;
-    }
-  }
-  throw new Error("embedded-postgres PG binaries not found under node_modules/.pnpm");
-}
-
-async function asPgUser(bin: string, args: string[]): Promise<void> {
-  await execFileP("runuser", ["-u", "atomspg", "--", bin, ...args], {
-    env: { ...process.env, LC_ALL: "C" },
-  });
-}
+// 服务端常驻沙箱池的落点: 钉到本套件独占目录, 收尾按该目录认领并清掉池进程
+// (Windows 的 kill 是强杀, 服务端的退出处置不会运行, 池进程须由套件自清)。
+const PROJECTS_DIR = scratchPath("atoms-projects-integration");
 
 let failures = 0;
 function check(name: string, cond: boolean, extra = "") {
@@ -67,23 +45,16 @@ function cookieOf(res: Response): string {
 }
 
 async function main() {
-  const bin = pgBinDir();
-  const dataDir = "/opt/atoms-test-scratch/atoms-pgdata-test"; // 同理: 数据目录须在 atomspg 可达路径; 迁盘面避 512MB tmpfs 写满 (ui-fullchain 先例)
-  await execFileP("rm", ["-rf", dataDir]);
-  await execFileP("mkdir", ["-p", dataDir]);
-  await execFileP("chown", ["-R", "atomspg:atomspg", dataDir]);
-  await asPgUser(path.join(bin, "initdb"), ["-D", dataDir, "-U", "postgres", "--auth=trust", "--no-instructions"]);
-  await asPgUser(path.join(bin, "pg_ctl"), [
-    "-D", dataDir,
-    "-o", `-p ${PG_PORT} -k /tmp -h 127.0.0.1`,
-    "-l", path.join(dataDir, "pg.log"),
-    "start",
-  ]);
+  const cluster = await startPg({
+    port: PG_PORT,
+    dataDir: scratchPath("atoms-pgdata-test"),
+    logFile: tmpLog("atoms-pg-integration.log"),
+  });
   // 二进制集不含 createdb/psql, 建库走 pg 客户端连维护库执行
-  const admin = new pg.Pool({ connectionString: `postgres://postgres@127.0.0.1:${PG_PORT}/postgres` });
+  const admin = new pg.Pool({ connectionString: cluster.adminUrl });
   await admin.query("create database atoms_platform");
   await admin.end();
-  console.log("postgres cluster started (manual, D4 route)");
+  console.log("postgres cluster started (pg-env route)");
 
   // 迁移实跑 (用 server 自己的 migrate 模块)
   process.env["DATABASE_URL"] = DB_URL;
@@ -103,13 +74,14 @@ async function main() {
   // 拉起 server
   const masterKey = Buffer.alloc(32, 7).toString("base64");
   const proc = spawn(process.execPath, ["--import", "tsx", "src/index.ts"], {
-    cwd: serverDir,
+    cwd: SERVER_DIR,
     env: {
       ...process.env,
       DATABASE_URL: DB_URL,
       MASTER_KEY: masterKey,
       PORT: String(HTTP_PORT),
       HOST: "127.0.0.1",
+      PROJECTS_DIR,
     },
     stdio: ["ignore", "pipe", "pipe"],
   });
@@ -131,6 +103,8 @@ async function main() {
     const csrf = guestBody.data.csrfToken;
     const meGuest = await fetch(`${BASE}/api/me`, { headers: { cookie: guestCookie } });
     check("GET /api/me (guest) 200", meGuest.status === 200);
+    const meBody = (await meGuest.json()) as { data: { platform?: { demoMode?: boolean } } };
+    check("/api/me 如实标明演示模式 (本套件用内置示例生成器)", meBody.data.platform?.demoMode === true, JSON.stringify(meBody.data.platform));
 
     // CSRF: 无令牌写项目 -> 403; 带令牌 -> 201; 同 clientId 重复 -> 同一项目
     const clientId = randomUUID();
@@ -239,7 +213,8 @@ async function main() {
     check("GET /api/me after logout 401", meAfter.status === 401, `got ${meAfter.status}`);
   } finally {
     proc.kill("SIGTERM");
-    await asPgUser(path.join(bin, "pg_ctl"), ["-D", dataDir, "-m", "fast", "stop"]).catch(() => undefined);
+    await killByCommandLine(PROJECTS_DIR);
+    await cluster.stop().catch(() => undefined);
   }
 
   console.log(failures === 0 ? "ALL INTEGRATION CHECKS PASSED" : `${failures} CHECK(S) FAILED`);
