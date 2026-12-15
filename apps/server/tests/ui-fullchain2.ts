@@ -181,6 +181,19 @@ async function waitApprovalCard(timeoutMs = 90000): Promise<boolean> {
   }
   return false;
 }
+/** 等待发布成功面 (.publish-live) 与「打开应用」真实挂载, 避免误命中时间线 SSE 文本 */
+async function waitPublishLive(timeoutMs = 60000): Promise<boolean> {
+  const t0 = Date.now();
+  while (Date.now() - t0 < timeoutMs) {
+    const ok = await cdp.ev<boolean>(`(() => {
+      const el = document.querySelector('.publish-live');
+      return !!el && el.getClientRects().length > 0 && el.innerText.includes('打开应用');
+    })()`).catch(() => false);
+    if (ok) return true;
+    await sleep(300);
+  }
+  return false;
+}
 async function setField(selector: string, value: string, s?: string): Promise<boolean> {
   const ok = await cdp.ev<boolean>(`(() => {
     const el = document.querySelector(${JSON.stringify(selector)});
@@ -1127,7 +1140,7 @@ async function scenarioIterateRollback(): Promise<void> {
   const hasV4 = (await bodyText()).includes("第 4 版");
   await record("R07", okV4 && hasV4, "从回滚点再迭代生成第 4 版");
   await setField("textarea[aria-label='说出你想做的应用']", "@Bob 新增一个备注字段 remark, 类型文本, 展示名 备注");
-  await clickText("开始生成");
+  await clickTextRetry("开始生成");
   const leadOk = await waitText("这一轮由 Bob 带头", 60000);
   const specified = (await bodyText()).includes("你指定的");
   await record("M13", leadOk && specified, "@Bob 文本指定后主导标注 Bob 且注明你指定的");
@@ -1139,8 +1152,8 @@ async function scenarioPublishClean(): Promise<void> {
   console.log("\n[场景 D] 干净发布");
   await clickText("版本");
   await sleep(800);
-  await clickText("发布应用");
-  const live = await waitText("已经发布成功", 60000);
+  await clickTextRetry("发布应用");
+  const live = await waitPublishLive(60000);
   const t = await bodyText();
   await record("R08", live && t.includes("打开应用"), "干净发布直通, 呈现已发布面与打开应用链接", await shot("D-published"));
   await record("R12", live && /第 \d+ 版/.test(t), "发布面显示版本号与发布时间");
@@ -1158,7 +1171,7 @@ async function buildAutoProject(name: string, requirement: string): Promise<stri
   await waitText("还没有对话", 20000);
   await cdp.ev<boolean>("(() => { const c = document.querySelector('.switch-row input[type=checkbox]'); if (c && !c.checked) { c.click(); } return !!c && c.checked; })()");
   await setField("textarea[aria-label='说出你想做的应用']", requirement);
-  await clickText("开始生成");
+  await clickTextRetry("开始生成");
   const done = await waitHeadline("做好了", 240000);
   if (!done) return null;
   return currentProjectIdByName(name);
@@ -1211,7 +1224,7 @@ async function scenarioPublishBlocked(): Promise<void> {
   await record("R09", blocked && findings >= 1 && threeSeg, `发布被拦面呈现 ${findings} 条发现 (人话规则·文件名可见, 路径与片段入技术细节折叠=${threeSeg}) 与两处置按钮`, await shot("E-blocked"));
   await rm(leak, { force: true });
   await clickTextRetry("我已处理, 重新检查");
-  const live = await waitText("已经发布成功", 60000);
+  const live = await waitPublishLive(60000);
   await record("R10", live, "清除问题后复扫转发布成功面");
 }
 
@@ -1233,7 +1246,7 @@ async function scenarioPublishAnyway(): Promise<void> {
   await clickText("先发布, 之后我会处理");
   await sleep(300);
   await clickTextRetry("确认仍然发布");
-  const live = await waitText("已经发布成功", 60000);
+  const live = await waitPublishLive(60000);
   await record("R11", live, "选放行理由后点「确认仍然发布」转已发布成功面", await shot("F-anyway"));
   const t = await bodyText();
   await record("R13", live && t.includes("等着处理"), "放行后版本页签呈现待复扫清单 (fix-later 留 open)", await shot("F-open-list"));
@@ -1248,7 +1261,7 @@ async function clarifyProject(name: string): Promise<boolean> {
   await clickText(name);
   await waitText("还没有对话", 20000);
   await setField("textarea[aria-label='说出你想做的应用']", "做个留言板");
-  await clickText("开始生成");
+  await clickTextRetry("开始生成");
   return waitText("Mike 想先问你一下", 60000);
 }
 async function scenarioPublishWarnings(): Promise<void> {
@@ -1260,7 +1273,7 @@ async function scenarioPublishWarnings(): Promise<void> {
   await clickText("版本");
   await sleep(800);
   await clickTextRetry("发布应用");
-  const live = await waitText("已经发布成功", 60000);
+  const live = await waitPublishLive(60000);
   const t = await bodyText();
   const notice = t.includes("需要留意") && t.includes("需要注意");
   await record("R14", live && notice, "仅 high 发现时直接发布成功并呈现分级提醒清单", await shot("H-warnings"));
@@ -1571,8 +1584,8 @@ async function scenarioSmoke(): Promise<void> {
   t = Date.now();
   await clickText("版本");
   await sleep(800);
-  await clickText("发布应用");
-  const live = await waitText("已经发布成功", 60000);
+  await clickTextRetry("发布应用");
+  const live = await waitPublishLive(60000);
   seg.publishMs = Date.now() - t;
   seg.totalMs = seg.homeMs + seg.generateMs + seg.previewMs + seg.publishMs;
   await writeFile(SMOKE_TIMINGS, JSON.stringify({ phase: PHASE, at: new Date().toISOString(), ...seg }, null, 2));
@@ -1602,7 +1615,7 @@ async function scenarioStreaming(): Promise<void> {
     }
   })();
   await setField("textarea[aria-label='说出你想做的应用']", "做一个记账本应用, 可以记录收入和支出, 并统计总额");
-  await clickText("开始生成");
+  await clickTextRetry("开始生成");
   const doneOk = await approveToDone(240000);
   stopPoll = true;
   await poll;
@@ -1623,7 +1636,7 @@ async function buildManualProject(name: string, requirement: string): Promise<bo
   await clickText(name);
   await waitText("还没有对话", 20000);
   await setField("textarea[aria-label='说出你想做的应用']", requirement);
-  await clickText("开始生成");
+  await clickTextRetry("开始生成");
   return approveToDone(240000);
 }
 /** 等破坏性确认卡出现 (其确认按钮文案与 prd/spec 不同, 单独等待) */

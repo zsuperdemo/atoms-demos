@@ -38,8 +38,8 @@
      对比不足, 深色面错误提示专用此值 */
   --error-on-inverse: #f0a49c;
 
-  /* 深色面派生色 (F-UI-16): on-inverse 的 alpha 档、入口光晕、玻璃亮边
-     与右栏接缝阴影 — 消费面 CSS 不许再写裸 rgba/hex, 一律引此组 */
+  /* 深色面派生色 (F-UI-16): on-inverse 的 alpha 档、入口光晕、玻璃亮边、
+     入口托盘浅矿洗色与右栏接缝阴影 — 消费面 CSS 不许再写裸 rgba/hex, 一律引此组 */
   --on-inverse-18: rgba(234, 243, 240, 0.18);
   --on-inverse-25: rgba(234, 243, 240, 0.25);
   --on-inverse-30: rgba(234, 243, 240, 0.3);
@@ -47,6 +47,7 @@
   --halo-core: rgba(255, 209, 138, 0.5);
   --halo-edge: rgba(255, 241, 214, 0);
   --glass-edge: rgba(255, 255, 255, 0.55);
+  --tray-wash: rgba(232, 227, 211, 0.52);
   --shadow-side-inset: inset 18px 0 28px -18px rgba(19, 60, 55, 0.18);
 
   /* 智能体专属色 (DESIGN.md Components 登记) */

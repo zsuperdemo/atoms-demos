@@ -94,6 +94,7 @@ input::placeholder, textarea::placeholder { color: var(--ink-3); }
 
 /* ---------- 应用外壳: 启动占位与跨页提示 ---------- */
 .app-boot { margin: var(--space-6); }
+.app-boot-title { font-size: var(--text-h2); font-weight: 650; margin: 0 0 var(--space-2); }
 .app-notice {
   max-width: 1080px; margin: var(--space-4) auto 0; padding: var(--space-3) var(--space-4);
   display: flex; align-items: center; justify-content: space-between; gap: var(--space-4);
@@ -127,11 +128,11 @@ input::placeholder, textarea::placeholder { color: var(--ink-3); }
   position: relative;
   max-width: 730px;
   margin: 0 auto;
-  background: var(--surface-sunken);
+  background: var(--tray-wash);
   padding: 5px;
   border-radius: calc(var(--radius-5) + 5px);
-  border: 1px solid var(--outline-variant);
-  box-shadow: var(--shadow-tray-recess);
+  border: none;
+  box-shadow: var(--shadow-tray-recess), var(--raised-ring);
 }
 .hero-input {
   position: relative; width: 100%; margin: 0; text-align: left;
@@ -147,7 +148,7 @@ input::placeholder, textarea::placeholder { color: var(--ink-3); }
 .kbd-hint {
   display: inline-flex; align-items: center; padding: 1px 6px;
   border: 1px solid var(--outline-variant); border-radius: var(--radius-1);
-  background: var(--surface); color: var(--ink-2); font-size: var(--text-label); line-height: 1.4;
+  background: transparent; color: var(--ink-2); font-size: var(--text-label); line-height: 1.4;
 }
 .hero-input-foot button.primary { margin-left: auto; }
 .error-bar {
