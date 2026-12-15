@@ -58,6 +58,7 @@ const MAPPING = {
   "--ink-2": "on-surface-2",
   "--error-container": "error-container",
   "--error-on-inverse": "error-on-inverse",
+  "--warning-container": "warning-container",
   "--ink": "on-surface",
   "--ink-3": "on-surface-muted",
   "--error": "error",
@@ -95,6 +96,7 @@ const WHITELIST_GROUPS = [
 function walk(dir) {
   const out = [];
   for (const e of readdirSync(dir)) {
+    if (e.startsWith(".")) continue;
     const full = path.join(dir, e);
     if (statSync(full).isDirectory()) out.push(...walk(full));
     else if (/\.(css|tsx?)$/.test(e) && !full.endsWith("tokens.css")) out.push(full);
@@ -107,7 +109,7 @@ function walk(dir) {
   for (const m of tokensCss.matchAll(/(--[a-z0-9-]+):/g)) defined.add(m[1]);
   for (const f of walk(path.join(webDir, "src"))) {
     const src = readFileSync(f, "utf8");
-    for (const m of src.matchAll(/var\((--[a-z0-9-]+)\)/g)) {
+    for (const m of src.matchAll(/var\(\s*(--[a-z0-9-]+)\s*[,)]/g)) {
       if (!defined.has(m[1])) fail(`${path.relative(webDir, f)} 引用未定义变量 ${m[1]}`);
     }
   }
@@ -140,7 +142,7 @@ function walk(dir) {
     "--dur-slow": ["motion", "duration-slow"],
     "--dur-celebrate": ["motion", "duration-celebrate"],
     "--ease": ["motion", "easing-standard"],
-    "--ease-spring-celebrate": ["motion", "easing-spring-celebrate"],
+    "--ease-celebrate": ["motion", "easing-celebrate"],
     "--stagger-step": ["motion", "stagger-step"],
     "--shadow-float": ["elevation", "float"],
     "--raised-ring": ["elevation", "ring"],
@@ -174,16 +176,25 @@ const BODY_REGISTERED = new Set([
   }
 }
 
-// --- 检查 6: 消费面裸色值扫描 (全链路梳理 F-UI-16) ---
-// tokens.css 是唯一许写色值字面量的文件; 其余 CSS 出现 hex/rgba/rgb
-// 字面量即红 — 新裸值在构建前置即被拦, 不靠审计轮次发现。
+// --- 检查 6: 消费面裸色值扫描 (全链路梳理 F-UI-16 / UI-01) ---
+// tokens.css 是唯一许写色值字面量的文件; 其余 CSS 与 TSX 源码出现
+// hex/rgba/rgb 字面量即红 — 新裸值在构建前置即被拦, 不靠审计轮次发现。
 {
+  const stripComments = (s) => s.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:])\/\/.*$/gm, "$1");
   const stylesDir = path.join(webDir, "src/styles");
   for (const e of readdirSync(stylesDir)) {
+    if (e.startsWith(".")) continue;
     if (!e.endsWith(".css") || e === "tokens.css") continue;
-    const src = readFileSync(path.join(stylesDir, e), "utf8");
+    const src = stripComments(readFileSync(path.join(stylesDir, e), "utf8"));
     for (const m of src.matchAll(/#[0-9a-fA-F]{3,8}\b|rgba?\(/g)) {
       fail(`${e} 含裸色值 ${m[0]} (消费面只许引 var(--token), 色值字面量只许在 tokens.css)`);
+    }
+  }
+  for (const f of walk(path.join(webDir, "src"))) {
+    if (!f.endsWith(".tsx")) continue;
+    const src = stripComments(readFileSync(f, "utf8"));
+    for (const m of src.matchAll(/#[0-9a-fA-F]{3,8}\b|rgba?\(/g)) {
+      fail(`${path.relative(webDir, f)} 含裸色值 ${m[0]} (消费面只许引 var(--token), 色值字面量只许在 tokens.css)`);
     }
   }
 }

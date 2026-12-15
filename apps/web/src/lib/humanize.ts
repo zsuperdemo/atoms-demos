@@ -13,8 +13,7 @@ export interface AgentInfo {
 
 /** 呈现表按角色全集逐键登记 (entropy EG-04): 键集由 Record<AgentRole>
  * 在类型面钉死 — shared 新增角色而此处漏登即编译红, 不再靠 agentInfo
- * 返回 null 静默降级; 顺序由 shared AGENT_ROLES 派生, 本文件不再自维护
- * 一份角色名单。 */
+ * 返回 null 静默降级; 顺序由 shared AGENT_ROLES 派生。 */
 const AGENT_PRESENTATION: Record<AgentRole, { name: string; role: string; colorVar: string }> = {
   mike: { name: "Mike", role: "带头安排", colorVar: "var(--agent-mike)" },
   emma: { name: "Emma", role: "写计划", colorVar: "var(--agent-emma)" },
@@ -45,40 +44,68 @@ export function stageIndex(status: string | null): number {
   return STAGES.findIndex((s) => s.statuses.includes(status));
 }
 
+const STATUS_SENTENCES: Record<string, string> = {
+  queued: "排队等待开始",
+  routing: "Mike 正在理解你的要求",
+  answering: "Mike 想先问你一个问题",
+  planning_prd: "Emma 正在写产品计划",
+  awaiting_prd: "产品计划写好了，请你确认",
+  planning_spec: "Bob 正在定搭建方案",
+  awaiting_spec: "搭建方案定好了，请你确认",
+  building: "Alex 正在动手搭建",
+  awaiting_destructive: "有一处改动需要你确认",
+  verifying: "检查员正在逐项检查",
+  repairing: "发现小问题，正在修",
+  delivering: "正在收尾，马上就好",
+  succeeded: "做好了",
+  succeeded_with_issues: "做好了，有几项还没查清",
+  failed: "这次没做成",
+  cancelled: "已经停下来了",
+};
+
 /** 当前状态的一句人话 (工作区顶部状态句与项目卡状态词共用) */
 export function statusSentence(status: string | null): string {
-  switch (status) {
-    case null: return "还没有开始";
-    case "queued": return "排队等待开始";
-    case "routing": return "Mike 正在理解你的要求";
-    case "answering": return "Mike 想先问你一个问题";
-    case "planning_prd": return "Emma 正在写产品计划";
-    case "awaiting_prd": return "产品计划写好了，请你确认";
-    case "planning_spec": return "Bob 正在定搭建方案";
-    case "awaiting_spec": return "搭建方案定好了，请你确认";
-    case "building": return "Alex 正在动手搭建";
-    case "awaiting_destructive": return "有一处改动需要你确认";
-    case "verifying": return "检查员正在逐项检查";
-    case "repairing": return "发现小问题，正在修";
-    case "delivering": return "正在收尾，马上就好";
-    case "succeeded": return "做好了";
-    case "succeeded_with_issues": return "做好了，有几项还没查清";
-    case "failed": return "这次没做成";
-    case "cancelled": return "已经停下来了";
-    default: return "正在进行";
-  }
+  if (!status) return "还没有开始";
+  return STATUS_SENTENCES[status] ?? "正在进行";
 }
 
-/** 字段类型的填法词 (破坏性确认面用, 不出现技术类型名) */
+const WORKING_AGENT_BY_STATUS: Partial<Record<string, AgentRole>> = {
+  routing: "mike",
+  answering: "mike",
+  planning_prd: "emma",
+  awaiting_prd: "emma",
+  planning_spec: "bob",
+  awaiting_spec: "bob",
+  building: "alex",
+  repairing: "alex",
+  delivering: "alex",
+  awaiting_destructive: "alex",
+  verifying: "qa",
+};
+
+/** 多智能体实时协作状态 (UI-13): 区分「当前在干活 / 已完成 / 待命」 */
+export function agentWorkState(
+  agentKey: AgentRole,
+  status: string | null,
+  events: EventEnvelope[],
+): "working" | "done" | "idle" {
+  if (status && WORKING_AGENT_BY_STATUS[status] === agentKey) return "working";
+  if (status === "succeeded" || status === "succeeded_with_issues") return "done";
+  if (events.some((ev) => ev.type === "step.completed" && ev.agent === agentKey)) return "done";
+  return "idle";
+}
+
+const FIELD_TYPE_WORDS: Record<string, string> = {
+  text: "文字",
+  integer: "整数",
+  decimal: "小数",
+  boolean: "是或否",
+  date: "日期",
+};
+
+/** 字段类型的填法词 (破坏性确认面与发布对比用, 不出现技术类型名) */
 export function fieldTypeWord(type: string | undefined): string {
-  switch (type) {
-    case "text": return "文字";
-    case "integer": return "整数";
-    case "decimal": return "小数";
-    case "boolean": return "是或否";
-    case "date": return "日期";
-    default: return "内容";
-  }
+  return (type && FIELD_TYPE_WORDS[type]) || "内容";
 }
 
 /** 项目状态词 (项目卡) */
@@ -96,7 +123,6 @@ export function previewStatusWord(status: string | null | undefined): string {
   switch (status) {
     case "ready": return "可以试用";
     case "starting": return "正在准备";
-    // 停止不等于不可用: 久无人访问的应用会休息, 再次打开时平台就地唤醒
     case "stopped": return "休息中，打开时自动唤醒";
     case "error": return "出了问题";
     default: return "还没生成";
@@ -114,6 +140,23 @@ export function relativeTime(iso: string, now = Date.now()): string {
   return new Date(iso).toLocaleDateString();
 }
 
+/** 完成态总耗时人话格式化 (UI-07 / B20) */
+export function formatDuration(
+  startedAt: string | null | undefined,
+  endedAt: string | null | undefined,
+  events: EventEnvelope[],
+): string | null {
+  const t0 = startedAt ? new Date(startedAt).getTime() : (events[0] ? new Date(events[0].ts).getTime() : NaN);
+  const t1 = endedAt ? new Date(endedAt).getTime() : (events.length ? new Date(events[events.length - 1]!.ts).getTime() : NaN);
+  if (Number.isNaN(t0) || Number.isNaN(t1) || t1 < t0) return null;
+  const ms = t1 - t0;
+  if (ms < 60_000) return `${(ms / 1000).toFixed(1)} 秒`;
+  const totalSec = Math.round(ms / 1000);
+  const mins = Math.floor(totalSec / 60);
+  const secs = totalSec % 60;
+  return `${mins} 分 ${secs} 秒`;
+}
+
 const CHECK_WORDS: Record<string, string> = {
   smoke: "能不能打开",
   contract: "填写后能不能存下来",
@@ -124,6 +167,10 @@ const VERDICT_WORDS: Record<string, string> = {
   fail: "有问题",
   abstain: "没查清",
 };
+
+export function checkNameWord(name: string): string {
+  return CHECK_WORDS[name] ?? "这一项检查";
+}
 
 function stepSentence(stepKey: string, phase: "started" | "completed" | "failed", agent: string | null): string | null {
   const who = agentInfo(agent)?.name ?? "";
@@ -147,8 +194,7 @@ function stepSentence(stepKey: string, phase: "started" | "completed" | "failed"
 }
 
 /** 交错延迟 (DESIGN 交错规范): 非均匀 45/90 交替步进, 只投前 6 条,
- * 总偏移上限 270ms; 第 7 条起不交错。只许用于低频入场
- * (时间线初始批量回放 / 示例条目 / 项目条目), 实时单条到达不调用。 */
+ * 总偏移上限 270ms; 第 7 条起不交错。 */
 export function staggerDelayMs(index: number): number {
   if (index <= 0 || index >= 6) return 0;
   let total = 0;
@@ -162,96 +208,109 @@ export interface TimelineEntry {
   agent: string | null;
   state: "doing" | "done" | "failed" | "waiting" | "info";
   ts: string;
-  /** 步骤键 (step.* 事件): 供时间线折叠进度条目 */
   stepKey?: string;
-  /** 流式进度条目 (B4): 同一步只保留最新一条, 终态条目出现即让位 */
   progress?: boolean;
-  /** 流式进度数值面: 字数与句首原文, 供呈现层按 ola 律平滑补间;
-   * text 字段仍含终值整句, 非补间呈现面 (如测试断言) 口径不变 */
   chars?: number;
   progressBase?: string;
 }
 
-/** 事件 → 人话条目; 返回 null 表示该事件不进普通视图 (对话已覆盖或纯记录类) */
-export function humanizeEvent(e: EventEnvelope): TimelineEntry | null {
-  const d = (e.data ?? {}) as Record<string, unknown>;
-  const mk = (text: string, state: TimelineEntry["state"], agent: string | null = e.agent): TimelineEntry =>
-    ({ seq: e.seq, text, agent, state, ts: e.ts });
-  switch (e.type) {
-    case "run.created": {
-      const req = typeof d.requirement === "string" ? d.requirement : "";
-      return mk(req ? `开始了：${req}` : "开始了", "doing", typeof d.leadAgent === "string" ? d.leadAgent : e.agent);
-    }
-    case "step.started": return stepSentence(String(d.stepKey ?? ""), "started", e.agent)
-      ? { ...mk(stepSentence(String(d.stepKey ?? ""), "started", e.agent)!, "doing"), stepKey: String(d.stepKey ?? "") } : null;
-    case "step.progress": {
-      // B4 流式进度: 呈现为阶段进行中的增量状态 (已生成字数), 不呈现原文
-      const base = stepSentence(String(d.stepKey ?? ""), "started", e.agent);
-      if (!base) return null;
-      const chars = typeof d.chars === "number" ? d.chars : 0;
-      return {
-        ...mk(`${base} · 已生成约 ${chars.toLocaleString("zh-CN")} 字`, "doing"),
-        stepKey: String(d.stepKey ?? ""),
-        progress: true,
-        chars,
-        progressBase: base,
-      };
-    }
-    case "step.completed": return stepSentence(String(d.stepKey ?? ""), "completed", e.agent)
-      ? { ...mk(stepSentence(String(d.stepKey ?? ""), "completed", e.agent)!, "done"), stepKey: String(d.stepKey ?? "") } : null;
-    case "step.failed": return stepSentence(String(d.stepKey ?? ""), "failed", e.agent)
-      ? { ...mk(stepSentence(String(d.stepKey ?? ""), "failed", e.agent)!, "failed"), stepKey: String(d.stepKey ?? "") } : null;
-    case "artifact.created":
-      if (d.kind === "prd") return mk("产品计划已经存好", "done", "emma");
-      if (d.kind === "spec") return mk("搭建方案已经存好", "done", "bob");
-      if (d.kind === "qa_report") return mk("检查记录已经存好", "done", "qa");
-      return null;
-    case "approval.required":
-      if (d.kind === "prd") return mk("Emma 写好了产品计划，请你确认", "waiting", "emma");
-      if (d.kind === "spec") return mk("Bob 定好了搭建方案，请你确认", "waiting", "bob");
-      return mk("有一处改动需要你确认", "waiting", e.agent);
-    case "approval.decided":
-      if (d.auto === true) return mk("已按你的设置自动确认，继续往下做", "done", null);
-      if (d.decision === "approve") return mk("你已确认，继续往下做", "done", null);
-      if (d.decision === "reject") return mk("你没有通过这一项", "failed", null);
-      return mk("你提出了修改意见", "info", null);
-    case "approval.timeout":
-      return mk("等确认等得有点久，先停在这里等你回来", "waiting", null);
-    case "sandbox.status":
-      return d.status === "ready" ? mk("预览已经准备好", "done", "alex") : null;
-    case "preview.ready":
-      return mk("应用已经可以试用了", "done", "qa");
-    case "qa.judged": {
-      if (d.status === "pass") return mk("检查通过了", "done", "qa");
-      if (d.status === "fail") return mk("检查发现了问题", "failed", "qa");
-      const n = typeof d.unknownCount === "number" ? d.unknownCount : 0;
-      return mk(`检查有 ${n} 项没查清，先记下来了`, "waiting", "qa");
-    }
-    case "version.created":
-      return mk(`第 ${String(d.versionNo ?? "")} 版已经保存`, "done", "alex");
-    case "version.rolled_back":
-      return mk(`已经回到第 ${String(d.targetVersionNo ?? "")} 版`, "done", null);
-    case "publish.scanned":
-      return d.decision === "blocked"
-        ? mk("发布前检查发现需要注意的地方，先拦下了", "failed", null)
-        : mk("发布前检查通过", "done", null);
-    case "publish.live":
-      return mk(`第 ${String(d.versionNo ?? "")} 版已经发布成功`, "done", null);
-    case "file.uploaded":
-      return mk("你上传了一个参考文件", "info", null);
-    case "run.completed":
-      if (d.status === "succeeded") return mk("全部完成", "done", null);
-      if (d.status === "succeeded_with_issues") return mk("完成，有几项还没查清", "done", null);
-      if (d.status === "cancelled") return mk("已经停下来了", "info", null);
-      if (d.status === "failed") return mk("这次没做成", "failed", null);
-      return null;
-    default:
-      return null; // run.status / message.created 等不进普通视图
-  }
+type MakeEntry = (text: string, state: TimelineEntry["state"], agent?: string | null) => TimelineEntry;
+type EventHandler = (e: EventEnvelope, d: Record<string, unknown>, mk: MakeEntry) => TimelineEntry | null;
+
+const ARTIFACT_LABELS: Record<string, [string, string]> = {
+  prd: ["产品计划已经存好", "emma"],
+  spec: ["搭建方案已经存好", "bob"],
+  qa_report: ["检查记录已经存好", "qa"],
+};
+
+const RUN_COMPLETED_ENTRIES: Record<string, [string, TimelineEntry["state"]]> = {
+  succeeded: ["全部完成", "done"],
+  succeeded_with_issues: ["完成，有几项还没查清", "done"],
+  cancelled: ["已经停下来了", "info"],
+  failed: ["这次没做成", "failed"],
+};
+
+function stepEntry(
+  e: EventEnvelope,
+  d: Record<string, unknown>,
+  mk: MakeEntry,
+  phase: "started" | "completed" | "failed",
+  state: TimelineEntry["state"],
+): TimelineEntry | null {
+  const key = String(d.stepKey ?? "");
+  const sentence = stepSentence(key, phase, e.agent);
+  return sentence ? { ...mk(sentence, state), stepKey: key } : null;
 }
 
-/** 发布扫描规则 id → 人话名 (审查 F5-7): 发现清单不直接渲染规则
- * 机器名; 未知规则回落通用说法, 不把 id 原样抛给用户。 */
+const EVENT_HANDLERS: Record<string, EventHandler> = {
+  "run.created": (e, d, mk) => {
+    const req = typeof d.requirement === "string" ? d.requirement : "";
+    return mk(req ? `开始了：${req}` : "开始了", "doing", typeof d.leadAgent === "string" ? d.leadAgent : e.agent);
+  },
+  "step.started": (e, d, mk) => stepEntry(e, d, mk, "started", "doing"),
+  "step.completed": (e, d, mk) => stepEntry(e, d, mk, "completed", "done"),
+  "step.failed": (e, d, mk) => stepEntry(e, d, mk, "failed", "failed"),
+  "step.progress": (e, d, mk) => {
+    const key = String(d.stepKey ?? "");
+    const base = stepSentence(key, "started", e.agent);
+    if (!base) return null;
+    const chars = typeof d.chars === "number" ? d.chars : 0;
+    return {
+      ...mk(`${base} · 已生成约 ${chars.toLocaleString("zh-CN")} 字`, "doing"),
+      stepKey: key,
+      progress: true,
+      chars,
+      progressBase: base,
+    };
+  },
+  "artifact.created": (_e, d, mk) => {
+    const pair = typeof d.kind === "string" ? ARTIFACT_LABELS[d.kind] : undefined;
+    return pair ? mk(pair[0], "done", pair[1]) : null;
+  },
+  "approval.required": (e, d, mk) => {
+    if (d.kind === "prd") return mk("Emma 写好了产品计划，请你确认", "waiting", "emma");
+    if (d.kind === "spec") return mk("Bob 定好了搭建方案，请你确认", "waiting", "bob");
+    return mk("有一处改动需要你确认", "waiting", e.agent);
+  },
+  "approval.decided": (_e, d, mk) => {
+    if (d.auto === true) return mk("已按你的设置自动确认，继续往下做", "done", null);
+    if (d.decision === "approve") return mk("你已确认，继续往下做", "done", null);
+    if (d.decision === "reject") return mk("你没有通过这一项", "failed", null);
+    return mk("你提出了修改意见", "info", null);
+  },
+  "approval.timeout": (_e, _d, mk) => mk("等确认等得有点久，先停在这里等你回来", "waiting", null),
+  "sandbox.status": (_e, d, mk) => (d.status === "ready" ? mk("预览已经准备好", "done", "alex") : null),
+  "preview.ready": (_e, _d, mk) => mk("应用已经可以试用了", "done", "qa"),
+  "qa.judged": (_e, d, mk) => {
+    if (d.status === "pass") return mk("检查通过了", "done", "qa");
+    if (d.status === "fail") return mk("检查发现了问题", "failed", "qa");
+    const n = typeof d.unknownCount === "number" ? d.unknownCount : 0;
+    return mk(`检查有 ${n} 项没查清，先记下来了`, "waiting", "qa");
+  },
+  "version.created": (_e, d, mk) => mk(`第 ${String(d.versionNo ?? "")} 版已经保存`, "done", "alex"),
+  "version.rolled_back": (_e, d, mk) => mk(`已经回到第 ${String(d.targetVersionNo ?? "")} 版`, "done", null),
+  "publish.scanned": (_e, d, mk) => (
+    d.decision === "blocked"
+      ? mk("发布前检查发现需要注意的地方，先拦下了", "failed", null)
+      : mk("发布前检查通过", "done", null)
+  ),
+  "publish.live": (_e, d, mk) => mk(`第 ${String(d.versionNo ?? "")} 版已经发布成功`, "done", null),
+  "file.uploaded": (_e, _d, mk) => mk("你上传了一个参考文件", "info", null),
+  "run.completed": (_e, d, mk) => {
+    const pair = typeof d.status === "string" ? RUN_COMPLETED_ENTRIES[d.status] : undefined;
+    return pair ? mk(pair[0], pair[1], null) : null;
+  },
+};
+
+/** 事件 → 人话条目; 返回 null 表示该事件不进普通视图 (对话已覆盖或纯记录类) */
+export function humanizeEvent(e: EventEnvelope): TimelineEntry | null {
+  const handler = EVENT_HANDLERS[e.type];
+  if (!handler) return null;
+  const d = (e.data ?? {}) as Record<string, unknown>;
+  const mk: MakeEntry = (text, state, agent = e.agent) => ({ seq: e.seq, text, agent, state, ts: e.ts });
+  return handler(e, d, mk);
+}
+
 const SCAN_RULE_WORDS: Record<string, string> = {
   "private-key-block": "私钥内容",
   "sk-key-literal": "疑似密钥字符串",
@@ -271,7 +330,6 @@ const SCAN_RULE_WORDS: Record<string, string> = {
   "scan-incomplete": "有内容没能完成检查",
 };
 
-/** 扫描发现分级 → 人话 (E-07): 只呈现等级词, 不出 severity 机器名。 */
 const SCAN_SEVERITY_WORDS: Record<string, string> = {
   critical: "严重问题",
   high: "需要注意",
@@ -285,6 +343,28 @@ export function scanSeverityWord(severity: string): string {
 
 export function scanRuleWord(rule: string): string {
   return SCAN_RULE_WORDS[rule] ?? "需要注意的内容";
+}
+
+/** 验收标准 EARS 句式 → 人话呈现 (UI-06 / B13) */
+export function humanizeAcceptance(line: string): string {
+  const trimmed = line.trim();
+  const whenShall = /^WHEN\s+(.+?)[,，]\s*THE\s+APP\s+SHALL\s+(.+)$/i.exec(trimmed);
+  if (whenShall) return humanizeMessage(`当${whenShall[1]!.trim()}时，应用会${whenShall[2]!.trim()}`);
+  const ifShall = /^IF\s+(.+?)[,，]\s*THE\s+APP\s+SHALL\s+(.+)$/i.exec(trimmed);
+  if (ifShall) return humanizeMessage(`如果${ifShall[1]!.trim()}，应用会${ifShall[2]!.trim()}`);
+  const shallOnly = /^THE\s+APP\s+SHALL\s+(.+)$/i.exec(trimmed);
+  if (shallOnly) return humanizeMessage(`应用会${shallOnly[1]!.trim()}`);
+  return humanizeMessage(trimmed.replace(/\b(?:WHEN|THE APP SHALL|SHALL)\b/gi, "").replace(/\s{2,}/g, " ").trim());
+}
+
+/** 失败原因提取并人话清洗 (UI-14) */
+export function humanizeError(err: unknown): string {
+  if (!err) return "生成过程中遇到了一点意外，可以修改要求后再试一次。";
+  if (typeof err === "string") return humanizeMessage(err);
+  if (typeof err === "object" && "message" in err && typeof (err as { message?: unknown }).message === "string") {
+    return humanizeMessage((err as { message: string }).message);
+  }
+  return "生成过程中遇到了一点意外，可以修改要求后再试一次。";
 }
 
 /** 对话消息原文 → 人话呈现 (后端原文不动, 仅呈现层转换) */
@@ -311,6 +391,7 @@ export function humanizeMessage(content: string): string {
   s = s.replace(/^(PRD|Spec) 已被拒绝/, (_x, k: string) => `${k === "PRD" ? "产品计划" : "搭建方案"}没有通过`);
   s = s.replace(/^已回滚到版本 (\d+) \(仅代码面, 数据保持不变\)。可从该版本继续对话迭代。/,
     "已经回到第 $1 版了。你填过的内容都还在，可以接着提新要求。");
+  s = s.replace(/^回滚到版本 (\d+)[:：]?\s*/, "回到第 $1 版：");
   s = s.replace(/^生成完成 \(带未决项\): (.+?) 已启动预览 \(版本 (\d+)\); QA 有 (\d+) 项证据不足 \(abstain\) 已单列记录, 未作失败处理。$/,
     "做好了（有几项还没查清）：$1 已经完成（第 $2 版），可以在右边试用。检查时有 $3 项没查清，先记下来了，不算失败。");
   s = s.replace(/^生成完成: (.+?) 已启动预览 \(版本 (\d+)\), 可在右侧预览中交互, 数据已持久化。$/,
