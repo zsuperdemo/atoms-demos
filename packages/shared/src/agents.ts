@@ -14,6 +14,10 @@ export const fieldSpec = z.object({
   label: z.string().min(1).max(40),
   type: z.enum(FIELD_TYPES),
   required: z.boolean().default(false),
+  /** 预设分类/状态候选项 (可选) */
+  options: z.array(z.string().min(1).max(32)).min(2).max(12).optional(),
+  /** 输入提示占位符 (可选) */
+  placeholder: z.string().max(80).optional(),
 });
 export type FieldSpec = z.infer<typeof fieldSpec>;
 

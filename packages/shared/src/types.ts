@@ -132,6 +132,18 @@ export interface VersionDTO {
   createdAt: string;
 }
 
+export interface VersionFileDTO {
+  path: string;
+  content: string;
+  sizeBytes: number;
+}
+
+export interface VersionFilesResponseDTO {
+  versionNo: number;
+  commitSha: string;
+  files: VersionFileDTO[];
+}
+
 /** 发布面 (P2): 当前 live 部署; 无 live 时为 null。 */
 export interface PublishDTO {
   versionNo: number;

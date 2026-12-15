@@ -1,0 +1,12 @@
+{
+  "enforce_transitive": true,
+  "forbidden_edges": {
+    "shared": ["http", "services", "db", "sandbox", "agents", "codegen", "security"],
+    "config": ["http", "services", "db", "sandbox", "agents", "codegen", "security", "events"],
+    "codegen": ["http", "services", "db", "sandbox"],
+    "security": ["http", "services", "db", "sandbox"],
+    "lib": ["http", "services", "db", "sandbox"],
+    "agents": ["http", "services", "db"],
+    "db": ["http", "services", "agents"]
+  }
+}
