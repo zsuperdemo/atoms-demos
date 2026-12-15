@@ -304,6 +304,314 @@ async function approveToDone(timeoutMs = 240000): Promise<boolean> {
   return false;
 }
 
+// ---------------- 跨场景状态 (供 T-DESIGN-01 / M02b / T-A11Y-03 汇总) ----------------
+const primaryCounts: Record<string, number> = {};
+let prdConfirmAccOk = false;
+let anywayReasonHeightOk = false;
+
+async function countVisiblePrimaryButtons(): Promise<number> {
+  return cdp.ev<number>(`(() => {
+    return [...document.querySelectorAll('button.primary')].filter((b) => {
+      if (b.getClientRects().length === 0) return false;
+      const st = getComputedStyle(b);
+      return st.display !== 'none' && st.visibility !== 'hidden' && Number(st.opacity) > 0;
+    }).length;
+  })()`);
+}
+
+async function checkHomeQuotaDisplay(): Promise<void> {
+  const q = await cdp.ev<{ text: string; monoCount: number }>(`(() => {
+    const el = document.querySelector('.page-head-user');
+    return {
+      text: el ? el.innerText.replace(/\\s+/g, ' ').trim() : '',
+      monoCount: el ? el.querySelectorAll('.mono').length : 0,
+    };
+  })()`);
+  const matched = /今天的使用量约\s*¥\d+\.\d{2}\s*\/\s*限额\s*¥\d+\.\d{2}/.test(q.text);
+  await record("H15", matched && q.monoCount >= 2,
+    `首页页眉额度与限额等宽展示 (mono=${q.monoCount}, text='${q.text}')`);
+}
+
+async function checkWorkspacePlatformBadge(): Promise<void> {
+  const badge = await cdp.ev<{ visible: boolean; text: string }>(`(() => {
+    const el = document.querySelector('.rail-platform');
+    if (!el || el.getClientRects().length === 0) return { visible: false, text: '' };
+    return { visible: true, text: el.innerText.replace(/\\s+/g, ' ').trim() };
+  })()`);
+  const ok = badge.visible && (badge.text.includes("演示模式") || badge.text.includes("当前引擎："));
+  await record("L15", ok, `直达工作区保留模式/引擎标识 (visible=${badge.visible}, text='${badge.text}')`);
+}
+
+async function checkPrdConfirmAcceptance(): Promise<boolean> {
+  return cdp.ev<boolean>(`(() => {
+    const c = document.querySelector('.approval-card');
+    if (!c) return false;
+    const txt = c.innerText;
+    const hasFeat = txt.includes('包含的功能');
+    const hasAcc = txt.includes('做好后会这样检查');
+    const lis = c.querySelectorAll('.plan-list li').length;
+    const noEars = !/\\b(WHEN|THE APP SHALL|SHALL)\\b/i.test(txt);
+    return hasFeat && hasAcc && lis >= 2 && noEars;
+  })()`);
+}
+
+async function verifyRejectedFeedbackPersisted(expected: string): Promise<boolean> {
+  return cdp.ev<boolean>(`(async () => {
+    const m = /^\\/projects\\/([0-9a-f]{8})/.exec(location.pathname);
+    if (!m) return false;
+    const dRes = await fetch('/api/projects/' + m[1] + '/detail');
+    const dJson = await dRes.json();
+    const runId = dJson?.data?.lastRunId ?? dJson?.data?.activeRun?.id;
+    if (!runId) return false;
+    const rRes = await fetch('/api/projects/' + m[1] + '/runs/' + runId);
+    const rJson = await rRes.json();
+    const list = rJson?.data?.approvals || [];
+    return list.some((a) => a.decision === 'reject' && a.feedback === ${JSON.stringify(expected)});
+  })()`);
+}
+
+async function checkDoneFactsAndArchive(): Promise<void> {
+  const archOk = await cdp.ev<boolean>(`(() => {
+    const p = document.querySelector('.plan-card');
+    if (!p) return false;
+    const txt = p.innerText;
+    const hasAcc = txt.includes('做好后会这样检查');
+    const lis = p.querySelectorAll('.plan-list li').length;
+    const noEars = !/\\b(WHEN|THE APP SHALL|SHALL)\\b/i.test(txt);
+    return hasAcc && lis >= 2 && noEars;
+  })()`);
+  await record("M02b", prdConfirmAccOk && archOk,
+    `计划确认卡与归档卡均呈人话验收标准且零 WHEN/SHALL 泄露 (确认卡=${prdConfirmAccOk}, 归档卡=${archOk})`);
+  const facts = await cdp.ev<{ visible: boolean; text: string }>(`(() => {
+    const el = document.querySelector('.timeline-facts');
+    if (!el || el.getClientRects().length === 0) return { visible: false, text: '' };
+    return { visible: true, text: el.innerText.replace(/\\s+/g, ' ').trim() };
+  })()`);
+  const durOk = /总耗时\s*(\d+(\.\d+)?\s*秒|\d+\s*分\s*\d+\s*秒)/.test(facts.text) && !facts.text.includes("NaN");
+  const stepOk = /完成\s*[1-9]\d*\s*步/.test(facts.text);
+  await record("M16", facts.visible && durOk && stepOk,
+    `完成态事实小结 (text='${facts.text}', durOk=${durOk}, stepOk=${stepOk})`);
+}
+
+async function checkGeneratedAppUi16(s: string): Promise<void> {
+  const ops = await cdp.ev<{ gapOk: boolean; minH: number; detail: string }>(`(() => {
+    const tr = document.querySelector('#rows tr');
+    const btns = tr ? [...tr.querySelectorAll('.ops button')] : [];
+    if (btns.length < 2) return { gapOk: false, minH: 0, detail: 'buttons=' + btns.length };
+    const r0 = btns[0].getBoundingClientRect();
+    const r1 = btns[1].getBoundingClientRect();
+    const hGap = r1.left - r0.right;
+    const vGap = r1.top - r0.bottom;
+    const minH = Math.min(r0.height, r1.height);
+    return { gapOk: hGap >= 5 || vGap >= 5, minH, detail: 'hGap=' + Math.round(hGap) + ',minH=' + Math.round(minH) };
+  })()`, s);
+  const dialogsBefore = cdp.dialogs.length;
+  await setField("input[name='title']", "内联反馈检验项", s);
+  await clickText("新增任务", s);
+  await waitText("内联反馈检验项", 20000, s);
+  const fbText = await cdp.ev<string>(`(() => {
+    const el = document.querySelector('#feedback');
+    return el && !el.hidden ? el.textContent.trim() : '';
+  })()`, s);
+  await cdp.ev<boolean>(`(() => {
+    const inp = document.querySelector("input[name='title']");
+    if (inp) inp.removeAttribute('required');
+    return !!inp;
+  })()`, s);
+  await setField("input[name='title']", "", s);
+  await clickText("新增任务", s);
+  let errText = "";
+  for (let i = 0; i < 20 && !errText; i++) {
+    errText = await cdp.ev<string>(`(() => {
+      const el = document.querySelector('#errBox');
+      return el && !el.hidden ? el.textContent.trim() : '';
+    })()`, s);
+    if (!errText) await sleep(200);
+  }
+  await cdp.ev<boolean>(`(() => {
+    const inp = document.querySelector("input[name='title']");
+    if (inp) inp.setAttribute('required', '');
+    return !!inp;
+  })()`, s);
+  const noAlert = cdp.dialogs.length === dialogsBefore;
+  const ok = ops.gapOk && ops.minH >= 35 && fbText.includes("已新增") && errText.length > 0 && noAlert;
+  await record("A10", ok,
+    `生成应用 UI-16: 按钮间距(${ops.detail}), 成功提示='${fbText}', 内联报错='${errText.slice(0, 30)}', 无alert=${noAlert}`);
+}
+
+async function checkPublishContrast(): Promise<void> {
+  const res = await cdp.ev<{ ratio: number; fg: string; bg: string }>(`(() => {
+    const parse = (c) => {
+      const m = /rgba?\\((\\d+),\\s*(\\d+),\\s*(\\d+)/.exec(c || '');
+      return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : [0, 0, 0];
+    };
+    const lum = ([r, g, b]) => {
+      const f = (v) => { const s = v / 255; return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4); };
+      return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b);
+    };
+    const live = document.querySelector('.publish-live');
+    const muted = document.querySelector('.publish-live .muted');
+    if (!live || !muted) return { ratio: 0, fg: '', bg: '' };
+    const fg = getComputedStyle(muted).color;
+    const bg = getComputedStyle(live).backgroundColor;
+    const l1 = lum(parse(fg));
+    const l2 = lum(parse(bg));
+    const ratio = (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+    return { ratio: Math.round(ratio * 100) / 100, fg, bg };
+  })()`);
+  await record("T-A11Y-02", res.ratio >= 4.5,
+    `.publish-live .muted 实测对比度=${res.ratio}:1 (fg=${res.fg}, bg=${res.bg}, 要求>=4.5:1)`);
+}
+
+async function checkPublishDiffFlow(): Promise<void> {
+  await setField("textarea[aria-label='说出你想做的应用']", "在待办应用里新增一个标签字段 tag, 类型文本, 展示名 标签");
+  await clickTextRetry("开始生成");
+  const t0 = Date.now();
+  while (Date.now() - t0 < 60000) {
+    const h = await headline().catch(() => "");
+    if (h && !h.includes("做好了")) break;
+    await sleep(400);
+  }
+  const built = await approveToDone(240000);
+  await clickText("版本");
+  await sleep(800);
+  const diff = await cdp.ev<{ visible: boolean; text: string }>(`(() => {
+    const el = document.querySelector('.publish-diff');
+    if (!el || el.getClientRects().length === 0) return { visible: false, text: '' };
+    return { visible: true, text: el.innerText.replace(/\\s+/g, ' ').trim() };
+  })()`);
+  const diffShot = await shot("D-publish-diff");
+  const hasSummary = diff.visible && diff.text.includes("相对当前线上第") && diff.text.includes("新增记录项「标签」");
+  await clickTextRetry("发布第");
+  let diffCleared = false;
+  for (let i = 0; i < 40 && !diffCleared; i++) {
+    diffCleared = await cdp.ev<boolean>("!document.querySelector('.publish-diff')");
+    if (!diffCleared) await sleep(500);
+  }
+  await record("R16", built && hasSummary && diffCleared,
+    `发布前版本差异对比: 可见=${diff.visible}, 含新增字段说明=${hasSummary}, 发布新版后收起=${diffCleared}`, diffShot);
+}
+
+async function checkReducedMotionAndControls(): Promise<void> {
+  await cdp.send("Emulation.setEmulatedMedia", {
+    features: [{ name: "prefers-reduced-motion", value: "reduce" }],
+  }, pageSession);
+  await setField("textarea[aria-label='说出你想做的应用']", "@");
+  await waitText("这一轮由这位带头", 15000);
+  const rm = await cdp.ev<{ bf: string; wbf: string; bg: string }>(`(() => {
+    const p = document.querySelector('.mention-popup');
+    if (!p) return { bf: '', wbf: '', bg: '' };
+    const st = getComputedStyle(p);
+    return { bf: st.backdropFilter || 'none', wbf: st.webkitBackdropFilter || 'none', bg: st.backgroundColor };
+  })()`);
+  await setField("textarea[aria-label='说出你想做的应用']", "");
+  await cdp.send("Emulation.setEmulatedMedia", { features: [] }, pageSession);
+  await record("T-A11Y-01", rm.bf === "none" && rm.wbf === "none" && rm.bg === "rgb(255, 255, 255)",
+    `prefers-reduced-motion: reduce 降级 .mention-popup (backdropFilter=${rm.bf}, bg=${rm.bg})`);
+
+  const ctrl = await cdp.ev<{ minH: number; pickerText: string; noEng: boolean }>(`(() => {
+    const sels = ['.example-row .chip', '.file-picker', ".req-form button[type='submit']"];
+    const hs = sels.flatMap((s) => [...document.querySelectorAll(s)]
+      .filter((e) => e.getClientRects().length > 0)
+      .map((e) => e.getBoundingClientRect().height));
+    const wrap = document.querySelector('.file-picker-wrap');
+    const txt = wrap ? wrap.innerText.trim() : '';
+    return {
+      minH: hs.length ? Math.min(...hs) : 0,
+      pickerText: txt,
+      noEng: !/Choose File|No file chosen/i.test(txt),
+    };
+  })()`);
+  await record("T-A11Y-03", ctrl.minH >= 39.5 && anywayReasonHeightOk && ctrl.pickerText.includes("选择参考文件") && ctrl.noEng,
+    `主要控件高度>=40px (min=${Math.round(ctrl.minH)}px, anywayRadio>=40px=${anywayReasonHeightOk}) 且无英文 Choose File`);
+
+  const entries = Object.entries(primaryCounts);
+  const allOneOrLess = entries.length >= 4 && entries.every(([, n]) => n <= 1);
+  await record("T-DESIGN-01", allOneOrLess,
+    `各工作区状态可见 button.primary <= 1: ${entries.map(([k, v]) => `${k}=${v}`).join(", ")}`);
+}
+
+async function checkMobileClarifyAbovePreview(): Promise<boolean> {
+  await goHome();
+  await setField("input[aria-label='空项目名称']", "移动澄清顺序测试项目");
+  await clickText("新建空项目");
+  await waitText("移动澄清顺序测试项目", 20000);
+  await clickText("移动澄清顺序测试项目");
+  await waitText("还没有对话", 20000);
+  await setField("textarea[aria-label='说出你想做的应用']", "做个留言板");
+  await clickText("开始生成");
+  const shown = await waitText("Mike 想先问你一下", 60000);
+  if (!shown) return false;
+  return cdp.ev<boolean>(`(() => {
+    window.scrollTo(0, 0);
+    const box = document.querySelector('.clarify-box');
+    const side = document.querySelector('.ws-side');
+    if (!box || !side || box.getClientRects().length === 0) return false;
+    const bt = box.getBoundingClientRect().top + window.scrollY;
+    const st = side.getBoundingClientRect().top + window.scrollY;
+    return bt < st && document.documentElement.scrollWidth <= 391;
+  })()`);
+}
+
+// ---------------- 场景 M15: 时间线自动跟随与暂停 (B21) ----------------
+async function scenarioAutoFollow(): Promise<void> {
+  console.log("\n[场景 M15] 时间线自动跟随与回到最新");
+  await cdp.send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 380, deviceScaleFactor: 1, mobile: false }, pageSession);
+  try {
+    await goHome();
+    await setField("input[aria-label='空项目名称']", "时间线跟随测试项目");
+    await clickText("新建空项目");
+    await waitText("时间线跟随测试项目", 20000);
+    await clickText("时间线跟随测试项目");
+    await waitText("还没有对话", 20000);
+    await cdp.ev<boolean>("(() => { const c = document.querySelector('.switch-row input[type=checkbox]'); if (c && !c.checked) c.click(); return !!c && c.checked; })()");
+    await setField("textarea[aria-label='说出你想做的应用']", "做一个记账本应用, 可以记录收入和支出, 并统计总额");
+    await clickText("开始生成");
+    let autoFollowed = false;
+    let pausedNoJump = false;
+    let btnAppeared = false;
+    let btnReturned = false;
+    const t0 = Date.now();
+    while (Date.now() - t0 < 120000 && !btnAppeared) {
+      const st = await cdp.ev<{ sh: number; ch: number; top: number; hasBtn: boolean }>(`(() => {
+        const m = document.querySelector('.ws-main');
+        return {
+          sh: m ? m.scrollHeight : 0,
+          ch: m ? m.clientHeight : 0,
+          top: m ? m.scrollTop : 0,
+          hasBtn: !!document.querySelector('.follow-latest-btn'),
+        };
+      })()`).catch(() => ({ sh: 0, ch: 0, top: 0, hasBtn: false }));
+      if (!autoFollowed && st.sh > st.ch + 60 && st.top > 0) {
+        autoFollowed = true;
+        await cdp.ev<boolean>("(() => { const m = document.querySelector('.ws-main'); if (!m) return false; m.scrollTo({ top: 0, behavior: 'instant' }); m.dispatchEvent(new Event('scroll')); return true; })()");
+      } else if (autoFollowed && st.hasBtn) {
+        btnAppeared = true;
+        pausedNoJump = st.top <= 16;
+      }
+      if (!btnAppeared) await sleep(80);
+    }
+    if (btnAppeared) {
+      await cdp.ev<boolean>("(() => { const b = document.querySelector('.follow-latest-btn'); if (!b) return false; b.click(); return true; })()");
+      for (let i = 0; i < 25 && !btnReturned; i++) {
+        await sleep(150);
+        btnReturned = await cdp.ev<boolean>(`(() => {
+          const m = document.querySelector('.ws-main');
+          const gone = !document.querySelector('.follow-latest-btn');
+          const nearBottom = !!m && (m.scrollHeight - m.scrollTop - m.clientHeight <= 64);
+          return gone && nearBottom;
+        })()`);
+      }
+    }
+    await waitHeadline("做好了", 180000);
+    await record("M15", autoFollowed && btnAppeared && pausedNoJump && btnReturned,
+      `时间线自动跟随=${autoFollowed}, 上滚暂停不抢回=${pausedNoJump}, 出现回到最新=${btnAppeared}, 点击回底=${btnReturned}`,
+      await shot("M15-autofollow"));
+  } finally {
+    await cdp.send("Emulation.clearDeviceMetricsOverride", {}, pageSession);
+  }
+}
+
 // ---------------- 场景 A: 首页基础 ----------------
 async function scenarioHomeBasics(): Promise<void> {
   console.log("\n[场景 A] 首页基础");
@@ -313,6 +621,7 @@ async function scenarioHomeBasics(): Promise<void> {
   // 本套件的服务栈用内置示例生成器 (LLM_PROVIDER=fake): 首页须如实标明
   const demoNote = await cdp.ev<string>("document.querySelector('.demo-note')?.innerText ?? ''");
   await record("H14", demoNote.includes("演示模式") && demoNote.includes("没有接入真实大模型"), `首页标明演示模式 (${demoNote.slice(0, 30)})`);
+  await checkHomeQuotaDisplay();
   await setField("textarea[aria-label='描述你想做的应用']", "我想做一个库存表, 能记录商品数量");
   await record("H02", (await disabledOf("开始做")) === false, "填写后开始做可点");
   await setField("textarea[aria-label='描述你想做的应用']", "");
@@ -344,6 +653,8 @@ async function scenarioHomeBasics(): Promise<void> {
   const fwdOk = await waitText("我的应用", 20000) && (await cdp.ev<string>("location.pathname")) === "/";
   await navigate(WEB + wsPath);
   const directOk = await waitText("还没有对话", 20000) && (await bodyText()).includes("全链路测试空项目甲");
+  await checkWorkspacePlatformBadge();
+  primaryCounts.idle = await countVisiblePrimaryButtons();
   await record("X05", isWsPath && listPath === "/" && backOk && fwdOk && directOk,
     `工作区地址 ${wsPath}: 后退回工作区=${backOk}, 前进回列表=${fwdOk}, 地址直开=${directOk}`);
   // 打不开的地址 (不存在或不属于这个浏览器的项目): 说人话并回首页, 不停在空白页
@@ -367,20 +678,28 @@ async function runMainApprovalFlow(): Promise<boolean> {
     return !!c && c.innerText.includes('产品计划') && c.innerText.includes('搭建方案') && c.innerText.includes('确认, 开始搭建') && c.innerText.includes('这份不对, 重写');
   })()`);
   await record("M02", card, "计划确认面双摘要同屏 (计划+方案子块)/确认主按钮/驳回次级", await shot("B-approval-prd"));
+  prdConfirmAccOk = await checkPrdConfirmAcceptance();
+  primaryCounts.approval = await countVisiblePrimaryButtons();
   const rail = await cdp.ev<boolean>(`(() => {
     const chips = [...document.querySelectorAll('.agent-chip')];
-    return chips.length === 5 && chips.some((c) => c.innerText.includes('检查员')) && chips.some((c) => c.innerText.includes('带头'));
+    return chips.length === 5 && chips.some((c) => c.innerText.includes('检查员'))
+      && chips.some((c) => c.innerText.includes('带头'))
+      && chips.some((c) => c.classList.contains('agent-working'));
   })()`);
-  await record("L02", rail, "团队 chips 五名全呈现 (含检查员, 角色集 shared 单点) 且带头标记在 Mike");
+  await record("L02", rail, "团队 chips 五名全呈现 (含检查员, 角色集 shared 单点) 且带头与正在工作态可见");
   const resubmit = async (): Promise<boolean> => {
     await setField("textarea[aria-label='说出你想做的应用']", "做一个待办清单应用, 可以添加、完成和删除待办事项");
     await clickTextRetry("开始生成");
     return waitApprovalCard(90000);
   };
+  const rejectFb = "请把优先级改成整数";
+  await setField("input[aria-label='修改意见（可选）']", rejectFb);
   await clickTextRetry("这份不对, 重写");
   const rejPrd = await waitHeadline("已经停下来了", 60000);
   const rejPrdMsg = await waitText("产品计划没有通过", 20000);
   await record("M04", rejPrd && rejPrdMsg, "驳回计划后本轮收口, 呈现没有通过与可重新提交说明", await shot("B-reject-prd"));
+  const fbSaved = await verifyRejectedFeedbackPersisted(rejectFb);
+  await record("M04b", fbSaved, `驳回时填写修改意见并落库 (${rejectFb}, persisted=${fbSaved})`);
   const rePrd = await resubmit();
   if (!rePrd) { await record("M03", false, "驳回后重新提交未再达计划确认面"); return false; }
   await clickTextRetry("确认, 开始搭建");
@@ -436,6 +755,7 @@ async function runMainRightPanelChecks(done: boolean): Promise<void> {
     return items.length === 6 && items.every((li) => li.className.includes('stage-done'));
   })()`);
   await record("M08", done && planKept, "完成态保留计划+方案双摘要", await shot("B-done"));
+  await checkDoneFactsAndArchive();
   await record("L03", stages, "阶段刻度六段全部完成态");
   const tl = await cdp.ev<boolean>(`(() => {
     const rows = [...document.querySelectorAll('.tl-entry')];
@@ -449,15 +769,21 @@ async function runMainRightPanelChecks(done: boolean): Promise<void> {
   await record("L04", convo, "对话流含用户需求与智能体署名消息");
   await clickText("详细记录");
   const rec = await waitText("原始事件", 15000);
-  const recCodes = await cdp.ev<boolean>("document.body.innerText.includes('run.created') || document.body.innerText.includes('step.')");
-  await record("R04", rec && recCodes, "详细记录页签呈现原始事件码与运行输出");
+  const recCodes = await cdp.ev<boolean>(`(() => {
+    const t = document.body.innerText;
+    return (t.includes('run.created') || t.includes('step.'))
+      && !!document.querySelector('.raw-events-box') && !!document.querySelector('.console-box')
+      && t.includes('刷新输出') && t.includes('复制日志');
+  })()`);
+  await record("R04", rec && recCodes, "详细记录页签双区独立呈现原始事件码、运行输出与刷新/复制按钮");
   await clickText("版本");
+  primaryCounts.version = await countVisiblePrimaryButtons();
   const vcard = await cdp.ev<boolean>(`(() => {
     const cards = [...document.querySelectorAll('.version-card')];
     const latest = cards.filter((c) => c.classList.contains('latest'));
     const older = cards.filter((c) => !c.classList.contains('latest'));
     return cards.some((c) => c.innerText.includes('第 1 版'))
-      && cards.every((c) => c.innerText.includes('检查结果'))
+      && cards.every((c) => c.innerText.includes('检查结果') && c.innerText.includes('保存位置：'))
       && latest.length === 1 && latest[0].innerText.includes('打开这一版')
       && older.every((c) => !c.innerText.includes('打开这一版') && c.innerText.includes('回到这一版'));
   })()`);
@@ -503,11 +829,13 @@ async function runMainRightPanelChecks(done: boolean): Promise<void> {
     const w0 = await cdp.ev<number>("document.querySelector('.device-frame').getBoundingClientRect().width");
     await clickTextRetry("手机");
     await sleep(600);
-    const dev = await cdp.ev<{ dev: string; w: number }>(`(() => {
+    const dev = await cdp.ev<{ dev: string; w: number; pressed: boolean }>(`(() => {
       const f = document.querySelector('.device-frame');
-      return { dev: f.getAttribute('data-device'), w: f.getBoundingClientRect().width };
+      const mb = [...document.querySelectorAll('.device-row .seg')].find((b) => b.innerText.includes('手机'));
+      return { dev: f.getAttribute('data-device'), w: f.getBoundingClientRect().width, pressed: mb?.getAttribute('aria-pressed') === 'true' };
     })()`);
-    await record("R02", dev.dev === "mobile" && dev.w < w0, `设备切换至手机后预览框变窄 (${Math.round(w0)}→${Math.round(dev.w)})`);
+    await record("R02", dev.dev === "mobile" && dev.w < w0 && dev.pressed,
+      `设备切换至手机后预览框变窄 (${Math.round(w0)}→${Math.round(dev.w)}, aria-pressed=${dev.pressed})`);
     await clickTextRetry("电脑");
     await sleep(400);
   } catch (e) {
@@ -571,12 +899,17 @@ async function runGeneratedAppCrudChecks(): Promise<void> {
   await clickText("新增任务", s);
   const xssShown = await waitText("测试", 20000, s);
   await record("X04", xssShown && cdp.dialogs.length === 0, "特殊字符记录以纯文本呈现, 未触发脚本弹窗");
+  await checkGeneratedAppUi16(s);
   await clickText("重新打开预览");
   await sleep(2500);
   appS = await waitAppSession(60000);
   const persisted = appS ? (await bodyText(appS)).includes("买牛奶") : false;
   await record("A07", persisted, "重新打开预览后此前记录仍在");
-  await record("R03", !!appS, "重新打开预览后应用可交互, 状态呈现");
+  const openWinOk = await cdp.ev<boolean>(`(() => {
+    const a = [...document.querySelectorAll('.preview-foot a')].find((el) => el.innerText.includes('新窗口打开'));
+    return !!a && a.getAttribute('target') === '_blank' && (a.getAttribute('href') || '').includes('/p/');
+  })()`);
+  await record("R03", !!appS && openWinOk, `重新打开预览后应用可交互, 含新窗口打开入口 (${openWinOk})`);
 }
 
 async function scenarioMainChain(): Promise<void> {
@@ -657,6 +990,8 @@ async function scenarioPublishClean(): Promise<void> {
   const t = await bodyText();
   await record("R08", live && t.includes("打开应用"), "干净发布直通, 呈现已发布面与打开应用链接", await shot("D-published"));
   await record("R12", live && /第 \d+ 版/.test(t), "发布面显示版本号与发布时间");
+  await checkPublishContrast();
+  await checkPublishDiffFlow();
 }
 
 // ---------------- 发布夹具助手 ----------------
@@ -734,6 +1069,10 @@ async function scenarioPublishAnyway(): Promise<void> {
   await sleep(800);
   await clickTextRetry("发布应用");
   await waitText("先拦下了", 60000);
+  anywayReasonHeightOk = await cdp.ev<boolean>(`(() => {
+    const ls = [...document.querySelectorAll('.anyway-reason')].filter((e) => e.getClientRects().length > 0);
+    return ls.length >= 3 && ls.every((e) => e.getBoundingClientRect().height >= 39.5);
+  })()`);
   // E-08: 放行改为先选理由 (fix-later) 再确认发布
   await clickText("先发布, 之后我会处理");
   await sleep(300);
@@ -776,6 +1115,7 @@ async function scenarioClarify(): Promise<void> {
   console.log("\n[场景 G] 澄清回合");
   const shown = await clarifyProject("澄清测试项目甲");
   if (!shown) { await record("M09", false, "短需求未触发澄清盒"); await record("M10", null, "澄清未触发, 跳过路径未测"); return; }
+  primaryCounts.clarify = await countVisiblePrimaryButtons();
   await setField(".clarify-box input", "记录留言内容和留言人这两项");
   await clickText("回答, 继续");
   const cont = await waitHeadline("产品计划写好了，请你确认", 120000);
@@ -829,6 +1169,13 @@ async function scenarioRail(): Promise<void> {
     return m ? m[1] : '';
   })()`);
   await openMention();
+  const ariaOk = await cdp.ev<boolean>(`(() => {
+    const ta = document.querySelector("textarea[aria-label='说出你想做的应用']");
+    const lb = document.querySelector('#mention-listbox[role="listbox"]');
+    const act = document.querySelector('.mention-popup .mention-active');
+    return ta?.getAttribute('aria-expanded') === 'true' && !!lb && !!act
+      && ta?.getAttribute('aria-activedescendant') === act.id && act.getAttribute('aria-selected') === 'true';
+  })()`);
   const k1 = await activeName();
   await pressKey("ArrowDown");
   const k2 = await activeName();
@@ -842,10 +1189,11 @@ async function scenarioRail(): Promise<void> {
   await pressKey("Enter");
   const kbChip = !!picked && await waitText(`这一轮由 ${picked} 带头`, 15000);
   const kbClosed = await cdp.ev<boolean>("!document.querySelector('.mention-popup')");
-  await record("K02", !!k1 && !!k2 && k1 !== k2 && k3 === k1 && escClosed && kbChip && kbClosed,
-    `@ 浮层键盘: 下移 ${k1}→${k2}, 上移回 ${k3}, Escape 关闭=${escClosed}, Enter 选中 ${picked} (chip=${kbChip})`);
+  await record("K02", ariaOk && !!k1 && !!k2 && k1 !== k2 && k3 === k1 && escClosed && kbChip && kbClosed,
+    `@ 浮层键盘与ARIA=${ariaOk}: 下移 ${k1}→${k2}, 上移回 ${k3}, Escape 关闭=${escClosed}, Enter 选中 ${picked} (chip=${kbChip})`);
   await clickText("取消");
   await waitGone(`这一轮由 ${picked} 带头`, 15000);
+  await checkReducedMotionAndControls();
   // L05 示例 chip 发起 + L13 停下来
   await clickText("做一个记账本应用");
   const started = await waitText("开始了", 30000);
@@ -1023,7 +1371,7 @@ async function scenarioMobile(): Promise<void> {
     return a < b && b < c && c < d;
   })()`);
   await sleep(400);
-  await record("V04", orderOk, "移动纵排顺序实测: 状态与主动作 → 预览 → 进程 → 对话", await shot("K-mobile-order"));
+  const mobileOrderShot = await shot("K-mobile-order");
   await clickText("预览");
   await sleep(800);
   appS = await waitAppSession(60000);
@@ -1034,6 +1382,9 @@ async function scenarioMobile(): Promise<void> {
     added = await waitText("手机端新增事项", 20000, appS);
   }
   await record("V03", added, "移动视口预览内新增记录成功");
+  const clarifyAbovePreview = await checkMobileClarifyAbovePreview();
+  await record("V04", orderOk && clarifyAbovePreview,
+    `移动纵排顺序实测: 四区序=${orderOk}, 390px 澄清框在预览上方且无溢出=${clarifyAbovePreview}`, mobileOrderShot);
   await cdp.send("Emulation.clearDeviceMetricsOverride", {}, pageSession);
 }
 
@@ -1312,6 +1663,7 @@ const SCENARIOS: Record<string, () => Promise<void>> = {
   rail: scenarioRail,
   exceptions: scenarioExceptions,
   streaming: scenarioStreaming,
+  autofollow: scenarioAutoFollow,
   destructive: scenarioDestructive,
   usage: scenarioUsage,
   isolation: scenarioIsolation,
@@ -1321,7 +1673,7 @@ const SCENARIOS: Record<string, () => Promise<void>> = {
 };
 const ORDER = IS_SIM
   ? ["simrepair"]
-  : ["smoke", "home", "examples", "main", "iterate", "publish", "blocked", "anyway", "warnings", "clarify", "rail", "exceptions", "streaming", "destructive", "usage", "isolation", "noauth", "mobile"];
+  : ["smoke", "home", "examples", "main", "iterate", "publish", "blocked", "anyway", "warnings", "clarify", "rail", "exceptions", "streaming", "autofollow", "destructive", "usage", "isolation", "noauth", "mobile"];
 
 async function main(): Promise<void> {
   const mainT0 = Date.now();

@@ -2,7 +2,7 @@
   {
     "id": "SMK01",
     "result": "pass",
-    "detail": "金路走通 (生成完成=true, 预览新增=true, 发布=true); 分段ms={\"stackReadyMs\":16068,\"homeMs\":1859,\"generateMs\":2049,\"previewMs\":498,\"publishMs\":1279,\"totalMs\":5685}",
+    "detail": "金路走通 (生成完成=true, 预览新增=true, 发布=true); 分段ms={\"stackReadyMs\":2194,\"homeMs\":609,\"generateMs\":1416,\"previewMs\":409,\"publishMs\":1230,\"totalMs\":3664}",
     "shot": "shots/S-smoke-done.png"
   },
   {
@@ -15,6 +15,11 @@
     "id": "H14",
     "result": "pass",
     "detail": "首页标明演示模式 (演示模式现在用的是内置的示例生成器, 没有接入真实大模型: )"
+  },
+  {
+    "id": "H15",
+    "result": "pass",
+    "detail": "首页页眉额度与限额等宽展示 (mono=2, text='访客 今天的使用量约 ¥0.00 / 限额 ¥10.00')"
   },
   {
     "id": "H02",
@@ -52,9 +57,14 @@
     "detail": "工作区返回按钮回项目列表"
   },
   {
+    "id": "L15",
+    "result": "pass",
+    "detail": "直达工作区保留模式/引擎标识 (visible=true, text='演示模式 固定示例，不花钱')"
+  },
+  {
     "id": "X05",
     "result": "pass",
-    "detail": "工作区地址 /projects/e222912a: 后退回工作区=true, 前进回列表=true, 地址直开=true"
+    "detail": "工作区地址 /projects/bf0c4805: 后退回工作区=true, 前进回列表=true, 地址直开=true"
   },
   {
     "id": "X06",
@@ -101,13 +111,18 @@
   {
     "id": "L02",
     "result": "pass",
-    "detail": "团队 chips 五名全呈现 (含检查员, 角色集 shared 单点) 且带头标记在 Mike"
+    "detail": "团队 chips 五名全呈现 (含检查员, 角色集 shared 单点) 且带头与正在工作态可见"
   },
   {
     "id": "M04",
     "result": "pass",
     "detail": "驳回计划后本轮收口, 呈现没有通过与可重新提交说明",
     "shot": "shots/B-reject-prd.png"
+  },
+  {
+    "id": "M04b",
+    "result": "pass",
+    "detail": "驳回时填写修改意见并落库 (请把优先级改成整数, persisted=true)"
   },
   {
     "id": "M03",
@@ -134,13 +149,23 @@
   {
     "id": "M07",
     "result": "pass",
-    "detail": "确认方案后构建推进至完成 (途经动手搭建=true)"
+    "detail": "确认方案后构建推进至完成 (途经动手搭建=false)"
   },
   {
     "id": "M08",
     "result": "pass",
     "detail": "完成态保留计划+方案双摘要",
     "shot": "shots/B-done.png"
+  },
+  {
+    "id": "M02b",
+    "result": "pass",
+    "detail": "计划确认卡与归档卡均呈人话验收标准且零 WHEN/SHALL 泄露 (确认卡=true, 归档卡=true)"
+  },
+  {
+    "id": "M16",
+    "result": "pass",
+    "detail": "完成态事实小结 (text='总耗时 0.6 秒 完成 9 步', durOk=true, stepOk=true)"
   },
   {
     "id": "L03",
@@ -160,7 +185,7 @@
   {
     "id": "R04",
     "result": "pass",
-    "detail": "详细记录页签呈现原始事件码与运行输出"
+    "detail": "详细记录页签双区独立呈现原始事件码、运行输出与刷新/复制按钮"
   },
   {
     "id": "R05",
@@ -186,7 +211,7 @@
   {
     "id": "R02",
     "result": "pass",
-    "detail": "设备切换至手机后预览框变窄 (480→320)"
+    "detail": "设备切换至手机后预览框变窄 (486→320, aria-pressed=true)"
   },
   {
     "id": "A01",
@@ -231,6 +256,11 @@
     "detail": "特殊字符记录以纯文本呈现, 未触发脚本弹窗"
   },
   {
+    "id": "A10",
+    "result": "pass",
+    "detail": "生成应用 UI-16: 按钮间距(hGap=-47,minH=50), 成功提示='已新增', 内联报错='字段 标题 必填', 无alert=true"
+  },
+  {
     "id": "A07",
     "result": "pass",
     "detail": "重新打开预览后此前记录仍在"
@@ -238,7 +268,7 @@
   {
     "id": "R03",
     "result": "pass",
-    "detail": "重新打开预览后应用可交互, 状态呈现"
+    "detail": "重新打开预览后应用可交互, 含新窗口打开入口 (true)"
   },
   {
     "id": "M12",
@@ -272,6 +302,17 @@
     "id": "R12",
     "result": "pass",
     "detail": "发布面显示版本号与发布时间"
+  },
+  {
+    "id": "T-A11Y-02",
+    "result": "pass",
+    "detail": ".publish-live .muted 实测对比度=7.92:1 (fg=rgb(234, 243, 240), bg=rgb(19, 82, 78), 要求>=4.5:1)"
+  },
+  {
+    "id": "R16",
+    "result": "pass",
+    "detail": "发布前版本差异对比: 可见=true, 含新增字段说明=true, 发布新版后收起=true",
+    "shot": "shots/D-publish-diff.png"
   },
   {
     "id": "L06",
@@ -353,7 +394,22 @@
   {
     "id": "K02",
     "result": "pass",
-    "detail": "@ 浮层键盘: 下移 Mike→Emma, 上移回 Mike, Escape 关闭=true, Enter 选中 Emma (chip=true)"
+    "detail": "@ 浮层键盘与ARIA=true: 下移 Mike→Emma, 上移回 Mike, Escape 关闭=true, Enter 选中 Emma (chip=true)"
+  },
+  {
+    "id": "T-A11Y-01",
+    "result": "pass",
+    "detail": "prefers-reduced-motion: reduce 降级 .mention-popup (backdropFilter=none, bg=rgb(255, 255, 255))"
+  },
+  {
+    "id": "T-A11Y-03",
+    "result": "pass",
+    "detail": "主要控件高度>=40px (min=40px, anywayRadio>=40px=true) 且无英文 Choose File"
+  },
+  {
+    "id": "T-DESIGN-01",
+    "result": "pass",
+    "detail": "各工作区状态可见 button.primary <= 1: idle=1, approval=1, version=1, clarify=1"
   },
   {
     "id": "L05",
@@ -397,7 +453,7 @@
   {
     "id": "X03",
     "result": "pass",
-    "detail": "生成中 (Alex 正在动手搭建) 刷新后原地留在工作区 (/projects/ea7d91b9, 留在原地=true) 并恢复完成, 时间线 29 条, 当前 headline=做好了",
+    "detail": "生成中 (检查员正在逐项检查) 刷新后原地留在工作区 (/projects/47d2156d, 留在原地=true) 并恢复完成, 时间线 29 条, 当前 headline=做好了",
     "shot": "shots/J-reload.png"
   },
   {
@@ -409,8 +465,14 @@
   {
     "id": "N02",
     "result": "pass",
-    "detail": "进度条目: 时间线活捕=true (样例「A Alex 正在动手搭建 · 已生成约 3,537 字 刚刚」), 同时可见峰值=1 (折叠上限内), 详细记录含 step.progress=true, 全程完成=true",
+    "detail": "进度条目: 时间线活捕=true (样例「A Alex 正在动手搭建，已生成约 8,264 字 刚刚」), 同时可见峰值=1 (折叠上限内), 详细记录含 step.progress=true, 全程完成=true",
     "shot": "shots/N-streaming.png"
+  },
+  {
+    "id": "M15",
+    "result": "pass",
+    "detail": "时间线自动跟随=true, 上滚暂停不抢回=true, 出现回到最新=true, 点击回底=true",
+    "shot": "shots/M15-autofollow.png"
   },
   {
     "id": "N03",
@@ -427,7 +489,7 @@
   {
     "id": "N01",
     "result": "pass",
-    "detail": "页眉原文「访客 · 今天的使用量约 ¥0.00 · 有 10 个正在生成」: 进行中呈现=true, 金额格式 (今天的使用量约 ¥X.XX)=true",
+    "detail": "页眉原文「访客\n今天的使用量约 ¥0.00 / 限额 ¥10.00\n有 10 个正在生成」: 进行中呈现=true, 金额格式 (今天的使用量约 ¥X.XX)=true",
     "shot": "shots/N-usage.png"
   },
   {
@@ -454,15 +516,15 @@
     "shot": "shots/K-mobile-done.png"
   },
   {
-    "id": "V04",
-    "result": "pass",
-    "detail": "移动纵排顺序实测: 状态与主动作 → 预览 → 进程 → 对话",
-    "shot": "shots/K-mobile-order.png"
-  },
-  {
     "id": "V03",
     "result": "pass",
     "detail": "移动视口预览内新增记录成功"
+  },
+  {
+    "id": "V04",
+    "result": "pass",
+    "detail": "移动纵排顺序实测: 四区序=true, 390px 澄清框在预览上方且无溢出=true",
+    "shot": "shots/K-mobile-order.png"
   },
   {
     "id": "SIM1",
