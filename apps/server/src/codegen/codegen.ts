@@ -81,16 +81,23 @@ function codegenApiTypes(spec: Spec): string {
   ].join("\n");
 }
 
+function manifestField(f: FieldSpec): Record<string, unknown> {
+  const out: Record<string, unknown> = {
+    label: f.label, name: f.name, required: f.required, type: f.type,
+  };
+  if (f.options !== undefined) out["options"] = f.options;
+  if (f.placeholder !== undefined) out["placeholder"] = f.placeholder;
+  return out;
+}
+
 function codegenManifest(projectId: string, spec: Spec): string {
   const { core } = spec;
-  // 键序固定构造, 保证字节稳定
+  // 键序固定构造, 保证字节稳定; 仅在 options/placeholder 有定义时输出以维持快照兼容
   const manifest = {
     appName: core.appName,
     design: { density: core.design.density, primaryColor: core.design.primaryColor },
     entity: {
-      fields: core.entity.fields.map((f) => ({
-        label: f.label, name: f.name, required: f.required, type: f.type,
-      })),
+      fields: core.entity.fields.map(manifestField),
       label: core.entity.label,
       name: core.entity.name,
       table: core.entity.table,

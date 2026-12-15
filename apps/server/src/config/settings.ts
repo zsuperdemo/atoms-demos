@@ -230,14 +230,14 @@ function floatIn(env: NodeJS.ProcessEnv, key: string, def: number, min: number, 
   return n;
 }
 
-export function loadSettings(env: NodeJS.ProcessEnv = process.env): Settings {
-  const problems: string[] = [];
-
+function parseDbAndMasterKey(
+  env: NodeJS.ProcessEnv,
+  problems: string[],
+): { dbUrl: string; masterKey: Buffer } {
   const dbUrl = req(env, "DATABASE_URL", problems);
   if (dbUrl && !/^postgres(ql)?:\/\//.test(dbUrl)) {
     problems.push("DATABASE_URL: 须为 postgres:// 连接串");
   }
-
   const masterKeyRaw = req(env, "MASTER_KEY", problems);
   let masterKey = Buffer.alloc(0);
   if (masterKeyRaw) {
@@ -246,21 +246,33 @@ export function loadSettings(env: NodeJS.ProcessEnv = process.env): Settings {
       problems.push(`MASTER_KEY: 须为 32 字节的 base64, 解码后 ${masterKey.length} 字节`);
     }
   }
+  return { dbUrl, masterKey };
+}
 
+function parseServerSettings(env: NodeJS.ProcessEnv, problems: string[]): Settings["server"] {
   const cookieSecure = boolIn(env, "COOKIE_SECURE", problems);
   const cookieName = strIn(env, "SESSION_COOKIE_NAME", "") || (cookieSecure ? "__Host-sid" : "sid");
-  // __Host- 前缀要求 Secure 属性 (审查 F6-9): 名称与 secure 不一致时
-  // 浏览器会直接拒收 cookie, 表现为全员登录失效 — 启动期点名。
+  // __Host- 前缀要求 Secure 属性 (审查 F6-9): 名称与 secure 不一致时启动期点名。
   if (cookieName.startsWith("__Host-") && !cookieSecure) {
     problems.push("SESSION_COOKIE_NAME: __Host- 前缀要求 COOKIE_SECURE 开启");
   }
-  // 单端口形态的界面目录: 设了就必须真有入口页 — 否则进程照常起来、
-  // API 正常, 而所有页面请求 404, 故障形态与配置点相距甚远。
   const webDistRaw = strIn(env, "WEB_DIST_DIR", "");
   const webDistDir = webDistRaw ? path.resolve(webDistRaw) : null;
   if (webDistDir && !existsSync(path.join(webDistDir, "index.html"))) {
     problems.push(`WEB_DIST_DIR: ${webDistDir} 下没有 index.html (先构建前端: pnpm --filter @atoms/web build)`);
   }
+  return {
+    host: strIn(env, "HOST", "127.0.0.1"),
+    port: intIn(env, "PORT", 8080, 1, 65535, problems),
+    publicOrigin: env["PUBLIC_ORIGIN"] || null,
+    cookieName,
+    cookieSecure,
+    sessionTtlDays: intIn(env, "SESSION_TTL_DAYS", 30, 1, 365, problems),
+    webDistDir,
+  };
+}
+
+function parseLlmSettings(env: NodeJS.ProcessEnv, problems: string[]): Settings["llm"] {
   const fastcodeBaseUrl = strIn(env, "FASTCODE_BASE_URL", "https://fastcode.world/v1");
   try {
     const u = new URL(fastcodeBaseUrl);
@@ -268,17 +280,40 @@ export function loadSettings(env: NodeJS.ProcessEnv = process.env): Settings {
   } catch {
     problems.push(`FASTCODE_BASE_URL: 须为 http(s) URL, 收到 "${fastcodeBaseUrl}"`);
   }
-
-  const settings: Settings = {
-    server: {
-      host: strIn(env, "HOST", "127.0.0.1"),
-      port: intIn(env, "PORT", 8080, 1, 65535, problems),
-      publicOrigin: env["PUBLIC_ORIGIN"] || null,
-      cookieName,
-      cookieSecure,
-      sessionTtlDays: intIn(env, "SESSION_TTL_DAYS", 30, 1, 365, problems),
-      webDistDir,
+  return {
+    provider: strIn(env, "LLM_PROVIDER", "fake"),
+    fastcodeBaseUrl,
+    fastcodeApiKey: env["FASTCODE_API_KEY"] || null,
+    model: strIn(env, "LLM_MODEL", "claude-haiku-4-5"),
+    roleModels: roleModelTable(env, problems),
+    timeouts: {
+      prd: intIn(env, "LLM_TIMEOUT_PRD_MS", 120_000, 1_000, 900_000, problems),
+      spec: intIn(env, "LLM_TIMEOUT_SPEC_MS", 180_000, 1_000, 900_000, problems),
+      build: intIn(env, "LLM_TIMEOUT_BUILD_MS", 300_000, 1_000, 900_000, problems),
+      iteration: intIn(env, "LLM_TIMEOUT_ITERATION_MS", 120_000, 1_000, 900_000, problems),
     },
+    prices: priceTable(env, problems),
+    priceWarnings: [],
+  };
+}
+
+function collectPriceWarnings(llm: Settings["llm"]): void {
+  // 在用模型缺价信号 (审查 F6-10): 不退出但告警留痕, 交组合根落日志。
+  if (!llm.prices[llm.model]) {
+    llm.priceWarnings.push(`默认模型 ${llm.model} 无单价条目, 其用量将按 0 记账`);
+  }
+  for (const [role, m] of Object.entries(llm.roleModels)) {
+    if (m && !llm.prices[m]) {
+      llm.priceWarnings.push(`角色 ${role} 模型 ${m} 无单价条目, 其用量将按 0 记账`);
+    }
+  }
+}
+
+export function loadSettings(env: NodeJS.ProcessEnv = process.env): Settings {
+  const problems: string[] = [];
+  const { dbUrl, masterKey } = parseDbAndMasterKey(env, problems);
+  const settings: Settings = {
+    server: parseServerSettings(env, problems),
     db: { url: dbUrl },
     auth: { guestTtlDays: intIn(env, "GUEST_TTL_DAYS", 7, 1, 90, problems) },
     pipeline: {
@@ -299,48 +334,22 @@ export function loadSettings(env: NodeJS.ProcessEnv = process.env): Settings {
       poolSize: intIn(env, "SANDBOX_POOL_SIZE", 2, 0, 16, problems),
       idleStopMs: intIn(env, "SANDBOX_IDLE_STOP_MS", 900_000, 0, 86_400_000, problems),
     },
-    llm: {
-      provider: strIn(env, "LLM_PROVIDER", "fake"),
-      fastcodeBaseUrl,
-      fastcodeApiKey: env["FASTCODE_API_KEY"] || null,
-      model: strIn(env, "LLM_MODEL", "claude-haiku-4-5"),
-      roleModels: roleModelTable(env, problems),
-      timeouts: {
-        prd: intIn(env, "LLM_TIMEOUT_PRD_MS", 120_000, 1_000, 900_000, problems),
-        spec: intIn(env, "LLM_TIMEOUT_SPEC_MS", 180_000, 1_000, 900_000, problems),
-        build: intIn(env, "LLM_TIMEOUT_BUILD_MS", 300_000, 1_000, 900_000, problems),
-        iteration: intIn(env, "LLM_TIMEOUT_ITERATION_MS", 120_000, 1_000, 900_000, problems),
-      },
-      prices: priceTable(env, problems),
-      priceWarnings: [],
-    },
+    llm: parseLlmSettings(env, problems),
     storage: { masterKey },
     scan: {
       entropyThreshold: floatIn(env, "SCAN_ENTROPY_THRESHOLD", 4.5, 3.5, 6.0, problems),
     },
   };
 
-  // 交叉校验 (CS-S2): 端口段起止倒置时 allocatePort 候选集为空、只会误报
-  // 「账本已满」; 在此点名, 不留到运行时。
+  // 交叉校验 (CS-S2): 端口段起止倒置在启动期点名。
   if (settings.sandbox.portStart > settings.sandbox.portEnd) {
     problems.push(
       `SANDBOX_PORT_START: 须 <= SANDBOX_PORT_END (收到 ${settings.sandbox.portStart} > ${settings.sandbox.portEnd})`,
     );
   }
-
   if (problems.length > 0) {
     throw new Error(`配置校验失败:\n${problems.map((p) => `  - ${p}`).join("\n")}`);
   }
-  // 在用模型缺价信号 (审查 F6-10): 不退出 (记账缺失不阻塞生成), 但
-  // 告警必须留痕 — 旧实现静默按 0 记账, 成本面长期失真无人知。
-  // config 层不引日志层 (R6), 告警随 Settings 交组合根落日志。
-  if (!settings.llm.prices[settings.llm.model]) {
-    settings.llm.priceWarnings.push(`默认模型 ${settings.llm.model} 无单价条目, 其用量将按 0 记账`);
-  }
-  for (const [role, m] of Object.entries(settings.llm.roleModels)) {
-    if (m && !settings.llm.prices[m]) {
-      settings.llm.priceWarnings.push(`角色 ${role} 模型 ${m} 无单价条目, 其用量将按 0 记账`);
-    }
-  }
+  collectPriceWarnings(settings.llm);
   return settings;
 }

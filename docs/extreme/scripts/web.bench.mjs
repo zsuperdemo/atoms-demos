@@ -55,7 +55,7 @@ class Cdp {
   async evaluate(expr) { const r = await this.send("Runtime.evaluate", { expression: expr, returnByValue: true, awaitPromise: true }); return r.result?.value; }
 }
 
-async function main() {
+async function initBenchDatabase() {
   await rm(DATA_DIR, { recursive: true, force: true });
   await rm(PROJECTS_DIR, { recursive: true, force: true });
   await mkdir(DATA_DIR, { recursive: true });
@@ -75,6 +75,92 @@ async function main() {
     await mc.query(await readFile(path.join(migDir, f), "utf8"));
   }
   await mc.end();
+}
+
+async function waitForServerAndSeedProject() {
+  let healthy = false;
+  for (let i = 0; i < 60 && !healthy; i++) {
+    try { healthy = (await fetch(`${BASE}/healthz`, { signal: AbortSignal.timeout(2_000) })).ok; } catch { /* wait for server boot */ }
+    if (!healthy) await sleep(500);
+  }
+  if (!healthy) throw new Error("server not healthy");
+  const g = await fetch(`${BASE}/api/auth/guest`, { method: "POST", signal: AbortSignal.timeout(5_000) });
+  const cookie = (g.headers.get("set-cookie") ?? "").split(";")[0];
+  const csrf = (await g.json()).data.csrfToken;
+  const api = async (method, p, body) => {
+    const r = await fetch(`${BASE}${p}`, {
+      method,
+      headers: { cookie, "content-type": "application/json", ...(method !== "GET" ? { "x-atoms-csrf": csrf } : {}) },
+      body: body ? JSON.stringify(body) : undefined,
+      signal: AbortSignal.timeout(10_000),
+    });
+    return { status: r.status, json: await r.json().catch(() => ({})) };
+  };
+  const proj = await api("POST", "/api/projects", { clientId: crypto.randomUUID(), name: "BENCH-工作区" });
+  const pid = proj.json.data.project.id;
+  const rr = await api("POST", `/api/projects/${pid}/runs`, { clientId: crypto.randomUUID(), requirement: "做一个待办事项应用", autoApprove: true });
+  const runId = rr.json.data.run.id;
+  for (let i = 0; i < 120; i++) {
+    const d = await api("GET", `/api/projects/${pid}/runs/${runId}`);
+    if (["succeeded", "failed"].includes(d.json.data.run.status)) break;
+    await sleep(500);
+  }
+  return pid;
+}
+
+async function openCdpPage() {
+  let cdp;
+  for (let i = 0; i < 40 && !cdp; i++) {
+    try {
+      const ver = await (await fetch(`http://127.0.0.1:${CDP_PORT}/json/version`, { signal: AbortSignal.timeout(2_000) })).json();
+      const ws = new WebSocket(ver.webSocketDebuggerUrl);
+      await new Promise((res, rej) => { ws.onopen = res; ws.onerror = rej; });
+      cdp = new Cdp(ws);
+    } catch { await sleep(500); }
+  }
+  if (!cdp) throw new Error("cdp not ready");
+  const { targetId } = await cdp.send("Target.createTarget", { url: "about:blank" });
+  await cdp.send("Target.attachToTarget", { targetId, flatten: true });
+  const targets = await (await fetch(`http://127.0.0.1:${CDP_PORT}/json/list`, { signal: AbortSignal.timeout(2_000) })).json();
+  const pageWsUrl = targets.find((t) => t.type === "page")?.webSocketDebuggerUrl;
+  const pws = new WebSocket(pageWsUrl);
+  await new Promise((res, rej) => { pws.onopen = res; pws.onerror = rej; });
+  const page = new Cdp(pws);
+  await page.send("Page.enable");
+  await page.send("Network.enable");
+  await page.send("Network.setCacheDisabled", { cacheDisabled: true });
+  return page;
+}
+
+async function measureNavigations(page, urlPath, readyExpr, n = 5) {
+  const rows = [];
+  for (let i = 0; i < n; i++) {
+    await page.send("Page.navigate", { url: `http://127.0.0.1:${WEB_PORT}${urlPath}` });
+    const t0 = Date.now();
+    let readyMs = -1;
+    for (let k = 0; k < 100; k++) {
+      const ok = await page.evaluate(readyExpr).catch(() => false);
+      if (ok) { readyMs = Date.now() - t0; break; }
+      await sleep(100);
+    }
+    const timing = await page.evaluate(`(() => { const n = performance.getEntriesByType('navigation')[0]; const fcp = performance.getEntriesByName('first-contentful-paint')[0]; return n ? { domContentLoaded: Math.round(n.domContentLoadedEventEnd), load: Math.round(n.loadEventEnd), responseEnd: Math.round(n.responseEnd), fcp: fcp ? Math.round(fcp.startTime) : -1 } : null; })()`);
+    rows.push({ readyMs, ...timing });
+  }
+  return rows;
+}
+
+function summarizeRows(rows) {
+  return {
+    rows,
+    readyMs: stats(rows.map((r) => r.readyMs)),
+    domContentLoaded: stats(rows.map((r) => r.domContentLoaded)),
+    load: stats(rows.map((r) => r.load)),
+    fcp: stats(rows.map((r) => r.fcp)),
+  };
+}
+
+async function main() {
+  await initBenchDatabase();
   const server = spawn("node", ["--import", "tsx", "src/index.ts"], {
     cwd: path.join(ROOT, "apps/server"),
     env: { ...process.env, DATABASE_URL: `postgres://postgres@127.0.0.1:${PG_PORT}/atoms_webbench`, MASTER_KEY: Buffer.alloc(32, 7).toString("base64"), PORT: String(HTTP_PORT), PROJECTS_DIR, SANDBOX_PORT_START: "19400", SANDBOX_PORT_END: "19499", PLATFORM_INTERNAL_URL: BASE },
@@ -83,56 +169,19 @@ async function main() {
   await new Promise((r) => webServer.listen(WEB_PORT, r));
   const chrome = spawn(CHROME, ["--remote-debugging-port=" + CDP_PORT, "--remote-debugging-address=127.0.0.1", "--no-sandbox", "--disable-gpu", "--window-size=1440,900", `--user-data-dir=/tmp/atoms-webbench-chrome`, "about:blank"], { cwd: "/tmp" });
   try {
-    let healthy = false;
-    for (let i = 0; i < 60 && !healthy; i++) { try { healthy = (await fetch(`${BASE}/healthz`)).ok; } catch { /* wait for server boot */ } if (!healthy) await sleep(500); }
-    if (!healthy) throw new Error("server not healthy");
-    // 造一个已完成项目供工作区测量
-    const g = await fetch(`${BASE}/api/auth/guest`, { method: "POST" });
-    const cookie = (g.headers.get("set-cookie") ?? "").split(";")[0];
-    const csrf = (await g.json()).data.csrfToken;
-    const api = async (method, p, body) => { const r = await fetch(`${BASE}${p}`, { method, headers: { cookie, "content-type": "application/json", ...(method !== "GET" ? { "x-atoms-csrf": csrf } : {}) }, body: body ? JSON.stringify(body) : undefined }); return { status: r.status, json: await r.json().catch(() => ({})) }; };
-    const proj = await api("POST", "/api/projects", { clientId: crypto.randomUUID(), name: "BENCH-工作区" });
-    const pid = proj.json.data.project.id;
-    const rr = await api("POST", `/api/projects/${pid}/runs`, { clientId: crypto.randomUUID(), requirement: "做一个待办事项应用", autoApprove: true });
-    const runId = rr.json.data.run.id;
-    for (let i = 0; i < 120; i++) { const d = await api("GET", `/api/projects/${pid}/runs/${runId}`); if (["succeeded", "failed"].includes(d.json.data.run.status)) break; await sleep(500); }
-
-    let cdp;
-    for (let i = 0; i < 40 && !cdp; i++) {
-      try { const ver = await (await fetch(`http://127.0.0.1:${CDP_PORT}/json/version`)).json(); const ws = new WebSocket(ver.webSocketDebuggerUrl); await new Promise((res, rej) => { ws.onopen = res; ws.onerror = rej; }); cdp = new Cdp(ws); } catch { await sleep(500); }
-    }
-    if (!cdp) throw new Error("cdp not ready");
-    const { targetId } = await cdp.send("Target.createTarget", { url: "about:blank" });
-    const { sessionId } = await cdp.send("Target.attachToTarget", { targetId, flatten: true });
-    // flatten 模式下后续命令需带 sessionId — 本脚本的极简客户端不带 session, 改用页面级 ws:
-    const pageWsUrl = (await (await fetch(`http://127.0.0.1:${CDP_PORT}/json/list`)).json()).find((t) => t.type === "page")?.webSocketDebuggerUrl;
-    const pws = new WebSocket(pageWsUrl);
-    await new Promise((res, rej) => { pws.onopen = res; pws.onerror = rej; });
-    const page = new Cdp(pws);
-    await page.send("Page.enable");
-    await page.send("Network.enable");
-    await page.send("Network.setCacheDisabled", { cacheDisabled: true });
-
-    async function measure(urlPath, readyExpr, n = 5) {
-      const rows = [];
-      for (let i = 0; i < n; i++) {
-        await page.send("Page.navigate", { url: `http://127.0.0.1:${WEB_PORT}${urlPath}` });
-        const t0 = Date.now();
-        let readyMs = -1;
-        for (let k = 0; k < 100; k++) { const ok = await page.evaluate(readyExpr).catch(() => false); if (ok) { readyMs = Date.now() - t0; break; } await sleep(100); }
-        const timing = await page.evaluate(`(() => { const n = performance.getEntriesByType('navigation')[0]; const fcp = performance.getEntriesByName('first-contentful-paint')[0]; return n ? { domContentLoaded: Math.round(n.domContentLoadedEventEnd), load: Math.round(n.loadEventEnd), responseEnd: Math.round(n.responseEnd), fcp: fcp ? Math.round(fcp.startTime) : -1 } : null; })()`);
-        rows.push({ readyMs, ...timing });
-      }
-      return rows;
-    }
-    // 先种 cookie (guest) 到浏览器: 经页面 fetch 同源代理
+    const pid = await waitForServerAndSeedProject();
+    const page = await openCdpPage();
     await page.send("Page.navigate", { url: `http://127.0.0.1:${WEB_PORT}/` });
     await sleep(1500);
     await page.evaluate(`fetch('/api/auth/guest', { method: 'POST' }).then(r => r.text())`);
     await sleep(500);
-    const list = await measure("/", `document.body && document.body.innerText.includes('说一句话')`);
-    const ws2 = await measure(`/projects/${pid}`, `document.body && (document.body.innerText.includes('待办') || document.body.innerText.includes('做'))`);
-    const out = { env: { node: process.version, at: new Date().toISOString(), viewport: "1440x900", cacheDisabled: true }, projectList: { rows: list, readyMs: stats(list.map((r) => r.readyMs)), domContentLoaded: stats(list.map((r) => r.domContentLoaded)), load: stats(list.map((r) => r.load)), fcp: stats(list.map((r) => r.fcp)) }, workspace: { rows: ws2, readyMs: stats(ws2.map((r) => r.readyMs)), domContentLoaded: stats(ws2.map((r) => r.domContentLoaded)), load: stats(ws2.map((r) => r.load)), fcp: stats(ws2.map((r) => r.fcp)) } };
+    const list = await measureNavigations(page, "/", `document.body && document.body.innerText.includes('说一句话')`);
+    const ws2 = await measureNavigations(page, `/projects/${pid}`, `document.body && (document.body.innerText.includes('待办') || document.body.innerText.includes('做'))`);
+    const out = {
+      env: { node: process.version, at: new Date().toISOString(), viewport: "1440x900", cacheDisabled: true },
+      projectList: summarizeRows(list),
+      workspace: summarizeRows(ws2),
+    };
     await writeFile(path.join(ROOT, "docs/extreme/raw/perf-web.json"), JSON.stringify(out, null, 2));
     console.log(JSON.stringify({ listReady: out.projectList.readyMs, wsReady: out.workspace.readyMs }, null, 1));
   } finally {

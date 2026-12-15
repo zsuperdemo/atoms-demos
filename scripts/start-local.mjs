@@ -99,14 +99,62 @@ function resolvePgDataDir() {
   return { dataDir: path.join(stateDir, "pg"), relocatedFs: null };
 }
 
+function createShutdownHandler(cluster, getServer) {
+  let stopping = false;
+  const shutdown = async (code) => {
+    if (stopping) return;
+    stopping = true;
+    const server = getServer();
+    if (server && server.exitCode === null) {
+      server.kill("SIGTERM");
+      await new Promise((r) => {
+        const t = setTimeout(r, 3000);
+        server.once("close", () => { clearTimeout(t); r(); });
+      });
+    }
+    await cluster.stop().catch(() => undefined);
+    process.exit(code);
+  };
+  for (const sig of ["SIGINT", "SIGTERM", "SIGHUP", "SIGBREAK"]) {
+    process.on(sig, () => void shutdown(0));
+  }
+  return { shutdown, isStopping: () => stopping };
+}
+
+async function prepareArtifacts(env) {
+  if (!process.argv.includes("--skip-build")) {
+    say("构建共享契约与前端界面");
+    await runNode([path.join(sharedDir, "node_modules", "typescript", "bin", "tsc"), "-p", "tsconfig.json"], sharedDir, env);
+    await runNode([path.join(webDir, "node_modules", "vite", "bin", "vite.js"), "build"], webDir, env);
+  } else if (!existsSync(path.join(webDir, "dist", "index.html"))) {
+    die("--skip-build 需要已有构建产物 apps/web/dist; 去掉该参数重跑一次");
+  }
+  say("平台库迁移");
+  await runNode(["--import", "tsx", "src/db/migrate.ts"], serverDir, env);
+}
+
+async function waitForPlatformReady(server, port) {
+  const base = `http://localhost:${port}`;
+  for (let i = 0; i < 150; i++) {
+    if (server.exitCode !== null) return;
+    const ok = await fetch(`http://127.0.0.1:${port}/readyz`, { signal: AbortSignal.timeout(2_000) })
+      .then((r) => r.ok)
+      .catch(() => false);
+    if (ok) {
+      say(`已就绪 — 打开 ${base}   (Ctrl+C 退出, 数据保留在 .atoms-local)`);
+      return;
+    }
+    await new Promise((r) => setTimeout(r, 200));
+  }
+  throw new Error("平台 30 秒内未就绪, 见上方日志");
+}
+
 async function main() {
   if (!existsSync(path.join(serverDir, "node_modules", "tsx"))) {
     die("依赖未安装: 先在仓库根执行 pnpm install (没有 pnpm 时: npx --yes pnpm@10.28.0 install)");
   }
-  // 仓库根 .env 可选: 用来放模型供应商密钥等; 已在环境里的值不被覆盖。
   const envFile = path.join(repoRoot, ".env");
   if (existsSync(envFile) && typeof process.loadEnvFile === "function") process.loadEnvFile(envFile);
-
   await mkdir(stateDir, { recursive: true });
   const pgPort = Number(process.env["ATOMS_LOCAL_PG_PORT"] ?? "55432");
   const port = process.env["PORT"] ?? "8080";
@@ -114,91 +162,34 @@ async function main() {
   if (relocatedFs) {
     say(`检测到 .atoms-local 位于 ${relocatedFs} 卷 (macOS 侧车文件与 PG initdb 冲突), 数据库目录自动迁至本机 APFS: ${pgDataDir} (密钥与项目文件仍在 .atoms-local)`);
   }
-
   say(`启动内置数据库 (127.0.0.1:${pgPort}, 数据在 ${pgDataDir})`);
   const cluster = await startPgCluster({
-    port: pgPort,
-    dataDir: pgDataDir,
-    logFile: path.join(stateDir, "pg.log"),
-    reset: false,
+    port: pgPort, dataDir: pgDataDir, logFile: path.join(stateDir, "pg.log"), reset: false,
   });
-
   let server = null;
-  let stopping = false;
-  const shutdown = async (code) => {
-    if (stopping) return;
-    stopping = true;
-    if (server && server.exitCode === null) {
-      // 平台收到终止信号会先清掉全部沙箱子进程再退出; 给它一点时间。
-      // (Windows 上 kill 是强制结束, 沙箱子进程靠运行时的孤儿自清退出。)
-      server.kill("SIGTERM");
-      await new Promise((r) => {
-        const t = setTimeout(r, 3000);
-        server.once("close", () => {
-          clearTimeout(t);
-          r();
-        });
-      });
-    }
-    await cluster.stop().catch(() => undefined);
-    process.exit(code);
-  };
-  // SIGHUP: 终端被关掉 (Windows 上直接点掉控制台窗口也是它, 之后系统约 10 秒
-  // 强制结束进程 — 够收尾); SIGBREAK: Windows 的 Ctrl+Break。不接的话数据库
-  // 会作为孤儿进程一直留在后台, 直到下次启动才被接管。
-  for (const sig of ["SIGINT", "SIGTERM", "SIGHUP", "SIGBREAK"]) {
-    process.on(sig, () => void shutdown(0));
-  }
+  const { shutdown, isStopping } = createShutdownHandler(cluster, () => server);
 
   try {
     const env = {
       ...process.env,
-      // 本启动器的形态是确定的: 自带数据库、单端口、数据落 .atoms-local。
-      // 这几项不取 .env 里为「自备数据库的开发模式」写的值。
       DATABASE_URL: cluster.urlFor("postgres"),
       MASTER_KEY: await masterKey(),
       HOST: process.env["HOST"] ?? "127.0.0.1",
       PORT: port,
       WEB_DIST_DIR: path.join(webDir, "dist"),
       PROJECTS_DIR: path.join(stateDir, "projects"),
-      // 界面与 API 同源, 同源校验按请求 Host 即可; 为 vite 代理设的值在此不适用。
       PUBLIC_ORIGIN: "",
     };
-
-    if (!process.argv.includes("--skip-build")) {
-      say("构建共享契约与前端界面");
-      await runNode([path.join(sharedDir, "node_modules", "typescript", "bin", "tsc"), "-p", "tsconfig.json"], sharedDir, env);
-      await runNode([path.join(webDir, "node_modules", "vite", "bin", "vite.js"), "build"], webDir, env);
-    } else if (!existsSync(path.join(webDir, "dist", "index.html"))) {
-      die("--skip-build 需要已有构建产物 apps/web/dist; 去掉该参数重跑一次");
-    }
-
-    say("平台库迁移");
-    await runNode(["--import", "tsx", "src/db/migrate.ts"], serverDir, env);
-
+    await prepareArtifacts(env);
     const provider = env["LLM_PROVIDER"] || "fake";
     say(`启动平台 (模型供应商: ${provider}${provider === "fake" ? " — 演示模式, 不调用真实模型; 在 .env 设 LLM_PROVIDER 与密钥可切换" : ""})`);
     server = spawn(process.execPath, ["--import", "tsx", "src/index.ts"], { cwd: serverDir, env, stdio: "inherit" });
     server.on("close", (code) => {
-      if (!stopping) {
-        console.error(`[start-local] 平台进程已退出 (exit ${code})`);
-        // 被强制结束时的退出码可能越界 (Windows 上是 0xFFFFFFFF), 统一记失败
-        void shutdown(typeof code === "number" && code > 0 && code < 256 ? code : 1);
-      }
+      if (isStopping()) return;
+      console.error(`[start-local] 平台进程已退出 (exit ${code})`);
+      void shutdown(typeof code === "number" && code > 0 && code < 256 ? code : 1);
     });
-
-    // 等就绪再报地址: 打印出来的链接点开即可用。
-    const base = `http://localhost:${port}`;
-    for (let i = 0; i < 150; i++) {
-      if (server.exitCode !== null) return;
-      const ok = await fetch(`http://127.0.0.1:${port}/readyz`).then((r) => r.ok).catch(() => false);
-      if (ok) {
-        say(`已就绪 — 打开 ${base}   (Ctrl+C 退出, 数据保留在 .atoms-local)`);
-        return;
-      }
-      await new Promise((r) => setTimeout(r, 200));
-    }
-    throw new Error("平台 30 秒内未就绪, 见上方日志");
+    await waitForPlatformReady(server, port);
   } catch (e) {
     console.error(`[start-local] ${e instanceof Error ? e.message : String(e)}`);
     await shutdown(1);

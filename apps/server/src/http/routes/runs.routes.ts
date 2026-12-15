@@ -210,6 +210,30 @@ function registerRunLifecycleRoutes(r: Hono<AppEnv>, deps: AppDeps): void {
   });
 }
 
+function parsePublishVersionNo(raw: unknown): number | undefined {
+  if (raw === undefined) return undefined;
+  if (typeof raw !== "number" || !Number.isInteger(raw) || raw < 1) {
+    throw new AppError("VALIDATION_FAILED", "versionNo 须为正整数");
+  }
+  return raw;
+}
+
+function parseAnywayReason(raw: unknown): (typeof ANYWAY_REASONS)[number] | undefined {
+  if (raw === undefined) return undefined;
+  if (typeof raw !== "string" || !(ANYWAY_REASONS as readonly string[]).includes(raw)) {
+    throw new AppError("VALIDATION_FAILED", "anywayReason 须为 fix-later / false-positive / urgent 之一");
+  }
+  return raw as (typeof ANYWAY_REASONS)[number];
+}
+
+function parseAnywayNote(raw: unknown): string | undefined {
+  if (raw === undefined) return undefined;
+  if (typeof raw !== "string" || raw.length > 500) {
+    throw new AppError("VALIDATION_FAILED", "anywayNote 须为不超过 500 字的字符串");
+  }
+  return raw;
+}
+
 function parsePublishBody(raw: unknown): {
   versionNo?: number;
   confirmAnyway: boolean;
@@ -220,30 +244,23 @@ function parsePublishBody(raw: unknown): {
     throw new AppError("VALIDATION_FAILED", "请求体须为 JSON 对象");
   }
   const body = raw as { versionNo?: unknown; confirmAnyway?: unknown; anywayReason?: unknown; anywayNote?: unknown };
-  if (body.versionNo !== undefined
-    && (typeof body.versionNo !== "number" || !Number.isInteger(body.versionNo) || body.versionNo < 1)) {
-    throw new AppError("VALIDATION_FAILED", "versionNo 须为正整数");
-  }
-  if (body.anywayReason !== undefined
-    && (typeof body.anywayReason !== "string" || !(ANYWAY_REASONS as readonly string[]).includes(body.anywayReason))) {
-    throw new AppError("VALIDATION_FAILED", "anywayReason 须为 fix-later / false-positive / urgent 之一");
-  }
-  if (body.anywayNote !== undefined
-    && (typeof body.anywayNote !== "string" || body.anywayNote.length > 500)) {
-    throw new AppError("VALIDATION_FAILED", "anywayNote 须为不超过 500 字的字符串");
-  }
   return {
-    versionNo: typeof body.versionNo === "number" ? body.versionNo : undefined,
+    versionNo: parsePublishVersionNo(body.versionNo),
     confirmAnyway: body.confirmAnyway === true,
-    anywayReason: typeof body.anywayReason === "string"
-      ? (body.anywayReason as (typeof ANYWAY_REASONS)[number])
-      : undefined,
-    anywayNote: typeof body.anywayNote === "string" ? body.anywayNote : undefined,
+    anywayReason: parseAnywayReason(body.anywayReason),
+    anywayNote: parseAnywayNote(body.anywayNote),
   };
 }
 
 function registerVersionAndPublishRoutes(r: Hono<AppEnv>, deps: AppDeps): void {
   const { projects, runner } = deps;
+
+  r.get("/projects/:id/versions/:no/files", async (c) => {
+    const session = requireSession(c);
+    const project = await projects.getOwned(session.user.id, c.req.param("id"));
+    const data = await runner.listVersionFiles(project.id, versionNoParam(c.req.param("no")));
+    return c.json({ data });
+  });
 
   r.post("/projects/:id/versions/:no/rollback", async (c) => {
     const session = requireSession(c);
@@ -344,75 +361,94 @@ function registerFileAndSandboxRoutes(r: Hono<AppEnv>, deps: AppDeps): void {
   });
 }
 
+type SseWriter = {
+  writeSSE: (msg: { id?: string; event: string; data: string }) => Promise<void>;
+  onAbort: (cb: () => void) => void;
+};
+
+async function collectEventBacklog(
+  events: AppDeps["events"],
+  projectId: string,
+  afterSeq: number,
+  isAborted: () => boolean,
+): Promise<EventEnvelope[]> {
+  const backlog: EventEnvelope[] = [];
+  while (!isAborted()) {
+    const cursor = backlog.length > 0 ? backlog[backlog.length - 1]!.seq : afterSeq;
+    const page = await events.listAfter(projectId, cursor);
+    backlog.push(...page);
+    if (page.length < 500) break;
+  }
+  return backlog;
+}
+
+async function flushEventList(
+  stream: SseWriter,
+  items: EventEnvelope[],
+  state: { last: number; aborted: boolean },
+  skipStale: boolean,
+): Promise<void> {
+  for (const e of items) {
+    if (state.aborted) return;
+    if (skipStale && e.seq <= state.last) continue;
+    state.last = e.seq;
+    await stream.writeSSE({ id: String(e.seq), event: e.type, data: JSON.stringify(e) });
+  }
+}
+
+async function runProjectSseStream(
+  stream: SseWriter,
+  deps: AppDeps,
+  projectId: string,
+  after: number,
+): Promise<void> {
+  const state = { last: after, live: false, aborted: false };
+  let hb: ReturnType<typeof setInterval> | null = null;
+  let resolveDone!: () => void;
+  const done = new Promise<void>((res) => { resolveDone = res; });
+  const buffered: EventEnvelope[] = [];
+
+  // BE-P1-08: 立即登记 onAbort 并以 try/finally 兜底退订与清定时器, 杜绝订阅与心跳泄漏
+  const unsub = deps.bus.subscribe(projectId, (e) => {
+    if (state.aborted) return;
+    if (!state.live) { buffered.push(e); return; }
+    if (e.seq <= state.last) return;
+    state.last = e.seq;
+    void stream.writeSSE({ id: String(e.seq), event: e.type, data: JSON.stringify(e) }).catch(() => undefined);
+  });
+  stream.onAbort(() => {
+    state.aborted = true;
+    if (hb) { clearInterval(hb); hb = null; }
+    unsub();
+    resolveDone();
+  });
+
+  try {
+    const backlog = await collectEventBacklog(deps.events, projectId, state.last, () => state.aborted);
+    await flushEventList(stream, backlog, state, false);
+    await flushEventList(stream, buffered.sort((a, b) => a.seq - b.seq), state, true);
+    if (state.aborted) return;
+    state.live = true;
+    hb = setInterval(() => {
+      if (!state.aborted) void stream.writeSSE({ event: "heartbeat", data: "{}" }).catch(() => undefined);
+    }, 15_000);
+    await done;
+  } finally {
+    state.aborted = true;
+    if (hb) clearInterval(hb);
+    unsub();
+  }
+}
+
 function registerSseRoute(r: Hono<AppEnv>, deps: AppDeps): void {
-  const { projects, events, bus } = deps;
+  const { projects } = deps;
 
   r.get("/projects/:id/events", async (c) => {
     const session = requireSession(c);
     const project = await projects.getOwned(session.user.id, c.req.param("id"));
     const afterRaw = c.req.header("last-event-id") ?? c.req.query("after") ?? "0";
     const after = Number.parseInt(afterRaw, 10) || 0;
-    return streamSSE(c, async (stream) => {
-      let last = after;
-      let live = false;
-      let aborted = false;
-      let hb: ReturnType<typeof setInterval> | null = null;
-      let resolveDone!: () => void;
-      const done = new Promise<void>((res) => { resolveDone = res; });
-      const buffered: EventEnvelope[] = [];
-
-      // BE-P1-08: 立即登记 onAbort 并以 try/finally 兜底退订与清定时器, 杜绝订阅与心跳泄漏
-      const unsub = bus.subscribe(project.id, (e) => {
-        if (aborted) return;
-        if (!live) {
-          buffered.push(e);
-          return;
-        }
-        if (e.seq <= last) return;
-        last = e.seq;
-        void stream.writeSSE({ id: String(e.seq), event: e.type, data: JSON.stringify(e) }).catch(() => undefined);
-      });
-      stream.onAbort(() => {
-        aborted = true;
-        if (hb) {
-          clearInterval(hb);
-          hb = null;
-        }
-        unsub();
-        resolveDone();
-      });
-
-      try {
-        const backlog: EventEnvelope[] = [];
-        while (!aborted) {
-          const page = await events.listAfter(project.id, backlog.length ? backlog[backlog.length - 1]!.seq : last);
-          backlog.push(...page);
-          if (page.length < 500) break;
-        }
-        for (const e of backlog) {
-          if (aborted) return;
-          last = e.seq;
-          await stream.writeSSE({ id: String(e.seq), event: e.type, data: JSON.stringify(e) });
-        }
-        for (const e of buffered.sort((a, b) => a.seq - b.seq)) {
-          if (aborted) return;
-          if (e.seq <= last) continue;
-          last = e.seq;
-          await stream.writeSSE({ id: String(e.seq), event: e.type, data: JSON.stringify(e) });
-        }
-        if (aborted) return;
-        live = true;
-        hb = setInterval(() => {
-          if (aborted) return;
-          void stream.writeSSE({ event: "heartbeat", data: "{}" }).catch(() => undefined);
-        }, 15_000);
-        await done;
-      } finally {
-        aborted = true;
-        if (hb) clearInterval(hb);
-        unsub();
-      }
-    });
+    return streamSSE(c, (stream) => runProjectSseStream(stream, deps, project.id, after));
   });
 }
 
@@ -424,6 +460,34 @@ export function runRoutes(deps: AppDeps) {
   registerFileAndSandboxRoutes(r, deps);
   registerSseRoute(r, deps);
   return r;
+}
+
+async function loadProjectAppEntity(
+  appData: AppDeps["appData"],
+  projectId: string,
+): Promise<Spec["core"]["entity"]> {
+  const settingsRow = await appData.getProjectSettings(projectId);
+  const app = (settingsRow?.["app"] ?? null) as { entity?: Spec["core"]["entity"] } | null;
+  if (!app?.entity) throw new AppError("NOT_FOUND", "应用尚未生成");
+  return app.entity;
+}
+
+function parseRowIdParam(raw: string): number {
+  const n = Number(raw);
+  if (!Number.isInteger(n) || n < 1) throw new AppError("VALIDATION_FAILED", "rowId 不合法");
+  return n;
+}
+
+async function readJsonObjectBody(c: { req: { json: () => Promise<unknown> } }): Promise<Record<string, unknown>> {
+  const raw: unknown = await c.req.json().catch(() => null);
+  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {
+    throw new AppError("VALIDATION_FAILED", "请求体须为 JSON 对象");
+  }
+  return raw as Record<string, unknown>;
+}
+
+function parseOptionalNonNegInt(raw: string | undefined): number | undefined {
+  return raw !== undefined && /^\d+$/.test(raw) ? Number(raw) : undefined;
 }
 
 /** 平台内部数据 API: 只供生成应用运行时进程调用, 令牌为项目级 HMAC 派生 (不走用户会话)。 */
@@ -439,71 +503,45 @@ export function internalRoutes(deps: AppDeps) {
     return next();
   });
 
-  async function entityOf(projectId: string): Promise<Spec["core"]["entity"]> {
-    const settingsRow = await appData.getProjectSettings(projectId);
-    const app = (settingsRow?.["app"] ?? null) as { entity?: Spec["core"]["entity"] } | null;
-    if (!app?.entity) throw new AppError("NOT_FOUND", "应用尚未生成");
-    return app.entity;
-  }
-
-  function rowIdOf(raw: string): number {
-    const n = Number(raw);
-    if (!Number.isInteger(n) || n < 1) throw new AppError("VALIDATION_FAILED", "rowId 不合法");
-    return n;
-  }
-
-  async function jsonObjectBody(c: { req: { json: () => Promise<unknown> } }): Promise<Record<string, unknown>> {
-    const raw: unknown = await c.req.json().catch(() => null);
-    if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {
-      throw new AppError("VALIDATION_FAILED", "请求体须为 JSON 对象");
-    }
-    return raw as Record<string, unknown>;
-  }
-
   r.get("/apps/:projectId/data", async (c) => {
     const projectId = c.req.param("projectId");
-    const entity = await entityOf(projectId);
-    const limitQ = c.req.query("limit");
-    const offsetQ = c.req.query("offset");
-    const orderQ = c.req.query("order");
-    const limit = limitQ !== undefined && /^\d+$/.test(limitQ) ? Number(limitQ) : undefined;
-    const offset = offsetQ !== undefined && /^\d+$/.test(offsetQ) ? Number(offsetQ) : undefined;
-    const order = orderQ === "desc" ? "desc" : "asc";
-    const page = await appData.listRowsPage(projectId, entity, { limit, offset, order });
+    const entity = await loadProjectAppEntity(appData, projectId);
+    const page = await appData.listRowsPage(projectId, entity, {
+      limit: parseOptionalNonNegInt(c.req.query("limit")),
+      offset: parseOptionalNonNegInt(c.req.query("offset")),
+      order: c.req.query("order") === "desc" ? "desc" : "asc",
+    });
     return c.json({ data: page });
   });
 
   r.get("/apps/:projectId/data/:rowId", async (c) => {
     const projectId = c.req.param("projectId");
-    const rowId = rowIdOf(c.req.param("rowId"));
-    const entity = await entityOf(projectId);
-    const item = await appData.getRow(projectId, entity, rowId);
+    const rowId = parseRowIdParam(c.req.param("rowId"));
+    const item = await appData.getRow(projectId, await loadProjectAppEntity(appData, projectId), rowId);
     if (!item) throw new AppError("NOT_FOUND", "记录不存在");
     return c.json({ data: { item } });
   });
 
   r.post("/apps/:projectId/data", async (c) => {
     const projectId = c.req.param("projectId");
-    const entity = await entityOf(projectId);
-    const body = await jsonObjectBody(c);
-    const item = await appData.insertRow(projectId, entity, body);
+    const entity = await loadProjectAppEntity(appData, projectId);
+    const item = await appData.insertRow(projectId, entity, await readJsonObjectBody(c));
     return c.json({ data: { item } }, 201);
   });
 
   r.put("/apps/:projectId/data/:rowId", async (c) => {
     const projectId = c.req.param("projectId");
-    const rowId = rowIdOf(c.req.param("rowId"));
-    const entity = await entityOf(projectId);
-    const body = await jsonObjectBody(c);
-    const item = await appData.updateRow(projectId, entity, rowId, body);
+    const rowId = parseRowIdParam(c.req.param("rowId"));
+    const entity = await loadProjectAppEntity(appData, projectId);
+    const item = await appData.updateRow(projectId, entity, rowId, await readJsonObjectBody(c));
     if (!item) throw new AppError("NOT_FOUND", "记录不存在");
     return c.json({ data: { item } });
   });
 
   r.delete("/apps/:projectId/data/:rowId", async (c) => {
     const projectId = c.req.param("projectId");
-    const rowId = rowIdOf(c.req.param("rowId"));
-    const entity = await entityOf(projectId);
+    const rowId = parseRowIdParam(c.req.param("rowId"));
+    const entity = await loadProjectAppEntity(appData, projectId);
     const removed = await appData.deleteRow(projectId, entity, rowId);
     if (!removed) throw new AppError("NOT_FOUND", "记录不存在");
     return c.body(null, 204);

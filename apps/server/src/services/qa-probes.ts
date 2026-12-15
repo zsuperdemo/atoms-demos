@@ -20,6 +20,30 @@ function htmlIncludesAppName(html: string, appName: string): boolean {
   return escaped !== appName && html.includes(escaped);
 }
 
+const RESERVED_FIELDS = new Set(["id", "created_at", "updated_at"]);
+
+function buildSmokeSample(spec: Spec): Record<string, unknown> {
+  const sample: Record<string, unknown> = {};
+  const defaults: Record<string, unknown> = {
+    text: "冒烟示例", integer: 1, decimal: 1.5, boolean: false, date: "2026-01-01",
+  };
+  for (const f of spec.core.entity.fields) {
+    if (!RESERVED_FIELDS.has(f.name)) sample[f.name] = defaults[f.type] ?? "冒烟示例";
+  }
+  return sample;
+}
+
+async function confirmRowReadable(base: string, rowId: number): Promise<boolean> {
+  // BE-P1-10 / BE-P2-08: 查倒序最新一页避免 >200 行时被 asc limit 200 截断
+  const list = await fetchT(`${base}api/items?order=desc&limit=50`);
+  const listBody = (await list.json()) as { data: { items: { id: number | string }[] } };
+  if (listBody.data.items.some((i) => String(i.id) === String(rowId))) return true;
+  const single = await fetchT(`${base}api/items/${rowId}`);
+  if (!single.ok) return false;
+  const singleBody = (await single.json().catch(() => null)) as { data?: { item?: { id?: number | string } } } | null;
+  return singleBody?.data?.item !== undefined && String(singleBody.data.item.id) === String(rowId);
+}
+
 /** 冒烟探针: 首页可达且含应用名 + 写入一样本行并读回。证伪证据 → fail; 样本行 id 交契约探针续验。 */
 export async function probeSmoke(
   spec: Spec, base: string,
@@ -27,47 +51,23 @@ export async function probeSmoke(
   const fail = (evidence: string, rowId: number | null = null): { check: QaCheckResult; rowId: number | null } => ({
     check: { name: "smoke", verdict: "fail", evidence }, rowId,
   });
-  // 审查 F1b-3: 样本行一旦创建成功, 其 id 必须在所有后续失败路径上
-  // 一并返回 — 契约探针据此清理样本行; 丢弃 id 会让样本行永久留在
-  // 用户数据里。
   let rowId: number | null = null;
   try {
     const home = await fetchT(base);
     if (!home.ok) return fail(`预览首页 HTTP ${home.status}`);
-    const html = await home.text();
-    if (!htmlIncludesAppName(html, spec.core.appName)) return fail("预览首页未包含应用名");
-    const sample: Record<string, unknown> = {};
-    for (const f of spec.core.entity.fields) {
-      if (f.name === "id" || f.name === "created_at" || f.name === "updated_at") continue;
-      sample[f.name] =
-        f.type === "text" ? "冒烟示例" : f.type === "integer" ? 1 : f.type === "decimal" ? 1.5 : f.type === "boolean" ? false : "2026-01-01";
-    }
+    if (!htmlIncludesAppName(await home.text(), spec.core.appName)) return fail("预览首页未包含应用名");
     const created = await fetchT(`${base}api/items`, {
-      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(sample),
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(buildSmokeSample(spec)),
     });
     if (!created.ok) return fail(`冒烟写入 HTTP ${created.status}`);
     const createdBody = (await created.json()) as { data: { item: { id: number } } };
     rowId = createdBody.data.item.id;
-    // BE-P1-10 / BE-P2-08: 查倒序最新一页避免 >200 行时被 asc limit 200 截断, 并用 String 兼容 bigint 线面
-    const list = await fetchT(`${base}api/items?order=desc&limit=50`);
-    const listBody = (await list.json()) as { data: { items: { id: number | string }[] } };
-    let found = listBody.data.items.some((i) => String(i.id) === String(rowId));
-    if (!found) {
-      const single = await fetchT(`${base}api/items/${rowId}`);
-      if (single.ok) {
-        const singleBody = (await single.json().catch(() => null)) as { data?: { item?: { id?: number | string } } } | null;
-        found = singleBody?.data?.item !== undefined && String(singleBody.data.item.id) === String(rowId);
-      }
-    }
-    if (!found) return fail("冒烟写入后列表未读回样本行", rowId);
+    if (!(await confirmRowReadable(base, rowId))) return fail("冒烟写入后列表未读回样本行", rowId);
     return {
       check: { name: "smoke", verdict: "pass", evidence: `首页 200 含应用名; 样本行 #${rowId} 写入并在列表读回` },
       rowId,
     };
   } catch (e) {
-    // 审查 F1b-2: 取证过程异常 (网络失败/超时/响应解析失败) 是证据不足,
-    // 与契约/UI 探针同口径落 abstain; 只有已观测到的证伪证据 (HTTP
-    // 错误码、应用名缺失、写入被拒、读回缺失) 才走上面的 fail 路径。
     return {
       check: { name: "smoke", verdict: "abstain", evidence: `冒烟取证异常, 证据不足: ${e instanceof Error ? e.message : String(e)}` },
       rowId,
@@ -75,22 +75,26 @@ export async function probeSmoke(
   }
 }
 
+function matchesFieldType(type: Spec["core"]["entity"]["fields"][number]["type"], v: unknown): boolean {
+  switch (type) {
+    case "text": return typeof v === "string";
+    case "integer": return (typeof v === "number" && Number.isInteger(v)) || (typeof v === "string" && /^-?\d+$/.test(v));
+    case "decimal": return typeof v === "number" || (typeof v === "string" && /^-?\d+(\.\d+)?$/.test(v));
+    case "boolean": return typeof v === "boolean";
+    case "date": return typeof v === "string" && /^\d{4}-\d{2}-\d{2}/.test(v);
+  }
+}
+
 function checkRowFields(spec: Spec, row: Record<string, unknown>): string | null {
   for (const f of spec.core.entity.fields) {
-    if (f.name === "id" || f.name === "created_at" || f.name === "updated_at") continue;
+    if (RESERVED_FIELDS.has(f.name)) continue;
     if (!(f.name in row)) return `字段 ${f.name} 未在读回行中出现`;
     const v = row[f.name];
     if (v === null || v === undefined) {
       if (f.required) return `必填字段 ${f.name} 读回为 null`;
       continue;
     }
-    const okType =
-      f.type === "text" ? typeof v === "string"
-      : f.type === "integer" ? (typeof v === "number" && Number.isInteger(v)) || (typeof v === "string" && /^-?\d+$/.test(v))
-      : f.type === "decimal" ? typeof v === "number" || (typeof v === "string" && /^-?\d+(\.\d+)?$/.test(v))
-      : f.type === "boolean" ? typeof v === "boolean"
-      : typeof v === "string" && /^\d{4}-\d{2}-\d{2}/.test(v);
-    if (!okType) return `字段 ${f.name} 读回类型与 Spec(${f.type}) 不符: ${typeof v}`;
+    if (!matchesFieldType(f.type, v)) return `字段 ${f.name} 读回类型与 Spec(${f.type}) 不符: ${typeof v}`;
   }
   return null;
 }

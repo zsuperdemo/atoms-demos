@@ -32,11 +32,11 @@ const SPEC_SYSTEM = `你是架构师 Bob。把 PRD 转成结构化 Spec, 只输�
 endpoints 必须覆盖 GET/POST/PUT/DELETE 的 /api/items[/:id] 集合; filePlan 1-16 项; deps.packages 必须为空数组。`;
 
 const PAGE_SYSTEM = `你是工程师 Alex。按 Spec 生成单文件 HTML 应用页, 只输出 HTML 全文, 不要解释文字。要求:
-- 页面含标题、新增表单 (按 entity.fields 生成输入项)、列表区;
-- 用 fetch 调用相对路径 /api/items 完成 GET 列表 / POST 新增 / PUT 更新 (按 id) / DELETE 删除 (按 id); 列表每行必须提供「编辑」与「删除」两个操作: 点编辑把该行数据回填表单, 提交后以 PUT 保存回同一行, 并提供取消编辑回到新增态; 读取表单字段值必须用 form.elements.namedItem(字段名), 禁止 form.elements[字段名] (字段名与集合 API 同名时取不到控件);
+- 页面含标题、实时 KPI 统计条 (记录总数、decimal/integer 字段合计与均值、boolean 完成率进度条)、新增表单 (按 entity.fields 生成输入项, 含 options 时用 input+datalist 保留自由输入)、工具栏 (关键词搜索、状态/分类筛选胶囊、排序与 UTF-8 BOM CSV 一键导出) 与列表区 (空列表提供一键填入示例数据按钮);
+- 用 fetch 调用相对路径 /api/items 完成 GET 列表 / POST 新增 / PUT 更新 (按 id) / DELETE 删除 (按 id); 列表每行必须提供「编辑」与「删除」两个操作并支持点击布尔徽记一键 PUT 切换: 点编辑把该行数据回填表单, 提交后以 PUT 保存回同一行, 并提供取消编辑回到新增态; 读取表单字段值必须用 form.elements.namedItem(字段名), 禁止 form.elements[字段名] (字段名与集合 API 同名时取不到控件);
 - 响应信封形状为 {data:{items:[...],total,truncated}} 与 {data:{item:{...}}}; 当 truncated 为 true 或列表达 200 条时在表格下方显示截断提示条;
 - 字段展示用 label, 提交用 name; 主色用 Spec 的 design.primaryColor (若主色明度过高导致与白字对比度不足 4.5:1, 自动用深字 #1C2422 保证 AA 对比度); 禁止使用 alert()/confirm(), 错误与成功反馈一律在页面内联提示并禁用提交中按钮防重复点击;
-- 样式成体系 (与平台模板同规): 顶部主色标题带 (主色底、高对比标题); 页面暖纸底 (#f7f4ee), 内容居中限宽 880px; 表单与表格各放一张白色圆角卡片 (圆角 14px、细边、多层浅阴影); 表单字段标签在输入框上方, 布尔复选框横排居中对齐, 输入框高 40px、圆角 8px; 提交与取消按钮放在整行操作栏内、高 42px、圆角 8px; 表格首屏显「正在加载…」, 表头 12px 灰字、数值列 tabular-nums、行间细分隔线、偶数行浅底斑马纹、悬停高亮、操作按钮留间距且触控高度 >= 36px; 布尔值用圆角徽记呈现; 日期字段在表格中以「YYYY年M月D日」呈现 (如 2026年1月5日), 不许显示 ISO 原始串, 编辑回填日期输入框时须转回 YYYY-MM-DD; 单元格与标题一律 overflow-wrap: anywhere, 长内容换行不撑破布局; 空列表时表格内显示一行提示文字。`;
+- 样式成体系 (与平台模板同规): 顶部主色标题带 (主色底、高对比标题与顶光倒角); 页面暖纸底 (#f7f4ee), 内容居中限宽 920px; KPI 指标卡、表单与表格各放白色圆角卡片 (圆角 14px、细边、顶光高光与多层浅阴影); 表单字段标签在输入框上方, 布尔复选框横排居中对齐, 输入框高 40px、圆角 8px; 提交与取消按钮放在整行操作栏内、高 42px、圆角 8px; 表格首屏显「正在加载…」, 表头 12px 灰字、数值列 tabular-nums、行间细分隔线、偶数行浅底斑马纹、悬停高亮、操作按钮留间距且触控高度 >= 36px; 布尔值用圆角徽记呈现; 日期字段在表格中以「YYYY年M月D日」呈现 (如 2026年1月5日), 不许显示 ISO 原始串, 编辑回填日期输入框时须转回 YYYY-MM-DD; 单元格与标题一律 overflow-wrap: anywhere, 长内容换行不撑破布局。`;
 
 /** 仅剥离外层 Markdown 代码围栏 (BE-P2-05), 不破坏正文内部出现的反引号。 */
 function stripOuterFences(text: string): string {

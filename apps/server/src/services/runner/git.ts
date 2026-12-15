@@ -6,8 +6,18 @@ import { execFile } from "node:child_process";
 import { readdir, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
+import type { VersionFileDTO } from "@atoms/shared";
 
 const isOsMetadataFile = (name: string): boolean => name.startsWith("._") || name === ".DS_Store";
+const VERSION_FILE_MAX_BYTES = 256 * 1024;
+const VERSION_FILE_MAX_COUNT = 32;
+const PRIORITY_FILES = ["app.json", "db/schema.sql", "web/api.d.ts", "web/index.html", "server.mjs"];
+const BINARY_EXTS = new Set([
+  ".png", ".jpg", ".jpeg", ".gif", ".ico", ".webp", ".avif", ".bmp",
+  ".pdf", ".zip", ".gz", ".tar", ".tgz", ".7z", ".rar",
+  ".woff", ".woff2", ".ttf", ".eot", ".otf",
+  ".mp3", ".mp4", ".mov", ".wav", ".bin", ".exe", ".dmg", ".so", ".dylib",
+]);
 
 const execFileP = promisify(execFile);
 
@@ -165,4 +175,70 @@ export async function gitCommitAll(workdir: string, message: string): Promise<st
   }
   const head = await gitRaw(["-C", workdir, "rev-parse", "HEAD"]);
   return head.stdout.trim();
+}
+
+function isSkippableVersionPath(relPath: string): boolean {
+  const segments = relPath.split("/");
+  if (segments.some((s) => isOsMetadataFile(s))) return true;
+  const ext = path.extname(relPath).toLowerCase();
+  return BINARY_EXTS.has(ext);
+}
+
+function versionFileSortKey(displayPath: string): [number, string] {
+  const idx = PRIORITY_FILES.indexOf(displayPath);
+  return [idx >= 0 ? idx : PRIORITY_FILES.length, displayPath];
+}
+
+function compareDisplayPaths(a: string, b: string): number {
+  const [pa, sa] = versionFileSortKey(a);
+  const [pb, sb] = versionFileSortKey(b);
+  return pa !== pb ? pa - pb : sa.localeCompare(sb);
+}
+
+async function listVersionTreeEntries(
+  workdir: string,
+  commitSha: string,
+): Promise<{ gitPath: string; displayPath: string }[]> {
+  const appTree = await gitRaw(["-C", workdir, "ls-tree", "-r", "--name-only", commitSha, "--", "app"]);
+  const appPaths = appTree.stdout.split("\n").map((s) => s.trim()).filter(Boolean);
+  if (appPaths.length > 0) {
+    return appPaths
+      .filter((p) => !isSkippableVersionPath(p))
+      .map((p) => ({ gitPath: p, displayPath: p.startsWith("app/") ? p.slice(4) : p }))
+      .sort((a, b) => compareDisplayPaths(a.displayPath, b.displayPath));
+  }
+  const allTree = await gitRaw(["-C", workdir, "ls-tree", "-r", "--name-only", commitSha]);
+  return allTree.stdout
+    .split("\n")
+    .map((s) => s.trim())
+    .filter((p) => p !== "" && !isSkippableVersionPath(p))
+    .map((p) => ({ gitPath: p, displayPath: p }))
+    .sort((a, b) => compareDisplayPaths(a.displayPath, b.displayPath));
+}
+
+/** 只读列举指定版本提交中的源码文本文件 (最多 32 个, 单文件 <= 256KB, 核心文件优先排序)。 */
+export async function gitListVersionFiles(workdir: string, commitSha: string): Promise<VersionFileDTO[]> {
+  if (!/^[0-9a-f]{4,64}$/i.test(commitSha)) return [];
+  const entries = await listVersionTreeEntries(workdir, commitSha);
+  const out: VersionFileDTO[] = [];
+  for (const entry of entries) {
+    if (out.length >= VERSION_FILE_MAX_COUNT) break;
+    try {
+      const shown = await execFileP(
+        "git",
+        ["-C", workdir, "show", `${commitSha}:${entry.gitPath}`],
+        { timeout: GIT_OPTS.timeout, maxBuffer: VERSION_FILE_MAX_BYTES * 2, encoding: "buffer" },
+      );
+      if (shown.stdout.byteLength > VERSION_FILE_MAX_BYTES) continue;
+      if (shown.stdout.includes(0)) continue;
+      out.push({
+        path: entry.displayPath,
+        content: shown.stdout.toString("utf8"),
+        sizeBytes: shown.stdout.byteLength,
+      });
+    } catch {
+      // 超限或非文本单文件跳过, 不影响同提交内其余源码预览
+    }
+  }
+  return out;
 }

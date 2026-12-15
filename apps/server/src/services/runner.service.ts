@@ -17,6 +17,7 @@ import {
   RUN_TERMINAL_STATUSES,
   type Spec,
   type VersionDTO,
+  type VersionFilesResponseDTO,
 } from "@atoms/shared";
 import { costCnyFor, type Settings } from "../config/settings.js";
 import type { EventBusPort } from "../events/bus.js";
@@ -31,10 +32,15 @@ import { producePrd } from "./runner/prd.stage.js";
 import { specStage } from "./runner/spec.stage.js";
 import { approvalGate } from "./runner/gates.js";
 import { buildStage } from "./runner/build.stage.js";
-import { gitArchiveZip, gitBranch, gitCheckoutPaths, commitWithRetry, gitCommitAll } from "./runner/git.js";
+import {
+  gitArchiveZip, gitBranch, gitCheckoutPaths, commitWithRetry, gitCommitAll, gitListVersionFiles,
+} from "./runner/git.js";
 
 export type { RunnerDeps };
-export { gitBranch, gitCheckoutPaths, commitWithRetry, gitCommitAll, parseLeadMention, stripLeadMention };
+export {
+  gitBranch, gitCheckoutPaths, commitWithRetry, gitCommitAll, gitListVersionFiles,
+  parseLeadMention, stripLeadMention,
+};
 
 /** Mike 澄清回合 (N01): 路由后、PRD 前; 确定性规则给出 0-1 个问题 (真实供应商后扩 0-3)。
  * BE-P2-01: 先剥离前导 @mention 再计长度, 避免 "@Emma 记账" 被误判为足够长。 */
@@ -750,9 +756,19 @@ export class RunnerService {
     return { filename: `${name}.zip`, archive };
   }
 
-  async rollback(projectId: string, targetNo: number): Promise<VersionDTO> {
-    // 审查 F1-11: 回滚全程持项目锁 — 与并发回滚互斥, 与 createRun 互斥
-    // (createRun 遇锁拒绝), 防两条回滚的 checkout/版本序列交错。
+  /** 只读列举指定版本的生成应用源码与 Schema 清单。 */
+  async listVersionFiles(projectId: string, versionNo: number): Promise<VersionFilesResponseDTO> {
+    const version = await this.deps.appData.getVersion(projectId, versionNo);
+    if (!version) throw new AppError("NOT_FOUND", "这一版不存在");
+    const workdir = this.deps.sandbox.workdirFor(projectId);
+    const files = await gitListVersionFiles(workdir, version.commitSha);
+    return { versionNo: version.no, commitSha: version.commitSha, files };
+  }
+
+  private async validateRollbackTarget(
+    projectId: string,
+    targetNo: number,
+  ): Promise<{ target: VersionDTO; latest: VersionDTO | null }> {
     if (this.projectBusy.has(projectId)) {
       throw new AppError("RUN_ACTIVE", "项目正在回滚, 请稍后再试");
     }
@@ -764,6 +780,47 @@ export class RunnerService {
     if (latest && latest.no === targetNo) {
       throw new AppError("CONFLICT_VERSION", "目标版本已是当前版本");
     }
+    return { target, latest };
+  }
+
+  private async restoreVersionAppSettings(
+    projectId: string,
+    runId: string | null,
+  ): Promise<Record<string, unknown> | null> {
+    if (!runId) return null;
+    const artifacts = await this.deps.runs.listArtifacts(runId);
+    // BE-P1-04: 取该 run 最末一份 spec (含破坏性驳回后的剔除版)
+    const specArt = artifacts.filter((a) => a.kind === "spec").at(-1);
+    const parsed = specArt ? specSchema.safeParse(specArt.content) : null;
+    if (!parsed?.success) return null;
+    const settings = (await this.deps.appData.getProjectSettings(projectId)) ?? {};
+    await this.deps.appData.updateProjectSettings(projectId, {
+      ...settings,
+      app: { appName: parsed.data.core.appName, entity: parsed.data.core.entity },
+    });
+    return settings;
+  }
+
+  private async compensateRollbackFailure(
+    projectId: string,
+    latest: VersionDTO,
+    prevSettings: Record<string, unknown> | null,
+  ): Promise<void> {
+    try {
+      const workdir = this.deps.sandbox.workdirFor(projectId);
+      await gitCheckoutPaths(workdir, latest.commitSha, ["app"]);
+      if (prevSettings !== null) {
+        await this.deps.appData.updateProjectSettings(projectId, prevSettings);
+      }
+      await this.deps.sandbox.restart(projectId, sandboxStartOpts(this.settings, projectId));
+    } catch (e2) {
+      logError("runner", `rollback compensation ${projectId} failed`, e2);
+    }
+  }
+
+  async rollback(projectId: string, targetNo: number): Promise<VersionDTO> {
+    // 审查 F1-11: 回滚全程持项目锁 — 与并发回滚互斥, 与 createRun 互斥
+    const { target, latest } = await this.validateRollbackTarget(projectId, targetNo);
     this.projectBusy.add(projectId);
     let checkedOut = false;
     let prevSettings: Record<string, unknown> | null = null;
@@ -771,20 +828,7 @@ export class RunnerService {
       const workdir = this.deps.sandbox.workdirFor(projectId);
       await gitCheckoutPaths(workdir, target.commitSha, ["app"]);
       checkedOut = true;
-      if (target.runId) {
-        const artifacts = await this.deps.runs.listArtifacts(target.runId);
-        // BE-P1-04: 取该 run 最末一份 spec (含破坏性驳回后的剔除版)
-        const specArt = artifacts.filter((a) => a.kind === "spec").at(-1);
-        const parsed = specArt ? specSchema.safeParse(specArt.content) : null;
-        if (parsed?.success) {
-          const settings = (await this.deps.appData.getProjectSettings(projectId)) ?? {};
-          prevSettings = settings;
-          await this.deps.appData.updateProjectSettings(projectId, {
-            ...settings,
-            app: { appName: parsed.data.core.appName, entity: parsed.data.core.entity },
-          });
-        }
-      }
+      prevSettings = await this.restoreVersionAppSettings(projectId, target.runId);
       await this.deps.sandbox.restart(projectId, sandboxStartOpts(this.settings, projectId));
       const msg = await this.deps.runs.appendMessage({
         projectId, runId: null, role: "system", agent: null,
@@ -810,18 +854,8 @@ export class RunnerService {
       const created = await this.deps.appData.getVersion(projectId, no);
       return created!;
     } catch (e) {
-      // 审查 F1-11 / BE-P2-06: checkout 与 settings 已生效而后续失败时一并补偿恢复
       if (checkedOut && latest) {
-        try {
-          const workdir = this.deps.sandbox.workdirFor(projectId);
-          await gitCheckoutPaths(workdir, latest.commitSha, ["app"]);
-          if (prevSettings !== null) {
-            await this.deps.appData.updateProjectSettings(projectId, prevSettings);
-          }
-          await this.deps.sandbox.restart(projectId, sandboxStartOpts(this.settings, projectId));
-        } catch (e2) {
-          logError("runner", `rollback compensation ${projectId} failed`, e2);
-        }
+        await this.compensateRollbackFailure(projectId, latest, prevSettings);
       }
       throw e;
     } finally {
