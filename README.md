@@ -7,6 +7,7 @@
 设计真源：v4 定案稿与原型对齐附录（位于目标工作区 `goals/atoms-demo/files/`）。
 实现按 P0–P3 分批落地，当前状态与全部实测证据见 `docs/STATUS.md`；
 亮点与难点见 `docs/HIGHLIGHTS.md`；笔试提交对照说明见 `docs/SUBMISSION.md`。
+介绍视频见 `docs/submission-video/atoms-demo-intro.mp4`（2 分 58 秒；旁白稿全文与关键数字出处见同目录 `README.md`）。
 
 ## 架构
 
