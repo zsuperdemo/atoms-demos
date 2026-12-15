@@ -40,28 +40,13 @@ const CASES: CaseDef[] = [
     payload: { name: "E2E螺丝", quantity: 100 }, autoApprove: true },
 ];
 
-async function runCase(s: Session, def: CaseDef, pg: Client): Promise<void> {
-  console.log(`\n[case] ${def.name}`);
-  const proj = await api<{ data: { project: { id: string } } }>(
-    s, "POST", "/api/projects", { clientId: crypto.randomUUID(), name: `E2E-${def.name}` },
-  );
-  check("建项目 201", proj.status === 201, String(proj.status));
-  const pid = proj.json.data.project.id;
-
-  const runRes = await api<{ data: { run: { id: string } } }>(
-    s, "POST", `/api/projects/${pid}/runs`,
-    { clientId: crypto.randomUUID(), requirement: def.requirement, autoApprove: def.autoApprove ?? false },
-  );
-  check("建 run 201", runRes.status === 201, String(runRes.status));
-  const runId = runRes.json.data.run.id;
-
+async function approveRunFlow(s: Session, pid: string, runId: string, def: CaseDef): Promise<void> {
   if (def.clarify) {
     const st = await waitRunStatus(s, pid, runId, ["answering"], 30000);
     check("进入澄清回合 answering", st === "answering", st);
     const ans = await api(s, "POST", `/api/projects/${pid}/runs/${runId}/answer`, { skip: true });
     check("跳过澄清 200", ans.status === 200, String(ans.status));
   }
-
   if (!def.autoApprove) {
     let st = await waitRunStatus(s, pid, runId, ["awaiting_prd"], 30000);
     check("到达 PRD 审批点", st === "awaiting_prd", st);
@@ -81,17 +66,14 @@ async function runCase(s: Session, def: CaseDef, pg: Client): Promise<void> {
     const d2 = await api(s, "POST", `/api/projects/${pid}/runs/${runId}/approvals/${specAppr!.id}`, { decision: "approve" });
     check("批准 Spec 200", d2.status === 200, String(d2.status));
   }
+}
 
-  const finalStatus = await waitRunStatus(s, pid, runId, ["succeeded"], 120000);
-  check("run succeeded", finalStatus === "succeeded", finalStatus);
-
+async function verifyPreviewSecurityAndRoute(s: Session, pid: string): Promise<string> {
   const detail = await api<{ data: { preview: { url: string | null }; latestVersion: { branch: string | null; testResult: unknown; previewUrl: string | null; summary: string } | null } }>(
     s, "GET", `/api/projects/${pid}/detail`,
   );
   const previewUrl = detail.json.data.preview.url;
   check("预览 URL 存在", !!previewUrl);
-  // 对外地址是平台反代路径 (同源、带访问键), 不是沙箱的本机回环地址 —
-  // 后者离开本机不可达, 部署后预览与发布链接即全部失效。
   check("预览地址是平台反代路径 /p/<项目id>-<访问键>/",
     new RegExp(`^/p/${pid}-[0-9a-f]{16}/$`).test(previewUrl ?? ""), String(previewUrl));
   check("详情不向浏览器暴露沙箱回环地址与端口",
@@ -101,18 +83,13 @@ async function runCase(s: Session, def: CaseDef, pg: Client): Promise<void> {
   check("版本卡四要素 (分支/测试结果/预览链接/描述)",
     !!ver && !!ver.branch && !!ver.testResult && !!ver.previewUrl && ver.summary.length > 0,
     JSON.stringify(ver));
-
   check("版本卡预览链接即当前预览地址", ver?.previewUrl === previewUrl, String(ver?.previewUrl));
   const base = `${BASE}${previewUrl!.replace(/\/$/, "")}`;
   const home = await fetch(`${base}/`);
   const homeHtml = await home.text();
   check("预览首页 200 且含应用标题", home.status === 200 && homeHtml.includes("<h1>"), String(home.status));
-  // 生成页用根绝对地址取数 (fetch("/api/items")); 挂到 /p/<键>/ 下须由
-  // 注入的桥接脚本改写到本项目前缀, 否则会打到平台自己的 /api。
   check("预览页已注入本项目前缀的地址桥接",
     homeHtml.includes(`var B="${previewUrl!.replace(/\/$/, "")}"`));
-  // 生成应用是不可信内容且与平台同源: 响应级 CSP sandbox 把它关进
-  // 不透明源, 读不到平台 cookie、也调不动平台 API (含新标签页直接打开)。
   const csp = home.headers.get("content-security-policy") ?? "";
   check("预览响应带 CSP sandbox 且不放行同源",
     csp.startsWith("sandbox ") && !csp.includes("allow-same-origin"), csp);
@@ -121,7 +98,10 @@ async function runCase(s: Session, def: CaseDef, pg: Client): Promise<void> {
     `${noSlash.status} ${noSlash.headers.get("location")}`);
   const wrongKey = await fetch(`${BASE}/p/${pid}-0000000000000000/`);
   check("访问键不对 404 (只知道项目 id 打不开应用)", wrongKey.status === 404, String(wrongKey.status));
+  return base;
+}
 
+async function verifyPreviewDataAndPg(s: Session, pid: string, base: string, def: CaseDef, pg: Client): Promise<void> {
   const post = await fetch(`${base}/api/items`, {
     method: "POST", headers: { "content-type": "application/json" },
     body: JSON.stringify(def.payload),
@@ -130,19 +110,13 @@ async function runCase(s: Session, def: CaseDef, pg: Client): Promise<void> {
   const list1 = (await (await fetch(`${base}/api/items`)).json() as { data: { items: Record<string, unknown>[] } }).data;
   check("预览内读回数据", list1.items.some((r) => r[def.markerField] === def.payload[def.markerField]));
   if (typeof def.payload["spent_on"] === "string") {
-    // 服务进程钉在东八区 (见 bootSuite env): 日期若被当成时刻, 这里读回的是前一天
     const row = list1.items.find((r) => r[def.markerField] === def.payload[def.markerField]);
     check("日期字段原样读回 (日历日期不随服务器时区漂移)", row?.["spent_on"] === def.payload["spent_on"], JSON.stringify(row?.["spent_on"]));
   }
-
-  // 持久化双验: 平台 detail 刷新 (等价页面刷新) + 沙箱进程重启后数据仍在
   const restart = await api(s, "POST", `/api/projects/${pid}/sandbox/restart`);
   check("沙箱重启 200", restart.status === 200, String(restart.status));
   const list2 = (await (await fetch(`${base}/api/items`)).json() as { data: { items: Record<string, unknown>[] } }).data;
   check("沙箱重启后数据仍在", list2.items.some((r) => r[def.markerField] === def.payload[def.markerField]));
-
-  // PG 直查 (第二证据面): app schema 内行存在
-  // 表名由 Spec 决定: 从 information_schema 取该 schema 下唯一的业务表再计数
   const tbl = await pg.query(
     `select table_name from information_schema.tables where table_schema = $1 and table_type = 'BASE TABLE'`,
     [`app_${pid}`],
@@ -153,10 +127,27 @@ async function runCase(s: Session, def: CaseDef, pg: Client): Promise<void> {
   check("PG 直查数据行存在", (rows2.rows[0] as { n: number }).n >= 1, JSON.stringify(rows2.rows[0]));
 }
 
-async function extraTests(s: Session): Promise<void> {
-  console.log("\n[extra] SSE 续传 / 超时释放 / stop / reject / 文件上传");
+async function runCase(s: Session, def: CaseDef, pg: Client): Promise<void> {
+  console.log(`\n[case] ${def.name}`);
+  const proj = await api<{ data: { project: { id: string } } }>(
+    s, "POST", "/api/projects", { clientId: crypto.randomUUID(), name: `E2E-${def.name}` },
+  );
+  check("建项目 201", proj.status === 201, String(proj.status));
+  const pid = proj.json.data.project.id;
+  const runRes = await api<{ data: { run: { id: string } } }>(
+    s, "POST", `/api/projects/${pid}/runs`,
+    { clientId: crypto.randomUUID(), requirement: def.requirement, autoApprove: def.autoApprove ?? false },
+  );
+  check("建 run 201", runRes.status === 201, String(runRes.status));
+  const runId = runRes.json.data.run.id;
+  await approveRunFlow(s, pid, runId, def);
+  const finalStatus = await waitRunStatus(s, pid, runId, ["succeeded"], 120000);
+  check("run succeeded", finalStatus === "succeeded", finalStatus);
+  const base = await verifyPreviewSecurityAndRoute(s, pid);
+  await verifyPreviewDataAndPg(s, pid, base, def, pg);
+}
 
-  // --- SSE 续传契约 (D6) ---
+async function testSseResumeAndStop(s: Session): Promise<void> {
   const proj = await api<{ data: { project: { id: string } } }>(
     s, "POST", "/api/projects", { clientId: crypto.randomUUID(), name: "E2E-SSE" },
   );
@@ -176,7 +167,6 @@ async function extraTests(s: Session): Promise<void> {
     s, "GET", `/api/projects/${pid}/runs/${runId}`,
   );
   const prdAppr = detail1.json.data.approvals.find((a) => a.kind === "prd" && a.decision === null)!;
-  // 续传协定: HTTP 用 Last-Event-Id 头; 本实现以 ?after= 查询参数承载同一语义
   const secondPromise = readSse(s, pid, lastSeq, (envs) => envs.some((e) => e.type === "approval.required"), 30000);
   await sleep(800);
   await api(s, "POST", `/api/projects/${pid}/runs/${runId}/approvals/${prdAppr.id}`, { decision: "approve" });
@@ -186,7 +176,6 @@ async function extraTests(s: Session): Promise<void> {
   check("SSE 续传无重复 seq", second.every((e) => e.seq > lastSeq),
     JSON.stringify(second.map((e) => e.seq)));
 
-  // --- stop (N06): 当前 run 处于 awaiting_spec, 停止 → cancelled, 名额释放可再建 ---
   const stopRes = await api(s, "POST", `/api/projects/${pid}/runs/${runId}/stop`);
   check("stop 200", stopRes.status === 200, String(stopRes.status));
   const afterStop = await api<{ data: { run: { status: string } } }>(s, "GET", `/api/projects/${pid}/runs/${runId}`);
@@ -196,8 +185,9 @@ async function extraTests(s: Session): Promise<void> {
   check("cancelled 后同项目可再建 run", again.status === 201, String(again.status));
   const againId = (again.json as { data: { run: { id: string } } }).data.run.id;
   await waitRunStatus(s, pid, againId, ["succeeded"], 120000);
+}
 
-  // --- 审批超时释放名额 (G1): APPROVAL_TIMEOUT_MS=3000 ---
+async function testApprovalTimeoutRelease(s: Session): Promise<void> {
   const proj2 = await api<{ data: { project: { id: string } } }>(
     s, "POST", "/api/projects", { clientId: crypto.randomUUID(), name: "E2E-Timeout" },
   );
@@ -208,7 +198,7 @@ async function extraTests(s: Session): Promise<void> {
   );
   const r1Id = r1.json.data.run.id;
   await waitRunStatus(s, pid2, r1Id, ["awaiting_prd"], 30000);
-  await sleep(6000); // 等待超时扫描 (deadline 3s + sweep 200ms + 余量)
+  await sleep(6000);
   const r1After = await api<{ data: { run: { slotReleased: boolean; status: string } } }>(
     s, "GET", `/api/projects/${pid2}/runs/${r1Id}`,
   );
@@ -220,12 +210,11 @@ async function extraTests(s: Session): Promise<void> {
   check("名额释放后可建新 run", r2.status === 201, String(r2.status));
   const r2Id = (r2.json as { data: { run: { id: string } } }).data.run.id;
   await waitRunStatus(s, pid2, r2Id, ["succeeded"], 120000);
-  // 旧 run 迟到批准应因名额被占 (新 run 已 succeeded 释放? succeeded 后名额由 current 判定) —
-  // 此处只验旧 run 可被 stop 收口, 不断言 SLOT_LOST 分支 (取决于时序)
   const stopOld = await api(s, "POST", `/api/projects/${pid2}/runs/${r1Id}/stop`);
   check("超时旧 run 可 stop 收口", stopOld.status === 200, String(stopOld.status));
+}
 
-  // --- reject 路径 ---
+async function testRejectAndFileUpload(s: Session): Promise<void> {
   const proj3 = await api<{ data: { project: { id: string } } }>(
     s, "POST", "/api/projects", { clientId: crypto.randomUUID(), name: "E2E-Reject" },
   );
@@ -244,7 +233,6 @@ async function extraTests(s: Session): Promise<void> {
   const r3After = await api<{ data: { run: { status: string } } }>(s, "GET", `/api/projects/${pid3}/runs/${r3Id}`);
   check("reject 后 run cancelled", r3After.json.data.run.status === "cancelled", r3After.json.data.run.status);
 
-  // --- 文件上传 (N07) ---
   const form = new FormData();
   form.append("file", new File(["a,b\n1,2"], "data.csv", { type: "text/csv" }));
   const up = await fetch(`${BASE}/api/projects/${pid3}/files`, {
@@ -259,6 +247,13 @@ async function extraTests(s: Session): Promise<void> {
   check("上传 exe 被拒 422", upBad.status === 422, String(upBad.status));
   const list = await api<{ data: { items: { name: string }[] } }>(s, "GET", `/api/projects/${pid3}/files`);
   check("文件列表含 csv", list.json.data.items.some((f) => f.name === "data.csv"));
+}
+
+async function extraTests(s: Session): Promise<void> {
+  console.log("\n[extra] SSE 续传 / 超时释放 / stop / reject / 文件上传");
+  await testSseResumeAndStop(s);
+  await testApprovalTimeoutRelease(s);
+  await testRejectAndFileUpload(s);
 }
 
 async function main(): Promise<void> {

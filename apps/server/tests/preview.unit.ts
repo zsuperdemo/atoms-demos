@@ -186,6 +186,93 @@ function fakeService(resolveTo: () => UpstreamState, wakeTo: () => UpstreamState
   return { svc, wakes, resolves };
 }
 
+async function checkRouteHappyPaths(
+  app: Hono,
+  up: Awaited<ReturnType<typeof startUpstream>>,
+  resolves: string[],
+  wakes: string[],
+): Promise<void> {
+  const home = await app.request(`${BASE}/`, { headers: { cookie: "sid=platform-session" } });
+  const html = await home.text();
+  check("首页经反代 200", home.status === 200, String(home.status));
+  check("首页注入了本项目前缀的桥接脚本", html.includes(`var B="${BASE}"`) && html.includes("<title>应用</title>"));
+  check("响应带 CSP sandbox 且不含 allow-same-origin",
+    (home.headers.get("content-security-policy") ?? "").startsWith("sandbox ")
+    && !(home.headers.get("content-security-policy") ?? "").includes("allow-same-origin"));
+  check("响应带跨源许可与 nosniff / no-store",
+    home.headers.get("access-control-allow-origin") === "*"
+    && home.headers.get("x-content-type-options") === "nosniff"
+    && home.headers.get("cache-control") === "no-store");
+  check("上游 set-cookie 不回传浏览器", home.headers.get("set-cookie") === null);
+  check("平台会话 cookie 不转发给沙箱", up.seen.at(-1)?.headers.cookie === undefined);
+  check("解析到的是 slug 对应的项目 id", resolves.at(-1) === PID);
+
+  const post = await app.request(`${BASE}/api/items?from=ui`, {
+    method: "POST", headers: { "content-type": "application/json", cookie: "sid=x", authorization: "Bearer t" },
+    body: JSON.stringify({ title: "买菜" }),
+  });
+  const postBody = (await post.json()) as { data: { echo: string; q: string } };
+  const lastSeen = up.seen.at(-1);
+  check("POST 状态码透传 201", post.status === 201, String(post.status));
+  check("请求体与查询串原样到达上游", postBody.data.echo === JSON.stringify({ title: "买菜" }) && postBody.data.q === "/api/items?from=ui");
+  check("只转发 content-type/accept, 凭据类请求头不下传",
+    lastSeen?.headers["content-type"] === "application/json"
+    && lastSeen?.headers.cookie === undefined && lastSeen?.headers.authorization === undefined);
+  check("JSON 响应不被注入脚本", !JSON.stringify(postBody).includes("<script>"));
+
+  const del = await app.request(`${BASE}/api/items/3`, { method: "DELETE" });
+  check("204 空响应透传", del.status === 204 && (await del.text()) === "");
+
+  const pre = await app.request(`${BASE}/api/items`, {
+    method: "OPTIONS", headers: { "access-control-request-headers": "content-type,x-custom" },
+  });
+  const seenBefore = up.seen.length;
+  check("预检由反代自答 204 且不打到上游", pre.status === 204 && up.seen.length === seenBefore);
+  check("预检回显请求头并许可写方法",
+    pre.headers.get("access-control-allow-headers") === "content-type,x-custom"
+    && (pre.headers.get("access-control-allow-methods") ?? "").includes("DELETE"));
+
+  const redirect = await app.request(BASE);
+  check("无尾斜杠 308 到带尾斜杠", redirect.status === 308 && redirect.headers.get("location") === `${BASE}/`);
+  check("健康路径下没有发生唤醒", wakes.length === 0);
+}
+
+async function checkRouteGuardsAndFallback(
+  app: Hono,
+  mount: (svc: PreviewService) => Hono,
+  up: Awaited<ReturnType<typeof startUpstream>>,
+  resolves: string[],
+  ready: UpstreamState,
+): Promise<void> {
+  const bad = await app.request(`/p/${PID}-0000000000000000/`);
+  const seenAfterBad = up.seen.length;
+  check("访问键不对 404 且不解析上游", bad.status === 404 && resolves.at(-1) === PID && up.seen.length === seenAfterBad);
+  const resolvesBeforeBare = resolves.length;
+  const bare = await app.request(`/p/${PID}/`);
+  check("只有项目 id 的地址 404, 不进账本查询", bare.status === 404 && resolves.length === resolvesBeforeBare);
+
+  const big = await app.request(`${BASE}/api/items`, {
+    method: "POST", headers: { "content-type": "application/json" }, body: "x".repeat(1024 * 1024 + 1),
+  });
+  check("超限请求体 413", big.status === 413, String(big.status));
+
+  const dead = await closedPort();
+  const stale = fakeService(() => ({ kind: "ready", port: dead }), () => ready);
+  const healed = await mount(stale.svc).request(`${BASE}/api/items`);
+  check("账本陈旧时唤醒后重发成功", healed.status === 200 && stale.wakes.length === 1, `${healed.status} wakes=${stale.wakes.length}`);
+
+  const stillDead = fakeService(() => ({ kind: "ready", port: dead }), () => ({ kind: "ready", port: dead }));
+  const failed = await mount(stillDead.svc).request(`${BASE}/`);
+  check("唤醒后仍连不上 503 (只唤醒一次, 不循环)", failed.status === 503 && stillDead.wakes.length === 1);
+
+  const absent = fakeService(() => ({ kind: "absent" }), () => ({ kind: "absent" }));
+  check("没有可运行版本 404", (await mount(absent.svc).request(`${BASE}/`)).status === 404);
+  const building = fakeService(() => ({ kind: "unavailable", reason: "building" }), () => ready);
+  const b = await mount(building.svc).request(`${BASE}/`);
+  check("构建进行中 503 且提示页同样带隔离头",
+    b.status === 503 && (b.headers.get("content-security-policy") ?? "").startsWith("sandbox "));
+}
+
 async function routeChecks(): Promise<void> {
   const up = await startUpstream();
   const mount = (svc: PreviewService) => new Hono().route("/p", previewRoutes(svc, KEY));
@@ -193,79 +280,8 @@ async function routeChecks(): Promise<void> {
     const ready: UpstreamState = { kind: "ready", port: up.port };
     const { svc, wakes, resolves } = fakeService(() => ready, () => ready);
     const app = mount(svc);
-
-    const home = await app.request(`${BASE}/`, { headers: { cookie: "sid=platform-session" } });
-    const html = await home.text();
-    check("首页经反代 200", home.status === 200, String(home.status));
-    check("首页注入了本项目前缀的桥接脚本", html.includes(`var B="${BASE}"`) && html.includes("<title>应用</title>"));
-    check("响应带 CSP sandbox 且不含 allow-same-origin",
-      (home.headers.get("content-security-policy") ?? "").startsWith("sandbox ")
-      && !(home.headers.get("content-security-policy") ?? "").includes("allow-same-origin"));
-    check("响应带跨源许可与 nosniff / no-store",
-      home.headers.get("access-control-allow-origin") === "*"
-      && home.headers.get("x-content-type-options") === "nosniff"
-      && home.headers.get("cache-control") === "no-store");
-    check("上游 set-cookie 不回传浏览器", home.headers.get("set-cookie") === null);
-    check("平台会话 cookie 不转发给沙箱", up.seen.at(-1)?.headers.cookie === undefined);
-    check("解析到的是 slug 对应的项目 id", resolves.at(-1) === PID);
-
-    const post = await app.request(`${BASE}/api/items?from=ui`, {
-      method: "POST", headers: { "content-type": "application/json", cookie: "sid=x", authorization: "Bearer t" },
-      body: JSON.stringify({ title: "买菜" }),
-    });
-    const postBody = (await post.json()) as { data: { echo: string; q: string } };
-    const lastSeen = up.seen.at(-1);
-    check("POST 状态码透传 201", post.status === 201, String(post.status));
-    check("请求体与查询串原样到达上游", postBody.data.echo === JSON.stringify({ title: "买菜" }) && postBody.data.q === "/api/items?from=ui");
-    check("只转发 content-type/accept, 凭据类请求头不下传",
-      lastSeen?.headers["content-type"] === "application/json"
-      && lastSeen?.headers.cookie === undefined && lastSeen?.headers.authorization === undefined);
-    check("JSON 响应不被注入脚本", !JSON.stringify(postBody).includes("<script>"));
-
-    const del = await app.request(`${BASE}/api/items/3`, { method: "DELETE" });
-    check("204 空响应透传", del.status === 204 && (await del.text()) === "");
-
-    const pre = await app.request(`${BASE}/api/items`, {
-      method: "OPTIONS", headers: { "access-control-request-headers": "content-type,x-custom" },
-    });
-    const seenBefore = up.seen.length;
-    check("预检由反代自答 204 且不打到上游", pre.status === 204 && up.seen.length === seenBefore);
-    check("预检回显请求头并许可写方法",
-      pre.headers.get("access-control-allow-headers") === "content-type,x-custom"
-      && (pre.headers.get("access-control-allow-methods") ?? "").includes("DELETE"));
-
-    const redirect = await app.request(BASE);
-    check("无尾斜杠 308 到带尾斜杠", redirect.status === 308 && redirect.headers.get("location") === `${BASE}/`);
-
-    const bad = await app.request(`/p/${PID}-0000000000000000/`);
-    const seenAfterBad = up.seen.length;
-    check("访问键不对 404 且不解析上游", bad.status === 404 && resolves.at(-1) === PID && up.seen.length === seenAfterBad);
-    const resolvesBeforeBare = resolves.length;
-    const bare = await app.request(`/p/${PID}/`);
-    check("只有项目 id 的地址 404, 不进账本查询", bare.status === 404 && resolves.length === resolvesBeforeBare);
-
-    const big = await app.request(`${BASE}/api/items`, {
-      method: "POST", headers: { "content-type": "application/json" }, body: "x".repeat(1024 * 1024 + 1),
-    });
-    check("超限请求体 413", big.status === 413, String(big.status));
-    check("健康路径下没有发生唤醒", wakes.length === 0);
-
-    // 陈旧账本: 账本说在线但端口已无人监听 -> 唤醒一次后重发成功
-    const dead = await closedPort();
-    const stale = fakeService(() => ({ kind: "ready", port: dead }), () => ready);
-    const healed = await mount(stale.svc).request(`${BASE}/api/items`);
-    check("账本陈旧时唤醒后重发成功", healed.status === 200 && stale.wakes.length === 1, `${healed.status} wakes=${stale.wakes.length}`);
-
-    const stillDead = fakeService(() => ({ kind: "ready", port: dead }), () => ({ kind: "ready", port: dead }));
-    const failed = await mount(stillDead.svc).request(`${BASE}/`);
-    check("唤醒后仍连不上 503 (只唤醒一次, 不循环)", failed.status === 503 && stillDead.wakes.length === 1);
-
-    const absent = fakeService(() => ({ kind: "absent" }), () => ({ kind: "absent" }));
-    check("没有可运行版本 404", (await mount(absent.svc).request(`${BASE}/`)).status === 404);
-    const building = fakeService(() => ({ kind: "unavailable", reason: "building" }), () => ready);
-    const b = await mount(building.svc).request(`${BASE}/`);
-    check("构建进行中 503 且提示页同样带隔离头",
-      b.status === 503 && (b.headers.get("content-security-policy") ?? "").startsWith("sandbox "));
+    await checkRouteHappyPaths(app, up, resolves, wakes);
+    await checkRouteGuardsAndFallback(app, mount, up, resolves, ready);
   } finally {
     await new Promise<void>((r) => up.server.close(() => r()));
   }
@@ -274,55 +290,57 @@ async function routeChecks(): Promise<void> {
 await routeChecks();
 
 // ---------- 5. 上游生命周期 (PreviewService, 协作者为内存替身) ----------
-async function lifecycleChecks(): Promise<void> {
-  const settings = loadSettings({
-    DATABASE_URL: "postgres://x@127.0.0.1:1/x", MASTER_KEY: KEY.toString("base64"),
-    SANDBOX_IDLE_STOP_MS: "600000", PORT: "18999",
-  });
-  interface World {
-    row: { status: string; port: number | null } | null;
-    hasVersion: boolean;
-    activeStatus: string | null;
-    idle: string[];
-    restarts: { id: string; opts: { appToken: string; platformInternalUrl: string } }[];
-    touches: string[];
-    stops: string[];
-    restartFails: boolean;
-    stillIdleAtStop: boolean;
-    restartGate: Promise<void> | null;
-  }
-  const mk = (over: Partial<World> = {}, s = settings) => {
-    const w: World = {
-      row: null, hasVersion: true, activeStatus: null, idle: [], restarts: [], touches: [], stops: [],
-      restartFails: false, stillIdleAtStop: true, restartGate: null, ...over,
-    };
-    const deps = {
-      settings: s,
-      sandboxesRepo: {
-        get: async () => (w.row ? { ...w.row, url: null, pid: null, workdir: null } : null),
-        touch: async (id: string) => { w.touches.push(id); },
-        listIdle: async () => w.idle,
-        markAllStopped: async () => 3,
-      },
-      sandbox: {
-        restart: async (id: string, opts: { appToken: string; platformInternalUrl: string }) => {
-          w.restarts.push({ id, opts });
-          if (w.restartGate) await w.restartGate;
-          if (w.restartFails) throw new Error("spawn failed");
-          return { port: 19555, previewUrl: "http://127.0.0.1:19555/", workdir: "/x" };
-        },
-        stopIfIdle: async (id: string) => {
-          if (!w.stillIdleAtStop) return false;
-          w.stops.push(id);
-          return true;
-        },
-      },
-      appData: { latestVersion: async () => (w.hasVersion ? { no: 1 } : null) },
-      runs: { getActive: async () => (w.activeStatus ? { status: w.activeStatus } : null) },
-    } as unknown as PreviewDeps;
-    return { w, svc: new PreviewService(deps) };
-  };
+interface LifecycleWorld {
+  row: { status: string; port: number | null } | null;
+  hasVersion: boolean;
+  activeStatus: string | null;
+  idle: string[];
+  restarts: { id: string; opts: { appToken: string; platformInternalUrl: string } }[];
+  touches: string[];
+  stops: string[];
+  restartFails: boolean;
+  stillIdleAtStop: boolean;
+  restartGate: Promise<void> | null;
+}
 
+function makeLifecycleWorld(
+  defaultSettings: ReturnType<typeof loadSettings>,
+  over: Partial<LifecycleWorld> = {},
+  s = defaultSettings,
+) {
+  const w: LifecycleWorld = {
+    row: null, hasVersion: true, activeStatus: null, idle: [], restarts: [], touches: [], stops: [],
+    restartFails: false, stillIdleAtStop: true, restartGate: null, ...over,
+  };
+  const deps = {
+    settings: s,
+    sandboxesRepo: {
+      get: async () => (w.row ? { ...w.row, url: null, pid: null, workdir: null } : null),
+      touch: async (id: string) => { w.touches.push(id); },
+      listIdle: async () => w.idle,
+      markAllStopped: async () => 3,
+    },
+    sandbox: {
+      restart: async (id: string, opts: { appToken: string; platformInternalUrl: string }) => {
+        w.restarts.push({ id, opts });
+        if (w.restartGate) await w.restartGate;
+        if (w.restartFails) throw new Error("spawn failed");
+        return { port: 19555, previewUrl: "http://127.0.0.1:19555/", workdir: "/x" };
+      },
+      stopIfIdle: async (id: string) => {
+        if (!w.stillIdleAtStop) return false;
+        w.stops.push(id);
+        return true;
+      },
+    },
+    appData: { latestVersion: async () => (w.hasVersion ? { no: 1 } : null) },
+    runs: { getActive: async () => (w.activeStatus ? { status: w.activeStatus } : null) },
+  } as unknown as PreviewDeps;
+  return { w, svc: new PreviewService(deps) };
+}
+
+async function checkResolveAndSingleFlight(settings: ReturnType<typeof loadSettings>): Promise<void> {
+  const mk = (over: Partial<LifecycleWorld> = {}, s = settings) => makeLifecycleWorld(settings, over, s);
   {
     const { w, svc } = mk({ row: { status: "ready", port: 19123 } });
     const st = await svc.resolve(PID);
@@ -372,6 +390,15 @@ async function lifecycleChecks(): Promise<void> {
     await svc.wake(PID);
     check("上一轮结束后再唤醒是新的一次", w.restarts.length === 2);
   }
+}
+
+async function lifecycleChecks(): Promise<void> {
+  const settings = loadSettings({
+    DATABASE_URL: "postgres://x@127.0.0.1:1/x", MASTER_KEY: KEY.toString("base64"),
+    SANDBOX_IDLE_STOP_MS: "600000", PORT: "18999",
+  });
+  await checkResolveAndSingleFlight(settings);
+  const mk = (over: Partial<LifecycleWorld> = {}, s = settings) => makeLifecycleWorld(settings, over, s);
   {
     const { w, svc } = mk({ idle: ["aaaaaaaa", "bbbbbbbb"] });
     check("闲置回收: 逐个停掉闲置项目", (await svc.sweepIdle()) === 2 && w.stops.join() === "aaaaaaaa,bbbbbbbb");

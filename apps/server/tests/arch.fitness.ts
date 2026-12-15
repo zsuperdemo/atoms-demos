@@ -2,7 +2,7 @@
 // 不靠文档自觉。本套件是静态面: 扫 import 说明符与两个单点模式,
 // 任一违规即红。它替代此前的 grep 人工取证 (checklist 口径: grep 证据
 // 只许作首交付替代, 适应度测试须随后落地 — 本文件即该落地)。
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -151,6 +151,46 @@ const inDir = (files: string[], sub: string) => files.filter((f) => f.includes(`
     if (unionPat.test(src) || arrayPat.test(src)) hits.push(path.relative(repoRoot, f));
   }
   check("R11 角色名单只在 shared 定义 (server/web 无本地角色集合字面)", hits.length === 0, hits.join("; "));
+}
+
+// R12 传递分层策略与仓内卫生: 根目录 .codespecs.json 存在且 enforce_transitive=true,
+// 且 apps/ 与 packages/ 源码树内零 AppleDouble (._*) 残留文件。
+function findAppleDouble(dir: string): string[] {
+  const found: string[] = [];
+  for (const e of readdirSync(dir)) {
+    if (e === "node_modules" || e === ".git" || e === "dist") continue;
+    const full = path.join(dir, e);
+    if (e.startsWith("._")) {
+      found.push(path.relative(repoRoot, full));
+      continue;
+    }
+    if (statSync(full).isDirectory()) found.push(...findAppleDouble(full));
+  }
+  return found;
+}
+
+{
+  const policyPath = path.join(repoRoot, ".codespecs.json");
+  let policyOk = false;
+  let policyNote = "missing .codespecs.json";
+  if (existsSync(policyPath)) {
+    try {
+      const parsed = JSON.parse(readFileSync(policyPath, "utf8")) as { enforce_transitive?: unknown };
+      policyOk = parsed.enforce_transitive === true;
+      policyNote = policyOk ? "" : `enforce_transitive=${String(parsed.enforce_transitive)}`;
+    } catch (e) {
+      policyNote = `invalid JSON: ${e instanceof Error ? e.message : String(e)}`;
+    }
+  }
+  const appleDoubles = [
+    ...findAppleDouble(path.join(repoRoot, "apps")),
+    ...findAppleDouble(path.join(repoRoot, "packages")),
+  ];
+  check(
+    "R12 .codespecs.json 有效且 enforce_transitive=true, apps/packages 零 ._* 残留",
+    policyOk && appleDoubles.length === 0,
+    [policyNote, appleDoubles.length ? `._*=${appleDoubles.join(",")}` : ""].filter(Boolean).join("; "),
+  );
 }
 
 console.log(failures === 0 ? "\nARCH FITNESS ALL GREEN" : `\n${failures} FAILURES`);

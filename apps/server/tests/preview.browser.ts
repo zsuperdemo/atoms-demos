@@ -12,7 +12,7 @@
  */
 import { spawn, type ChildProcess } from "node:child_process";
 import { mkdir, rm } from "node:fs/promises";
-import { bootSuite, createCheck, makeClient, sleep, type SuiteHandle } from "./harness.js";
+import { bootSuite, createCheck, makeClient, sleep, type Session, type SuiteHandle } from "./harness.js";
 import { chromeBin, chromeHeadlessArgs, killByCommandLine, scratchPath, tmpLog } from "./pg-env.js";
 
 const PG_PORT = 55447;
@@ -106,96 +106,105 @@ const SUITE_CFG = {
   pgLogFile: tmpLog("pg-preview-browser.log"),
 };
 
+async function prepareBrowserProject(s: Session): Promise<string> {
+  const created = await api<{ data: { project: { id: string } } }>(s, "POST", "/api/projects", {
+    clientId: crypto.randomUUID(), name: "隔离实测",
+  });
+  const pid = created.json.data.project.id;
+  const run = await api<{ data: { run: { id: string } } }>(s, "POST", `/api/projects/${pid}/runs`, {
+    clientId: crypto.randomUUID(), requirement: "做一个待办清单应用, 可以添加、完成和删除待办事项", autoApprove: true,
+  });
+  const status = await waitRunStatus(s, pid, run.json.data.run.id, ["succeeded"], 120_000);
+  check("生成 run 成功", status === "succeeded", status);
+  const detail = await api<{ data: { preview: { url: string | null } } }>(s, "GET", `/api/projects/${pid}/detail`);
+  const previewPath = detail.json.data.preview.url ?? "";
+  check("拿到预览地址", previewPath.startsWith("/p/"), previewPath);
+  return previewPath;
+}
+
+async function launchBrowserTab(cdp: Cdp, s: Session): Promise<{ chrome: ChildProcess; tab: string }> {
+  await rm(PROFILE_DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  await mkdir(PROFILE_DIR, { recursive: true });
+  const bin = chromeBin();
+  const chrome = spawn(bin, [
+    ...chromeHeadlessArgs(bin), `--remote-debugging-port=${CDP_PORT}`, "--remote-debugging-address=127.0.0.1",
+    `--user-data-dir=${PROFILE_DIR}`, "--no-first-run", "--no-default-browser-check", "--no-sandbox",
+    "--disable-gpu", "--window-size=1280,900", "about:blank",
+  ], { stdio: "ignore" });
+  await cdp.connect();
+  const target = await cdp.send("Target.createTarget", { url: "about:blank" }) as { targetId: string };
+  const att = await cdp.send("Target.attachToTarget", { targetId: target.targetId, flatten: true }) as { sessionId: string };
+  const tab = att.sessionId;
+  await cdp.send("Page.enable", {}, tab);
+  await cdp.send("Runtime.enable", {}, tab);
+  await cdp.send("Network.enable", {}, tab);
+  const [cookieName, cookieValue] = s.cookie.split("=");
+  await cdp.send("Network.setCookie", {
+    name: cookieName, value: cookieValue, domain: "127.0.0.1", path: "/", httpOnly: true, sameSite: "Lax",
+  }, tab);
+  return { chrome, tab };
+}
+
+async function runBrowserIsolationChecks(
+  cdp: Cdp, tab: string, s: Session, previewPath: string, open: () => Promise<boolean>,
+): Promise<string> {
+  check("发布地址顶层直开: 应用页面渲染出表单", await open());
+  const origin = await cdp.ev<string>("window.origin", tab);
+  check("页面落在不透明源 (响应级 CSP sandbox 生效)", origin === "null", origin);
+  const cookieRead = await cdp.ev<string>(
+    "(() => { try { return 'value:' + document.cookie; } catch (e) { return 'threw:' + e.name; } })()", tab);
+  check("应用脚本读不到平台会话 cookie", cookieRead.startsWith("threw:") || cookieRead === "value:", cookieRead);
+
+  const marker = `实测-${Date.now()}`;
+  const post = await cdp.ev<{ status: number; url: string }>(
+    `fetch("/api/items", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ title: ${JSON.stringify(marker)}, done: false }) }).then((r) => ({ status: r.status, url: r.url }))`, tab);
+  check("页面内根绝对地址写入 201 (桥接改写 + 不透明源的跨源预检通过)", post.status === 201, JSON.stringify(post));
+  check("请求实际落在本项目前缀下", post.url.includes(`${previewPath}api/items`), post.url);
+  const listed = await cdp.ev<string>(`fetch("/api/items").then((r) => r.text())`, tab);
+  check("页面内读回刚写入的数据", listed.includes(marker));
+  const viaXhr = await cdp.ev<number>(
+    `new Promise((res) => { const x = new XMLHttpRequest(); x.open("GET", "/api/items"); x.onloadend = () => res(x.status); x.send(); })`, tab);
+  check("XHR 写法同样被桥接到本项目", viaXhr === 200, String(viaXhr));
+
+  const typed = await cdp.ev<boolean>(
+    `(() => { const i = document.querySelector('form input[type="text"], form input:not([type])'); if (!i) return false; Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(i, ${JSON.stringify(`${marker}-表单`)}); i.dispatchEvent(new Event("input", { bubbles: true })); i.form.requestSubmit(); return true; })()`, tab);
+  const appeared = typed && !!(await waitFor(
+    () => cdp.ev<boolean>(`document.body.innerText.includes(${JSON.stringify(`${marker}-表单`)})`, tab), 8000));
+  check("用页面表单提交后新条目出现在列表", appeared);
+
+  const tree = await cdp.send("Page.getFrameTree", {}, tab) as { frameTree: { frame: { id: string } } };
+  const world = await cdp.send("Page.createIsolatedWorld", { frameId: tree.frameTree.frame.id, worldName: "probe" }, tab) as { executionContextId: number };
+  const steal = await cdp.ev<string>(
+    `(async () => { try { const r = await fetch(${JSON.stringify(`${BASE}/api/projects`)}, { credentials: "include" }); return "status:" + r.status + ":" + (await r.text()).slice(0, 60); } catch (e) { return "blocked:" + e.name; } })()`,
+    tab, world.executionContextId);
+  check("绕开桥接读平台接口: 拿不到平台数据", steal.startsWith("blocked:") || /^status:40[13]/.test(steal), steal);
+  const forged = JSON.stringify({ clientId: "00000000-0000-4000-8000-000000000000", name: "被冒名创建" });
+  const forge = await cdp.ev<string>(
+    `(async () => { const out = []; try { const r = await fetch(${JSON.stringify(`${BASE}/api/projects`)}, { method: "POST", mode: "no-cors", credentials: "include", headers: { "content-type": "text/plain" }, body: ${JSON.stringify(forged)} }); out.push("fetch:" + r.type); } catch (e) { out.push("fetch-blocked:" + e.name); } out.push("beacon:" + navigator.sendBeacon(${JSON.stringify(`${BASE}/api/projects`)}, new Blob([${JSON.stringify(forged)}], { type: "text/plain" }))); return out.join(","); })()`,
+    tab, world.executionContextId);
+  await sleep(800);
+  const mine = await api<{ data: { items: { name: string }[] } }>(s, "GET", "/api/projects");
+  check("冒用会话的写请求不生效 (项目列表里没有被冒名创建的项目)",
+    mine.status === 200 && !mine.json.data.items.some((p) => p.name === "被冒名创建"), forge);
+  check("应用页面自身没有未捕获异常", cdp.exceptions.length === 0, cdp.exceptions.join(" | ").slice(0, 300));
+  return marker;
+}
+
 async function main(): Promise<void> {
   const suite: SuiteHandle = await bootSuite(SUITE_CFG);
   let chrome: ChildProcess | null = null;
   const cdp = new Cdp();
   try {
-    // ---- 造一个已生成的应用 (API 面, 与 e2e 同路径) ----
     const s = await guest();
-    const created = await api<{ data: { project: { id: string } } }>(s, "POST", "/api/projects", {
-      clientId: crypto.randomUUID(), name: "隔离实测",
-    });
-    const pid = created.json.data.project.id;
-    const run = await api<{ data: { run: { id: string } } }>(s, "POST", `/api/projects/${pid}/runs`, {
-      clientId: crypto.randomUUID(), requirement: "做一个待办清单应用, 可以添加、完成和删除待办事项", autoApprove: true,
-    });
-    const status = await waitRunStatus(s, pid, run.json.data.run.id, ["succeeded"], 120_000);
-    check("生成 run 成功", status === "succeeded", status);
-    const detail = await api<{ data: { preview: { url: string | null } } }>(s, "GET", `/api/projects/${pid}/detail`);
-    const previewPath = detail.json.data.preview.url ?? "";
-    check("拿到预览地址", previewPath.startsWith("/p/"), previewPath);
-
-    // ---- 浏览器: 带着平台会话 cookie (同一浏览器里既是平台用户又打开了应用) ----
-    await rm(PROFILE_DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
-    await mkdir(PROFILE_DIR, { recursive: true });
-    const bin = chromeBin();
-    chrome = spawn(bin, [
-      ...chromeHeadlessArgs(bin), `--remote-debugging-port=${CDP_PORT}`, "--remote-debugging-address=127.0.0.1",
-      `--user-data-dir=${PROFILE_DIR}`, "--no-first-run", "--no-default-browser-check", "--no-sandbox",
-      "--disable-gpu", "--window-size=1280,900", "about:blank",
-    ], { stdio: "ignore" });
-    await cdp.connect();
-    const target = await cdp.send("Target.createTarget", { url: "about:blank" }) as { targetId: string };
-    const att = await cdp.send("Target.attachToTarget", { targetId: target.targetId, flatten: true }) as { sessionId: string };
-    const tab = att.sessionId;
-    await cdp.send("Page.enable", {}, tab);
-    await cdp.send("Runtime.enable", {}, tab);
-    await cdp.send("Network.enable", {}, tab);
-    const [cookieName, cookieValue] = s.cookie.split("=");
-    await cdp.send("Network.setCookie", {
-      name: cookieName, value: cookieValue, domain: "127.0.0.1", path: "/", httpOnly: true, sameSite: "Lax",
-    }, tab);
-
+    const previewPath = await prepareBrowserProject(s);
+    const launched = await launchBrowserTab(cdp, s);
+    chrome = launched.chrome;
+    const tab = launched.tab;
     const open = async (): Promise<boolean> => {
       await cdp.send("Page.navigate", { url: `${BASE}${previewPath}` }, tab);
       return !!(await waitFor(() => cdp.ev<boolean>("!!document.querySelector('form')", tab)));
     };
-    check("发布地址顶层直开: 应用页面渲染出表单", await open());
-    const origin = await cdp.ev<string>("window.origin", tab);
-    check("页面落在不透明源 (响应级 CSP sandbox 生效)", origin === "null", origin);
-    const cookieRead = await cdp.ev<string>(
-      "(() => { try { return 'value:' + document.cookie; } catch (e) { return 'threw:' + e.name; } })()", tab);
-    check("应用脚本读不到平台会话 cookie", cookieRead.startsWith("threw:") || cookieRead === "value:", cookieRead);
-
-    // 页面自己的写法: 根绝对地址 — 须落到本项目数据面
-    const marker = `实测-${Date.now()}`;
-    const post = await cdp.ev<{ status: number; url: string }>(
-      `fetch("/api/items", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ title: ${JSON.stringify(marker)}, done: false }) }).then((r) => ({ status: r.status, url: r.url }))`, tab);
-    check("页面内根绝对地址写入 201 (桥接改写 + 不透明源的跨源预检通过)", post.status === 201, JSON.stringify(post));
-    check("请求实际落在本项目前缀下", post.url.includes(`${previewPath}api/items`), post.url);
-    const listed = await cdp.ev<string>(`fetch("/api/items").then((r) => r.text())`, tab);
-    check("页面内读回刚写入的数据", listed.includes(marker));
-    const viaXhr = await cdp.ev<number>(
-      `new Promise((res) => { const x = new XMLHttpRequest(); x.open("GET", "/api/items"); x.onloadend = () => res(x.status); x.send(); })`, tab);
-    check("XHR 写法同样被桥接到本项目", viaXhr === 200, String(viaXhr));
-
-    // 访客的用法: 填表单提交
-    const typed = await cdp.ev<boolean>(
-      `(() => { const i = document.querySelector('form input[type="text"], form input:not([type])'); if (!i) return false; Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(i, ${JSON.stringify(`${marker}-表单`)}); i.dispatchEvent(new Event("input", { bubbles: true })); i.form.requestSubmit(); return true; })()`, tab);
-    const appeared = typed && !!(await waitFor(
-      () => cdp.ev<boolean>(`document.body.innerText.includes(${JSON.stringify(`${marker}-表单`)})`, tab), 8000));
-    check("用页面表单提交后新条目出现在列表", appeared);
-
-    // 越权探测: 桥接只是便利不是边界 — 用未被改写的 fetch (隔离世界: 同文档
-    // 同源, 全局对象未被页面脚本动过) 直接打平台接口。
-    const tree = await cdp.send("Page.getFrameTree", {}, tab) as { frameTree: { frame: { id: string } } };
-    const world = await cdp.send("Page.createIsolatedWorld", { frameId: tree.frameTree.frame.id, worldName: "probe" }, tab) as { executionContextId: number };
-    const steal = await cdp.ev<string>(
-      `(async () => { try { const r = await fetch(${JSON.stringify(`${BASE}/api/projects`)}, { credentials: "include" }); return "status:" + r.status + ":" + (await r.text()).slice(0, 60); } catch (e) { return "blocked:" + e.name; } })()`,
-      tab, world.executionContextId);
-    check("绕开桥接读平台接口: 拿不到平台数据", steal.startsWith("blocked:") || /^status:40[13]/.test(steal), steal);
-    const forged = JSON.stringify({ clientId: "00000000-0000-4000-8000-000000000000", name: "被冒名创建" });
-    const forge = await cdp.ev<string>(
-      `(async () => { const out = []; try { const r = await fetch(${JSON.stringify(`${BASE}/api/projects`)}, { method: "POST", mode: "no-cors", credentials: "include", headers: { "content-type": "text/plain" }, body: ${JSON.stringify(forged)} }); out.push("fetch:" + r.type); } catch (e) { out.push("fetch-blocked:" + e.name); } out.push("beacon:" + navigator.sendBeacon(${JSON.stringify(`${BASE}/api/projects`)}, new Blob([${JSON.stringify(forged)}], { type: "text/plain" }))); return out.join(","); })()`,
-      tab, world.executionContextId);
-    await sleep(800);
-    const mine = await api<{ data: { items: { name: string }[] } }>(s, "GET", "/api/projects");
-    check("冒用会话的写请求不生效 (项目列表里没有被冒名创建的项目)",
-      mine.status === 200 && !mine.json.data.items.some((p) => p.name === "被冒名创建"), forge);
-    check("应用页面自身没有未捕获异常", cdp.exceptions.length === 0, cdp.exceptions.join(" | ").slice(0, 300));
-
-    // ---- 平台重启 (强杀后重起, 数据库不动): 沙箱随平台退出, 同一地址须就地恢复 ----
+    const marker = await runBrowserIsolationChecks(cdp, tab, s, previewPath, open);
     await suite.restartServer();
     const t0 = Date.now();
     check("平台重启后同一发布地址仍可打开 (沙箱就地唤醒)", await open(), `${Date.now() - t0}ms`);
