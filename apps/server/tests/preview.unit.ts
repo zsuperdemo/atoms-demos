@@ -14,6 +14,7 @@ import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { loadSettings } from "../src/config/settings.js";
+import { createApp, type AppDeps } from "../src/http/app.js";
 import { staticWeb } from "../src/http/static.js";
 import { PreviewService, type PreviewDeps, type UpstreamState } from "../src/services/preview.service.js";
 
@@ -501,6 +502,48 @@ async function staticChecks(): Promise<void> {
   }
 }
 await staticChecks();
+
+// ---------- 7. 多源 PUBLIC_ORIGIN 与 x-forwarded-proto 校验 ----------
+async function originChecks(): Promise<void> {
+  const mkApp = (publicOrigin?: string) => {
+    const settings = loadSettings({
+      DATABASE_URL: "postgres://x@127.0.0.1:1/x",
+      MASTER_KEY: KEY.toString("base64"),
+      ...(publicOrigin ? { PUBLIC_ORIGIN: publicOrigin } : {}),
+    });
+    const deps = {
+      settings,
+      auth: {
+        guest: async () => ({ user: { id: "u1", isGuest: true }, cookieToken: "tok", csrfToken: "csrf" }),
+      },
+    } as unknown as AppDeps;
+    return createApp(deps);
+  };
+  const multi = mkApp("https://a.example.com,http://106.55.197.201");
+  const r1 = await multi.request("http://127.0.0.1:8080/api/auth/guest", {
+    method: "POST", headers: { origin: "https://a.example.com" },
+  });
+  const r2 = await multi.request("http://127.0.0.1:8080/api/auth/guest", {
+    method: "POST", headers: { origin: "http://106.55.197.201" },
+  });
+  const r3 = await multi.request("http://127.0.0.1:8080/api/auth/guest", {
+    method: "POST", headers: { origin: "https://evil.example.com" },
+  });
+  check("逗号分隔 PUBLIC_ORIGIN 接受首个 HTTPS 源", r1.status === 201, String(r1.status));
+  check("逗号分隔 PUBLIC_ORIGIN 接受次个 HTTP IP 源", r2.status === 201, String(r2.status));
+  check("逗号分隔 PUBLIC_ORIGIN 拒绝未授权 Origin (403)", r3.status === 403, String(r3.status));
+
+  const fwd = mkApp();
+  const f1 = await fwd.request("http://demo.local/api/auth/guest", {
+    method: "POST", headers: { origin: "https://demo.local", "x-forwarded-proto": "https" },
+  });
+  const f2 = await fwd.request("http://demo.local/api/auth/guest", {
+    method: "POST", headers: { origin: "https://evil.example.com", "x-forwarded-proto": "https" },
+  });
+  check("未设 PUBLIC_ORIGIN 时认可 x-forwarded-proto 对应的 HTTPS Origin", f1.status === 201, String(f1.status));
+  check("未设 PUBLIC_ORIGIN 时仍拒绝跨主机 Origin (403)", f2.status === 403, String(f2.status));
+}
+await originChecks();
 console.log(failures === 0 ? "\nPREVIEW UNIT ALL GREEN" : `\n${failures} FAILURES`);
 // 不调 process.exit: Windows 上在连接句柄收尾中途强退会触发 libuv 断言 (退出码被污染)。
 // 上游已关闭, 事件循环自然排空后按 exitCode 退出。

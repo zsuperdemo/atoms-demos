@@ -91,13 +91,21 @@ function handleAppError(e: unknown, c: AppContext) {
   return c.json(body, 500);
 }
 
+function allowedOrigins(c: AppContext, deps: AppDeps): string[] {
+  const raw = deps.settings.server.publicOrigin;
+  if (raw) return raw.split(",").map((s) => s.trim()).filter(Boolean);
+  const u = new URL(c.req.url);
+  const origins = [`${u.protocol}//${u.host}`];
+  const fwdProto = c.req.header("x-forwarded-proto")?.split(",")[0]?.trim();
+  if (fwdProto === "https" || fwdProto === "http") origins.push(`${fwdProto}://${u.host}`);
+  return origins;
+}
+
 function checkApiOriginAndCsrf(c: AppContext, deps: AppDeps): void {
   if (c.req.method === "GET" || c.req.method === "HEAD") return;
   const origin = c.req.header("origin");
-  if (origin) {
-    const u = new URL(c.req.url);
-    const expected = deps.settings.server.publicOrigin ?? `${u.protocol}//${u.host}`;
-    if (origin !== expected) throw new AppError("FORBIDDEN", "Origin 校验失败");
+  if (origin && !allowedOrigins(c, deps).includes(origin)) {
+    throw new AppError("FORBIDDEN", "Origin 校验失败");
   }
   const session = c.get("session");
   if (!session) return;

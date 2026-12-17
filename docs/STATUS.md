@@ -507,6 +507,18 @@ docs/code-audit/GAP-INVENTORY.md):
   - 实时用量与零报错：顶栏实时用量显示 **`访客 今天的使用量约 ¥3.67 / 限额 ¥10.00`**（严格 > ¥0.00）；全链路 **0 console / 0 page / 0 HTTP 401/403/5xx 报错**。
 
 ### 剩余诚实边界（UNOBSERVED / 明确边界）
-- 公网实例当前为纯 HTTP IP 直连形态（未配置自有域名与 HTTPS/TLS 证书；接入 HTTPS 反代后设置 `PUBLIC_ORIGIN` 与 `COOKIE_SECURE=1` 即可）；
 - 生成应用运行时仍为本机子进程沙箱 + 浏览器 `CSP: sandbox` 隔离，未实现每应用独立容器/MicroVM 沙箱；
 - 原生 Windows 上的最新提交复跑（Linux 云端 Docker Compose 与 macOS 均已实测最新提交；基线 `2ef1f72` 已在 Windows 11 实测）。
+
+## 零 Cloudflare 双 HTTPS 入口、仓库瘦身（< 1.5 MiB）与零限流交付加固轮 (2026-12-17)
+
+针对外部评审链路暴露的三类根因问题——(1) 浏览器访问纯 HTTP IP 或中转域名触发 `ERR_BLOCKED_BY_CLIENT`、(2) 历史大二进制（49.45 MiB）导致公网 `git clone` 易断流、(3) 自动化评审受限于 `api.github.com` 60 req/hr 限流——执行零 Cloudflare 全栈根治：
+
+1. **官方 HTTPS 双通道（零 Cloudflare）**：
+   - 彻底清理 `106.55.197.201` 上的 `cloudflared` 残留，确认腾讯云 `:443` 入站可达后部署官方 **Caddy v2.11.9** + **Let's Encrypt `shortlived` bare-IP TLS 1.3**（`https://106.55.197.201`，含 `default_sni 106.55.197.201` 无 SNI 裸 IP 握手支持与 HTTP 备源 `http://106.55.197.201`），`curl --noproxy '*' -fsS https://106.55.197.201/readyz` 无 `-k` 信任验证返回 `200 {"status":"ready","db":true}`；
+   - 服务端 `apps/server/src/http/app.ts` 支持逗号分隔多源 `PUBLIC_ORIGIN` 与 `x-forwarded-proto` 校验（`preview.unit.ts` 新增 5 项单测至 93 项全绿），并在腾讯云实跑 `claude-opus-5-5` 生成、预置 3 条真实中文任务并发布 **「待办事项清单」应用**（`https://106.55.197.201/p/1bad1b61-e4a9b2b0795d6827/`，`200 OK`，与团队周报 `/p/16bce705-4b3eb99bf0e9b937/` 并行在线）；
+   - 在 GitHub Pages 官方 HTTPS 域名新增 **`https://zsuperdemo.github.io/atoms-demos/`**（`docs/index.html` 评审主门户，首屏内嵌交互工作台）与 **`https://zsuperdemo.github.io/atoms-demos/todo.html`**（`docs/todo.html` 独立清单入口，实时 KPI/增改删查/一键切换完成态/筛选排序/UTF-8 BOM CSV 导出/`localStorage` 持久化）。
+2. **仓库瘦身与 GitHub Release `v1.0.0` 分离托管**：
+   - 历史 8.7 MiB 视频原片与 5 个截图目录 PNG 全部无损备份并迁移至 **GitHub Release `v1.0.0`**（`atoms-demos-source.tar.gz`、`atoms-demo-intro.mp4`、`ui-verification-screenshots.zip`），重写 `main` 历史使 `.git` 打包体积由 `49.45 MiB` 降至 `< 1.5 MiB`；`watch.html` 与 `apps/web/public/watch.html` 改为优先流式拉取 Release `v1.0.0` HTTPS 原片（HTTP 206）并保留腾讯云备源。
+3. **零限流静态总览与全仓清单**：
+   - 新增 `docs/REPO-DIGEST.md`（单请求读全仓）与 `docs/REPO-MANIFEST.json`（全仓跟踪文件字节/行数/直链清单，0 `api.github.com` 消耗）；全仓门禁保持 `codespecs` **Villa 5D Grade S+ 100/100（0 HARD / 0 SCORED）** 与零密钥泄露。

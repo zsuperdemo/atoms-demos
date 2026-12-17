@@ -1,19 +1,22 @@
 # Atoms-Demo
 
 > **笔试/评审简要说明文档**：请先阅读根目录 **[BRIEF.md](./BRIEF.md)**（实现思路与关键取舍、当前完成程度与诚实边界、P0–P3 后续扩展优先级、飞书五维评估逐维实测对照）。  
-> **公网在线实测入口（VERIFIED）**：**`http://106.55.197.201`**（免注册直开即用；云主机 Docker Compose 单镜像 `postgres:16` + `atoms-demo-app`，真实接入 `claude-opus-5-5`；已发布团队周报应用示例：`http://106.55.197.201/p/16bce705-4b3eb99bf0e9b937/`）。
+> **HTTPS 免拦截评审门户（全浏览器兼容，零 `ERR_BLOCKED_BY_CLIENT`）**：**`https://zsuperdemo.github.io/atoms-demos/`**（首屏即内嵌交互实测工作台，无需 Cloudflare、无需注册）  
+> **HTTPS「待办事项清单」实测入口（清单入口）**：**`https://zsuperdemo.github.io/atoms-demos/todo.html`**  
+> **腾讯云全栈多智能体平台（`claude-opus-5-5` + PostgreSQL，Let's Encrypt 官方 bare-IP HTTPS）**：**`https://106.55.197.201`**（HTTP 备源：`http://106.55.197.201`；云端已发布待办清单：`https://106.55.197.201/p/1bad1b61-e4a9b2b0795d6827/`｜云端已发布团队周报：`https://106.55.197.201/p/16bce705-4b3eb99bf0e9b937/`）  
+> **零限流快速获取通道**：`git clone https://github.com/zsuperdemo/atoms-demos.git`（已瘦身至 `< 1.5 MiB`）｜单请求总览 [`REPO-DIGEST.md`](https://zsuperdemo.github.io/atoms-demos/REPO-DIGEST.md)｜全仓文件清单 [`REPO-MANIFEST.json`](https://zsuperdemo.github.io/atoms-demos/REPO-MANIFEST.json)｜源码包与高清原片 [Release v1.0.0](https://github.com/zsuperdemo/atoms-demos/releases/tag/v1.0.0)
 
 输入一句话需求，五个智能体（Mike 路由 / Emma 产品 / Bob 架构 / Alex 编码 / QA 独立判定）协作生成一个可运行的全栈应用（React + Hono + PostgreSQL），在工作区内实时预览、真实交互，数据持久化保存，支持对话迭代、版本回滚、任意版本源码检视与导出、以及发布前五类四级安全扫描治理。
 
-- **文档导航**：[BRIEF.md](./BRIEF.md)（简要说明与五维对照）｜[docs/SUBMISSION.md](./docs/SUBMISSION.md)（提交对账与全量测试清单）｜[docs/STATUS.md](./docs/STATUS.md)（全轮次实测状态账）｜[docs/HIGHLIGHTS.md](./docs/HIGHLIGHTS.md)（亮点、竞品对比与实测难点）｜[docs/state-machine.md](./docs/state-machine.md)（16 态状态机转移表）
+- **文档导航**：[BRIEF.md](./BRIEF.md)（简要说明与五维对照）｜[docs/REPO-DIGEST.md](./docs/REPO-DIGEST.md)（单请求零限流总览）｜[docs/REPO-MANIFEST.json](./docs/REPO-MANIFEST.json)（全仓文件与直链清单）｜[docs/SUBMISSION.md](./docs/SUBMISSION.md)（提交对账与全量测试清单）｜[docs/STATUS.md](./docs/STATUS.md)（全轮次实测状态账）｜[docs/HIGHLIGHTS.md](./docs/HIGHLIGHTS.md)（亮点、竞品对比与实测难点）｜[docs/state-machine.md](./docs/state-machine.md)（16 态状态机转移表）
 
 ## 产品演示视频（2 分 58 秒）
 
 [![点击播放 Atoms-Demo 产品演示视频（2 分 58 秒，1080p 有声中字）](docs/submission-video/atoms-demo-poster.png)](https://zsuperdemo.github.io/atoms-demos/submission-video/watch.html)
 
 - **▶️ 在线即点即播（GitHub Pages HTTPS 流式 + 旁白中字 + 7 段章节跳转）**：**[点击立即播放演示视频（02:58）](https://zsuperdemo.github.io/atoms-demos/submission-video/watch.html)**
-- **备用播放源（云主机直连）**：[http://106.55.197.201/watch.html](http://106.55.197.201/watch.html)
-- **仓库高清原片与讲稿**：[docs/submission-video/atoms-demo-intro.mp4](./docs/submission-video/atoms-demo-intro.mp4)（1920×1080，H.264 + AAC + 内嵌中文字幕，8.7 MiB，`faststart`）｜[分镜结构与旁白全文](./docs/submission-video/README.md)
+- **备用播放源（腾讯云 HTTPS 直连）**：[https://106.55.197.201/watch.html](https://106.55.197.201/watch.html)
+- **高清原片 Release 归档与讲稿**：[Release v1.0.0 — atoms-demo-intro.mp4](https://github.com/zsuperdemo/atoms-demos/releases/download/v1.0.0/atoms-demo-intro.mp4)（1920×1080，H.264 + AAC + 内嵌中文字幕，8.7 MiB，`faststart`，支持 HTTP 206 流式拖拽）｜[分镜结构与旁白全文](./docs/submission-video/README.md)
 
 ## 架构
 
@@ -83,7 +86,7 @@ cp .env.example .env        # MASTER_KEY 必须替换: openssl rand -base64 32
 HOST_PORT=8080 docker compose up --build   # 打开 http://localhost:8080
 ```
 
-单个镜像同源提供界面、API 与 `/p/` 预览，支持 `HOST_PORT` 宿主机端口映射与 `restart: unless-stopped` 守护；已在云主机实跑验证（Docker Compose `postgres:16` + `atoms-demo-app`，公网入口 **`http://106.55.197.201`**，公网 Chrome 24/24 全链路实测通过）。当前公网实例为纯 HTTP IP 形态（前端幂等键已内置 `crypto.getRandomValues` 非安全上下文兼容回退）；挂在自有域名与 HTTPS 反代后方时，在 `.env` 设置对外 `PUBLIC_ORIGIN` 与 `COOKIE_SECURE=1` 即可。
+单个镜像同源提供界面、API 与 `/p/` 预览，支持 `HOST_PORT` 宿主机端口映射与 `restart: unless-stopped` 守护；已在腾讯云实跑验证（Docker Compose `postgres:16` + `atoms-demo-app` + 官方 Caddy v2.11.9 Let's Encrypt `shortlived` bare-IP TLS 1.3，公网入口 **`https://106.55.197.201`** 与 HTTP 备源 `http://106.55.197.201`，支持逗号分隔多源 `PUBLIC_ORIGIN` 与 `x-forwarded-proto` 校验，并内置前端 `crypto.getRandomValues` 非安全上下文兼容回退）。
 
 ### 模型供应商与环境变量配置
 
@@ -153,7 +156,7 @@ cd apps/server && node --import tsx tests/<套件>.ts   # 单跑指定套件
 | `qa.synth` / `scan.unit` | 6 / 33 | QA 三态合成与弃权传播；五类四级安全扫描、编码复扫与模板 SAST 门 |
 | `page.render` / `codegen.snapshot` | 22 / 11 | 16 领域 + CSV 语义合成与 KPI/搜索/CSV 工作台渲染；Codegen 字节级确定性 |
 | `provider.contract` | 34 | 供应商契约、按角色分模型、`claude-opus-5.5` 别名归一化、`max_tokens` 与 `finish_reason="length"` 截断守卫 |
-| `pool.unit` / `preview.unit` / `sandbox.pool` | 2 / 88 / 29 | 连接池故障自愈；反代访问键/桥接/CSP 隔离/按需唤醒/HTTP 206 媒体流；沙箱常驻池零串扰与端口让位 |
+| `pool.unit` / `preview.unit` / `sandbox.pool` | 2 / 93 / 29 | 连接池故障自愈；反代访问键/桥接/CSP 隔离/按需唤醒/HTTP 206 媒体流/多源 `PUBLIC_ORIGIN`；沙箱常驻池零串扰与端口让位 |
 | `integration` / `runner.gaps` | 20 / 39 | 迁移、会话、CSRF、幂等、SSE 续传、上传白名单；记账、修复回路与状态机边界 |
 | `e2e` / `e2e-p2` / `e2e-p3` | 132 / 81 / 14 | 五样例全链与持久化；迭代/破坏性门/回滚/ZIP/发布治理；`@` 指定主导 |
 | `preview.browser` | 15 | 真实 Chrome：发布直开、不透明源、越权拦截、强杀重启就地恢复 |

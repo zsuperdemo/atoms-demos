@@ -1,10 +1,12 @@
 # Atoms-Demo 介绍视频
 
-> **基线与口径说明（2026-12-15 同步）**：本视频为**可选加分产品演示素材**（飞书笔试现行原件未要求提交自我介绍视频），录制于 `529 项全量检查 / 80 个界面功能点` 基线（`commit c15660b`），旁白数字与当轮基线逐项吻合；当前 `main` 已扩展至 **27 门/套件 830 项全量回归 + `claude-opus-5-5` 真实付费实测 + `codespecs` Villa S+ 100/100（0 HARD / 0 SCORED）+ 公网部署 `http://106.55.197.201`（24/24 Chrome E2E & HTTP 206 在线流式播放器 `/video.html`）**（最新实测见 `README.md`、`BRIEF.md`、`docs/SUBMISSION.md` 与 `docs/STATUS.md`）。
+> **基线与口径说明（2026-12-17 同步）**：本视频为**可选加分产品演示素材**（飞书笔试现行原件未要求提交自我介绍视频），录制于 `529 项全量检查 / 80 个界面功能点` 基线（`commit c15660b`），旁白数字与当轮基线逐项吻合；当前 `main` 已扩展至 **27 门/套件 835 项全量回归 + `claude-opus-5-5` 真实付费实测 + `codespecs` Villa S+ 100/100（0 HARD / 0 SCORED）+ HTTPS 评审主门户 `https://zsuperdemo.github.io/atoms-demos/`（含独立清单入口 `todo.html`）+ 腾讯云 HTTPS 平台 `https://106.55.197.201`**（最新实测见 `README.md`、`BRIEF.md`、`docs/REPO-DIGEST.md`、`docs/SUBMISSION.md` 与 `docs/STATUS.md`）。
 
 ## 成片
 
-- 文件：`atoms-demo-intro.mp4`
+- 在线流式播放（HTTPS + 章节直达 + 中文字幕）：[https://zsuperdemo.github.io/atoms-demos/submission-video/watch.html](https://zsuperdemo.github.io/atoms-demos/submission-video/watch.html)
+- 高清原片直链（GitHub Release `v1.0.0`，支持 HTTP 206 流式拖拽）：[https://github.com/zsuperdemo/atoms-demos/releases/download/v1.0.0/atoms-demo-intro.mp4](https://github.com/zsuperdemo/atoms-demos/releases/download/v1.0.0/atoms-demo-intro.mp4)
+- 历史截图包归档（GitHub Release `v1.0.0`）：[https://github.com/zsuperdemo/atoms-demos/releases/download/v1.0.0/ui-verification-screenshots.zip](https://github.com/zsuperdemo/atoms-demos/releases/download/v1.0.0/ui-verification-screenshots.zip)
 - 时长：178.0 秒（2 分 58 秒）
 - 规格：1920×1080，H.264 + AAC，30 fps；内嵌中文字幕轨（mov_text）；moov 前置（faststart，ffprobe 实测 moov 位于文件头 36 字节处）
 - 大小：9,081,513 字节（约 8.7 MiB）
@@ -50,7 +52,7 @@
 | 计划确认双摘要同屏一次确认 | 同屏一次确认 | master-register.md F-UI-01 修复记录 |
 | 四智能体 + 独立检查员三态 | 四位 / 三种 | 定案稿与现行实现（Mike/Emma/Bob/Alex + QA 三态） |
 
-旧脚本口径（196 项回归、修复回路未实现等）已全部弃用。当前 `main` 已在上表录制基线（529 项 / 80 点）之上继续扩展至 **27 门/套件 830 项全量回归 + `claude-opus-5-5` 真实付费实测 + Villa S+ 100/100 + 公网部署 `http://106.55.197.201`**（新增预览反代隔离、HTTP 206 媒体字节流、`wave2.regressions`、发布前版本 diff、计划验收标准与驳回意见、时间线智能跟随、104 点界面验收与无障碍门等），成片未重录故保留录制时真实数字并在此明示，避免与最新总账混淆。
+旧脚本口径（196 项回归、修复回路未实现等）已全部弃用。当前 `main` 已在上表录制基线（529 项 / 80 点）之上继续扩展至 **27 门/套件 835 项全量回归 + `claude-opus-5-5` 真实付费实测 + Villa S+ 100/100 + 腾讯云 HTTPS 平台 `https://106.55.197.201` 与 GitHub Pages HTTPS 评审主门户 `https://zsuperdemo.github.io/atoms-demos/`**（新增预览反代隔离、多源 `PUBLIC_ORIGIN` 校验、HTTP 206 媒体字节流、`wave2.regressions`、发布前版本 diff、计划验收标准与驳回意见、时间线智能跟随、104 点界面验收与无障碍门等），成片未重录故保留录制时真实数字并在此明示，避免与最新总账混淆。
 
 ## 素材出处
 

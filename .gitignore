@@ -9,3 +9,9 @@ docs/submission-video/work/
 **/._*
 .DS_Store
 **/.DS_Store
+docs/submission-video/*.mp4
+docs/ui-fullchain2/shots/*.png
+docs/ui-fullchain/shots/*.png
+docs/ui-motion/shots/*.png
+docs/ui-shots/*.png
+docs/ui-check/*.png

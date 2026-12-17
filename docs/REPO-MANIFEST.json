@@ -1,0 +1,1414 @@
+{
+  "schemaVersion": "1.0.0",
+  "generatedAt": "2026-12-17",
+  "repository": "https://github.com/zsuperdemo/atoms-demos",
+  "branch": "main",
+  "rateLimitFree": true,
+  "entryPoints": {
+    "httpsPortal": "https://zsuperdemo.github.io/atoms-demos/",
+    "httpsTodoWorkbench": "https://zsuperdemo.github.io/atoms-demos/todo.html",
+    "singleRequestDigest": "https://zsuperdemo.github.io/atoms-demos/REPO-DIGEST.md",
+    "manifest": "https://zsuperdemo.github.io/atoms-demos/REPO-MANIFEST.json",
+    "demoVideoPlayer": "https://zsuperdemo.github.io/atoms-demos/submission-video/watch.html",
+    "cloudPlatformHttps": "https://106.55.197.201",
+    "cloudPlatformHttp": "http://106.55.197.201",
+    "cloudPublishedTodo": "https://106.55.197.201/p/1bad1b61-e4a9b2b0795d6827/",
+    "cloudPublishedWeeklyReport": "https://106.55.197.201/p/16bce705-4b3eb99bf0e9b937/",
+    "releaseV1": "https://github.com/zsuperdemo/atoms-demos/releases/tag/v1.0.0",
+    "releaseAssets": {
+      "sourceTarGz": "https://github.com/zsuperdemo/atoms-demos/releases/download/v1.0.0/atoms-demos-source.tar.gz",
+      "demoVideoMp4": "https://github.com/zsuperdemo/atoms-demos/releases/download/v1.0.0/atoms-demo-intro.mp4",
+      "uiScreenshotsZip": "https://github.com/zsuperdemo/atoms-demos/releases/download/v1.0.0/ui-verification-screenshots.zip"
+    }
+  },
+  "architecture": {
+    "style": "Strict unidirectional layered monolith + 16-state multi-agent orchestrator + deterministic codegen",
+    "layers": [
+      "packages/shared (Zod contracts, 16-state enum, error algebra, single-source agent roles & events)",
+      "apps/server/src/http (Hono routes, multi-origin PUBLIC_ORIGIN/CSRF, static HTTP 206, /p/ CSP-sandbox preview proxy)",
+      "apps/server/src/services (runner 16-state orchestrator, publish security gate & ledger, auth, projects)",
+      "apps/server/src/agents (FastCode Claude SSE provider, 16-domain + CSV DeterministicFake, independent 3-state QA)",
+      "apps/server/src/codegen (deterministic DDL, incremental migrations, destructive change detector)",
+      "apps/server/src/security (5-category 4-severity scanner & template SAST gate)",
+      "apps/server/src/sandbox (warm process pool, port ledger, idle reaper)",
+      "apps/server/src/db (PostgreSQL pool & repositories)",
+      "apps/web/src (React + Vite calm-workbench UI, C^1 Hermite motion, SourceInspector, DESIGN.md token gate)"
+    ]
+  },
+  "verification": {
+    "codespecsVilla5D": "Met | Grade S+ | OP-17 min-dim=100/100 (0 HARD, 0 SCORED, cycles=0, avg_D=0.01)",
+    "uispecsGates": "5/5 PASS (validate_design --strict-contrast, slop_scan 0/0/0, interaction_audit 100/100, appearance 0 collision, render_check EXIT 0)",
+    "nonPaidRegression": "27/27 gates & suites PASS, 835 checks (including preview.unit 93, ui-fullchain2 104, extreme.chaos 48)",
+    "paidClaudeOpus55": "test:fastcode 2/2 PASS + test:fastcode:ui 38/38 PASS + cloud live smoke 24/24 PASS + cloud live Todo published"
+  },
+  "summary": {
+    "trackedFileCount": 216,
+    "totalBytesExcludingSelf": 2378112,
+    "totalTextLinesExcludingSelf": 43217
+  },
+  "files": [
+    {
+      "path": ".codespecs.json",
+      "bytes": 485,
+      "lines": 12,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/.codespecs.json"
+    },
+    {
+      "path": ".dockerignore",
+      "bytes": 295,
+      "lines": 18,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/.dockerignore"
+    },
+    {
+      "path": ".env.example",
+      "bytes": 5094,
+      "lines": 99,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/.env.example"
+    },
+    {
+      "path": ".gitignore",
+      "bytes": 272,
+      "lines": 17,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/.gitignore"
+    },
+    {
+      "path": "BRIEF.md",
+      "bytes": 20024,
+      "lines": 115,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/BRIEF.md"
+    },
+    {
+      "path": "Dockerfile",
+      "bytes": 1904,
+      "lines": 37,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/Dockerfile"
+    },
+    {
+      "path": "README.md",
+      "bytes": 17919,
+      "lines": 184,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/README.md"
+    },
+    {
+      "path": "apps/server/migrations/0001_init.sql",
+      "bytes": 9396,
+      "lines": 241,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/apps/server/migrations/0001_init.sql"
+    },
+    {
+      "path": "apps/server/migrations/0002_p1.sql",
+      "bytes": 1534,
+      "lines": 27,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/apps/server/migrations/0002_p1.sql"
+    },
+    {
+      "path": "apps/server/migrations/0003_alignment.sql",
+      "bytes": 913,
+      "lines": 20,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/apps/server/migrations/0003_alignment.sql"
+    },
+    {
+      "path": "apps/server/migrations/0004_p2.sql",
+      "bytes": 810,
+      "lines": 15,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/apps/server/migrations/0004_p2.sql"
+    },
+    {
+      "path": "apps/server/migrations/0005_cleanup.sql",
+      "bytes": 536,
+      "lines": 8,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/apps/server/migrations/0005_cleanup.sql"
+    },
+    {
+      "path": "apps/server/migrations/0006_no_password_hash.sql",
+      "bytes": 459,
+      "lines": 6,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/apps/server/migrations/0006_no_password_hash.sql"
+    },
+    {
+      "path": "apps/server/migrations/0007_files_ext_jpeg.sql",
+      "bytes": 434,
+      "lines": 6,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/apps/server/migrations/0007_files_ext_jpeg.sql"
+    },
+    {
+      "path": "apps/server/migrations/0008_scan_severity.sql",
+      "bytes": 399,
+      "lines": 5,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/apps/server/migrations/0008_scan_severity.sql"
+    },
+    {
+      "path": "apps/server/migrations/0009_finding_ledger.sql",
+      "bytes": 1709,
+      "lines": 32,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/apps/server/migrations/0009_finding_ledger.sql"
+    },
+    {
+      "path": "apps/server/package.json",
+      "bytes": 796,
+      "lines": 30,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/apps/server/package.json"
+    },
+    {
+      "path": "apps/server/src/agents/fake-domains.ts",
+      "bytes": 34691,
+      "lines": 741,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/apps/server/src/agents/fake-domains.ts"
+    },
+    {
+      "path": "apps/server/src/agents/fake-page.ts",
+      "bytes": 29804,
+      "lines": 606,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/apps/server/src/agents/fake-page.ts"
+    },
+    {
+      "path": "apps/server/src/agents/fake.provider.ts",
+      "bytes": 3713,
+      "lines": 71,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/apps/server/src/agents/fake.provider.ts"
+    },
+    {
+      "path": "apps/server/src/agents/fastcode.provider.ts",
+      "bytes": 16701,
+      "lines": 317,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/apps/server/src/agents/fastcode.provider.ts"
+    },
+    {
+      "path": "apps/server/src/agents/mike.ts",
+      "bytes": 1642,
+      "lines": 33,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/apps/server/src/agents/mike.ts"
+    },
+    {
+      "path": "apps/server/src/agents/ports.ts",
+      "bytes": 2157,
+      "lines": 50,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/apps/server/src/agents/ports.ts"
+    },
+    {
+      "path": "apps/server/src/agents/providers.ts",
+      "bytes": 1479,
+      "lines": 37,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/apps/server/src/agents/providers.ts"
+    },
+    {
+      "path": "apps/server/src/agents/qa.ts",
+      "bytes": 1241,
+      "lines": 27,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/apps/server/src/agents/qa.ts"
+    },
+    {
+      "path": "apps/server/src/codegen/codegen.ts",
+      "bytes": 7881,
+      "lines": 209,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/apps/server/src/codegen/codegen.ts"
+    },
+    {
+      "path": "apps/server/src/config/settings.ts",
+      "bytes": 16962,
+      "lines": 363,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/apps/server/src/config/settings.ts"
+    },
+    {
+      "path": "apps/server/src/db/migrate.ts",
+      "bytes": 2481,
+      "lines": 63,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/apps/server/src/db/migrate.ts"
+    },
+    {
+      "path": "apps/server/src/db/pool.ts",
+      "bytes": 1910,
+      "lines": 43,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/apps/server/src/db/pool.ts"
+    },
+    {
+      "path": "apps/server/src/db/repositories/appdata.repo.ts",
+      "bytes": 17837,
+      "lines": 440,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/apps/server/src/db/repositories/appdata.repo.ts"
+    },
+    {
+      "path": "apps/server/src/db/repositories/events.repo.ts",
+      "bytes": 2173,
+      "lines": 60,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/apps/server/src/db/repositories/events.repo.ts"
+    },
+    {
+      "path": "apps/server/src/db/repositories/files.repo.ts",
+      "bytes": 1906,
+      "lines": 64,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/apps/server/src/db/repositories/files.repo.ts"
+    },
+    {
+      "path": "apps/server/src/db/repositories/projects.repo.ts",
+      "bytes": 4269,
+      "lines": 117,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/apps/server/src/db/repositories/projects.repo.ts"
+    },
+    {
+      "path": "apps/server/src/db/repositories/runs.repo.ts",
+      "bytes": 16104,
+      "lines": 400,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/apps/server/src/db/repositories/runs.repo.ts"
+    },
+    {
+      "path": "apps/server/src/db/repositories/sandboxes.repo.ts",
+      "bytes": 5124,
+      "lines": 132,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/apps/server/src/db/repositories/sandboxes.repo.ts"
+    },
+    {
+      "path": "apps/server/src/db/repositories/sessions.repo.ts",
+      "bytes": 1075,
+      "lines": 40,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/apps/server/src/db/repositories/sessions.repo.ts"
+    },
+    {
+      "path": "apps/server/src/db/repositories/users.repo.ts",
+      "bytes": 1118,
+      "lines": 45,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/apps/server/src/db/repositories/users.repo.ts"
+    },
+    {
+      "path": "apps/server/src/events/bus.ts",
+      "bytes": 1784,
+      "lines": 48,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/apps/server/src/events/bus.ts"
+    },
+    {
+      "path": "apps/server/src/http/app.ts",
+      "bytes": 6893,
+      "lines": 179,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/apps/server/src/http/app.ts"
+    },
+    {
+      "path": "apps/server/src/http/preview.ts",
+      "bytes": 9638,
+      "lines": 199,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/apps/server/src/http/preview.ts"
+    },
+    {
+      "path": "apps/server/src/http/routes/auth.routes.ts",
+      "bytes": 1299,
+      "lines": 42,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/apps/server/src/http/routes/auth.routes.ts"
+    },
+    {
+      "path": "apps/server/src/http/routes/projects.routes.ts",
+      "bytes": 1124,
+      "lines": 37,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/apps/server/src/http/routes/projects.routes.ts"
+    },
+    {
+      "path": "apps/server/src/http/routes/runs.routes.ts",
+      "bytes": 23255,
+      "lines": 551,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/apps/server/src/http/routes/runs.routes.ts"
+    },
+    {
+      "path": "apps/server/src/http/static.ts",
+      "bytes": 5303,
+      "lines": 128,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/apps/server/src/http/static.ts"
+    },
+    {
+      "path": "apps/server/src/index.ts",
+      "bytes": 5318,
+      "lines": 124,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/apps/server/src/index.ts"
+    },
+    {
+      "path": "apps/server/src/lib/app-token.ts",
+      "bytes": 765,
+      "lines": 15,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/apps/server/src/lib/app-token.ts"
+    },
+    {
+      "path": "apps/server/src/lib/crypto.ts",
+      "bytes": 1723,
+      "lines": 42,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/apps/server/src/lib/crypto.ts"
+    },
+    {
+      "path": "apps/server/src/lib/log.ts",
+      "bytes": 583,
+      "lines": 13,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/apps/server/src/lib/log.ts"
+    },
+    {
+      "path": "apps/server/src/lib/preview-url.ts",
+      "bytes": 2343,
+      "lines": 46,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/apps/server/src/lib/preview-url.ts"
+    },
+    {
+      "path": "apps/server/src/sandbox/sandbox.service.ts",
+      "bytes": 27357,
+      "lines": 628,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/apps/server/src/sandbox/sandbox.service.ts"
+    },
+    {
+      "path": "apps/server/src/sandbox/start-opts.ts",
+      "bytes": 740,
+      "lines": 17,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/apps/server/src/sandbox/start-opts.ts"
+    },
+    {
+      "path": "apps/server/src/security/scan.ts",
+      "bytes": 16085,
+      "lines": 350,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/apps/server/src/security/scan.ts"
+    },
+    {
+      "path": "apps/server/src/services/auth.service.ts",
+      "bytes": 3947,
+      "lines": 109,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/apps/server/src/services/auth.service.ts"
+    },
+    {
+      "path": "apps/server/src/services/preview.service.ts",
+      "bytes": 5563,
+      "lines": 132,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/apps/server/src/services/preview.service.ts"
+    },
+    {
+      "path": "apps/server/src/services/projects.service.ts",
+      "bytes": 1599,
+      "lines": 39,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/apps/server/src/services/projects.service.ts"
+    },
+    {
+      "path": "apps/server/src/services/publish-diff.ts",
+      "bytes": 3105,
+      "lines": 83,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/apps/server/src/services/publish-diff.ts"
+    },
+    {
+      "path": "apps/server/src/services/publish.service.ts",
+      "bytes": 10202,
+      "lines": 233,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/apps/server/src/services/publish.service.ts"
+    },
+    {
+      "path": "apps/server/src/services/qa-probes.ts",
+      "bytes": 8515,
+      "lines": 165,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/apps/server/src/services/qa-probes.ts"
+    },
+    {
+      "path": "apps/server/src/services/runner.service.ts",
+      "bytes": 43969,
+      "lines": 939,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/apps/server/src/services/runner.service.ts"
+    },
+    {
+      "path": "apps/server/src/services/runner/build.stage.ts",
+      "bytes": 11586,
+      "lines": 227,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/apps/server/src/services/runner/build.stage.ts"
+    },
+    {
+      "path": "apps/server/src/services/runner/gates.ts",
+      "bytes": 4257,
+      "lines": 87,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/apps/server/src/services/runner/gates.ts"
+    },
+    {
+      "path": "apps/server/src/services/runner/git.ts",
+      "bytes": 10344,
+      "lines": 244,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/apps/server/src/services/runner/git.ts"
+    },
+    {
+      "path": "apps/server/src/services/runner/prd.stage.ts",
+      "bytes": 3951,
+      "lines": 85,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/apps/server/src/services/runner/prd.stage.ts"
+    },
+    {
+      "path": "apps/server/src/services/runner/spec.stage.ts",
+      "bytes": 2981,
+      "lines": 62,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/apps/server/src/services/runner/spec.stage.ts"
+    },
+    {
+      "path": "apps/server/src/services/runner/stage-context.ts",
+      "bytes": 2574,
+      "lines": 66,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/apps/server/src/services/runner/stage-context.ts"
+    },
+    {
+      "path": "apps/server/tests/arch.fitness.ts",
+      "bytes": 8115,
+      "lines": 197,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/apps/server/tests/arch.fitness.ts"
+    },
+    {
+      "path": "apps/server/tests/codegen.snapshot.ts",
+      "bytes": 5433,
+      "lines": 104,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/apps/server/tests/codegen.snapshot.ts"
+    },
+    {
+      "path": "apps/server/tests/e2e-p2.ts",
+      "bytes": 27718,
+      "lines": 492,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/apps/server/tests/e2e-p2.ts"
+    },
+    {
+      "path": "apps/server/tests/e2e-p3.ts",
+      "bytes": 6187,
+      "lines": 130,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/apps/server/tests/e2e-p3.ts"
+    },
+    {
+      "path": "apps/server/tests/e2e.fastcode.ts",
+      "bytes": 9860,
+      "lines": 214,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/apps/server/tests/e2e.fastcode.ts"
+    },
+    {
+      "path": "apps/server/tests/e2e.ts",
+      "bytes": 16194,
+      "lines": 286,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/apps/server/tests/e2e.ts"
+    },
+    {
+      "path": "apps/server/tests/extreme.chaos.ts",
+      "bytes": 27668,
+      "lines": 584,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/apps/server/tests/extreme.chaos.ts"
+    },
+    {
+      "path": "apps/server/tests/harness.ts",
+      "bytes": 10459,
+      "lines": 301,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/apps/server/tests/harness.ts"
+    },
+    {
+      "path": "apps/server/tests/integration.ts",
+      "bytes": 10226,
+      "lines": 244,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/apps/server/tests/integration.ts"
+    },
+    {
+      "path": "apps/server/tests/page.render.ts",
+      "bytes": 7528,
+      "lines": 126,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/apps/server/tests/page.render.ts"
+    },
+    {
+      "path": "apps/server/tests/perf.bench.ts",
+      "bytes": 9468,
+      "lines": 188,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/apps/server/tests/perf.bench.ts"
+    },
+    {
+      "path": "apps/server/tests/pg-env.ts",
+      "bytes": 6316,
+      "lines": 134,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/apps/server/tests/pg-env.ts"
+    },
+    {
+      "path": "apps/server/tests/pool.unit.ts",
+      "bytes": 2084,
+      "lines": 50,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/apps/server/tests/pool.unit.ts"
+    },
+    {
+      "path": "apps/server/tests/preview.browser.ts",
+      "bytes": 12563,
+      "lines": 226,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/apps/server/tests/preview.browser.ts"
+    },
+    {
+      "path": "apps/server/tests/preview.unit.ts",
+      "bytes": 27837,
+      "lines": 550,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/apps/server/tests/preview.unit.ts"
+    },
+    {
+      "path": "apps/server/tests/provider.contract.ts",
+      "bytes": 19081,
+      "lines": 429,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/apps/server/tests/provider.contract.ts"
+    },
+    {
+      "path": "apps/server/tests/qa.synth.ts",
+      "bytes": 2078,
+      "lines": 45,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/apps/server/tests/qa.synth.ts"
+    },
+    {
+      "path": "apps/server/tests/review.fable.ts",
+      "bytes": 63870,
+      "lines": 1260,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/apps/server/tests/review.fable.ts"
+    },
+    {
+      "path": "apps/server/tests/runner.gaps.ts",
+      "bytes": 20710,
+      "lines": 426,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/apps/server/tests/runner.gaps.ts"
+    },
+    {
+      "path": "apps/server/tests/sandbox.pool.ts",
+      "bytes": 12685,
+      "lines": 243,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/apps/server/tests/sandbox.pool.ts"
+    },
+    {
+      "path": "apps/server/tests/scan.unit.ts",
+      "bytes": 12083,
+      "lines": 196,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/apps/server/tests/scan.unit.ts"
+    },
+    {
+      "path": "apps/server/tests/settings.unit.ts",
+      "bytes": 4843,
+      "lines": 108,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/apps/server/tests/settings.unit.ts"
+    },
+    {
+      "path": "apps/server/tests/ui-fastcode.smoke.ts",
+      "bytes": 34578,
+      "lines": 725,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/apps/server/tests/ui-fastcode.smoke.ts"
+    },
+    {
+      "path": "apps/server/tests/ui-fullchain2.ts",
+      "bytes": 106186,
+      "lines": 1963,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/apps/server/tests/ui-fullchain2.ts"
+    },
+    {
+      "path": "apps/server/tests/ui-sim-server.ts",
+      "bytes": 5377,
+      "lines": 123,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/apps/server/tests/ui-sim-server.ts"
+    },
+    {
+      "path": "apps/server/tests/wave2.regressions.ts",
+      "bytes": 26838,
+      "lines": 541,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/apps/server/tests/wave2.regressions.ts"
+    },
+    {
+      "path": "apps/server/tsconfig.json",
+      "bytes": 301,
+      "lines": 13,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/apps/server/tsconfig.json"
+    },
+    {
+      "path": "apps/web/DESIGN.md",
+      "bytes": 45525,
+      "lines": 464,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/apps/web/DESIGN.md"
+    },
+    {
+      "path": "apps/web/index.html",
+      "bytes": 733,
+      "lines": 19,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/apps/web/index.html"
+    },
+    {
+      "path": "apps/web/package.json",
+      "bytes": 681,
+      "lines": 25,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/apps/web/package.json"
+    },
+    {
+      "path": "apps/web/public/favicon.svg",
+      "bytes": 224,
+      "lines": 1,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/apps/web/public/favicon.svg"
+    },
+    {
+      "path": "apps/web/public/video.html",
+      "bytes": 1861,
+      "lines": 64,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/apps/web/public/video.html"
+    },
+    {
+      "path": "apps/web/public/watch.html",
+      "bytes": 19511,
+      "lines": 616,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/apps/web/public/watch.html"
+    },
+    {
+      "path": "apps/web/scripts/check-tokens.mjs",
+      "bytes": 9491,
+      "lines": 212,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/apps/web/scripts/check-tokens.mjs"
+    },
+    {
+      "path": "apps/web/scripts/copy-media.mjs",
+      "bytes": 912,
+      "lines": 18,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/apps/web/scripts/copy-media.mjs"
+    },
+    {
+      "path": "apps/web/src/components/AgentRail.tsx",
+      "bytes": 16532,
+      "lines": 489,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/apps/web/src/components/AgentRail.tsx"
+    },
+    {
+      "path": "apps/web/src/components/DetailedLogPane.tsx",
+      "bytes": 3209,
+      "lines": 97,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/apps/web/src/components/DetailedLogPane.tsx"
+    },
+    {
+      "path": "apps/web/src/components/ErrorBoundary.tsx",
+      "bytes": 1491,
+      "lines": 48,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/apps/web/src/components/ErrorBoundary.tsx"
+    },
+    {
+      "path": "apps/web/src/components/FindingList.tsx",
+      "bytes": 1091,
+      "lines": 26,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/apps/web/src/components/FindingList.tsx"
+    },
+    {
+      "path": "apps/web/src/components/Glyphs.tsx",
+      "bytes": 2263,
+      "lines": 64,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/apps/web/src/components/Glyphs.tsx"
+    },
+    {
+      "path": "apps/web/src/components/PlanConfirmCard.tsx",
+      "bytes": 9870,
+      "lines": 312,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/apps/web/src/components/PlanConfirmCard.tsx"
+    },
+    {
+      "path": "apps/web/src/components/PreviewPane.tsx",
+      "bytes": 5529,
+      "lines": 186,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/apps/web/src/components/PreviewPane.tsx"
+    },
+    {
+      "path": "apps/web/src/components/SourceInspector.tsx",
+      "bytes": 6438,
+      "lines": 208,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/apps/web/src/components/SourceInspector.tsx"
+    },
+    {
+      "path": "apps/web/src/components/TimelinePane.tsx",
+      "bytes": 10948,
+      "lines": 352,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/apps/web/src/components/TimelinePane.tsx"
+    },
+    {
+      "path": "apps/web/src/components/VersionPublishPane.tsx",
+      "bytes": 13915,
+      "lines": 392,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/apps/web/src/components/VersionPublishPane.tsx"
+    },
+    {
+      "path": "apps/web/src/lib/api.ts",
+      "bytes": 7359,
+      "lines": 160,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/apps/web/src/lib/api.ts"
+    },
+    {
+      "path": "apps/web/src/lib/humanize.ts",
+      "bytes": 19911,
+      "lines": 417,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/apps/web/src/lib/humanize.ts"
+    },
+    {
+      "path": "apps/web/src/lib/useTweenedNumber.ts",
+      "bytes": 3701,
+      "lines": 119,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/apps/web/src/lib/useTweenedNumber.ts"
+    },
+    {
+      "path": "apps/web/src/lib/useWorkspaceActions.ts",
+      "bytes": 8608,
+      "lines": 241,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/apps/web/src/lib/useWorkspaceActions.ts"
+    },
+    {
+      "path": "apps/web/src/lib/useWorkspaceData.ts",
+      "bytes": 7619,
+      "lines": 201,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/apps/web/src/lib/useWorkspaceData.ts"
+    },
+    {
+      "path": "apps/web/src/main.tsx",
+      "bytes": 6018,
+      "lines": 188,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/apps/web/src/main.tsx"
+    },
+    {
+      "path": "apps/web/src/pages/ProjectListPage.tsx",
+      "bytes": 10741,
+      "lines": 302,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/apps/web/src/pages/ProjectListPage.tsx"
+    },
+    {
+      "path": "apps/web/src/pages/WorkspacePage.tsx",
+      "bytes": 10693,
+      "lines": 330,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/apps/web/src/pages/WorkspacePage.tsx"
+    },
+    {
+      "path": "apps/web/src/styles/app.css",
+      "bytes": 41914,
+      "lines": 736,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/apps/web/src/styles/app.css"
+    },
+    {
+      "path": "apps/web/src/styles/tokens.css",
+      "bytes": 4728,
+      "lines": 119,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/apps/web/src/styles/tokens.css"
+    },
+    {
+      "path": "apps/web/tsconfig.json",
+      "bytes": 339,
+      "lines": 13,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/apps/web/tsconfig.json"
+    },
+    {
+      "path": "apps/web/vite.config.ts",
+      "bytes": 1240,
+      "lines": 22,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/apps/web/vite.config.ts"
+    },
+    {
+      "path": "docker-compose.yml",
+      "bytes": 2893,
+      "lines": 70,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/docker-compose.yml"
+    },
+    {
+      "path": "docs/.nojekyll",
+      "bytes": 0,
+      "lines": 0,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/docs/.nojekyll",
+      "pagesUrl": "https://zsuperdemo.github.io/atoms-demos/.nojekyll"
+    },
+    {
+      "path": "docs/HIGHLIGHTS.md",
+      "bytes": 16795,
+      "lines": 200,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/docs/HIGHLIGHTS.md",
+      "pagesUrl": "https://zsuperdemo.github.io/atoms-demos/HIGHLIGHTS.md"
+    },
+    {
+      "path": "docs/LESSONS-GUARD.md",
+      "bytes": 13703,
+      "lines": 69,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/docs/LESSONS-GUARD.md",
+      "pagesUrl": "https://zsuperdemo.github.io/atoms-demos/LESSONS-GUARD.md"
+    },
+    {
+      "path": "docs/REPO-DIGEST.md",
+      "bytes": 12103,
+      "lines": 102,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/docs/REPO-DIGEST.md",
+      "pagesUrl": "https://zsuperdemo.github.io/atoms-demos/REPO-DIGEST.md"
+    },
+    {
+      "path": "docs/STATUS.md",
+      "bytes": 51516,
+      "lines": 524,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/docs/STATUS.md",
+      "pagesUrl": "https://zsuperdemo.github.io/atoms-demos/STATUS.md"
+    },
+    {
+      "path": "docs/SUBMISSION.md",
+      "bytes": 23787,
+      "lines": 116,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/docs/SUBMISSION.md",
+      "pagesUrl": "https://zsuperdemo.github.io/atoms-demos/SUBMISSION.md"
+    },
+    {
+      "path": "docs/code-audit/CODESPECS-REVIEW.md",
+      "bytes": 15897,
+      "lines": 150,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/docs/code-audit/CODESPECS-REVIEW.md",
+      "pagesUrl": "https://zsuperdemo.github.io/atoms-demos/code-audit/CODESPECS-REVIEW.md"
+    },
+    {
+      "path": "docs/code-audit/GAP-INVENTORY.md",
+      "bytes": 25950,
+      "lines": 441,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/docs/code-audit/GAP-INVENTORY.md",
+      "pagesUrl": "https://zsuperdemo.github.io/atoms-demos/code-audit/GAP-INVENTORY.md"
+    },
+    {
+      "path": "docs/code-audit/MUTATION.md",
+      "bytes": 2174,
+      "lines": 28,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/docs/code-audit/MUTATION.md",
+      "pagesUrl": "https://zsuperdemo.github.io/atoms-demos/code-audit/MUTATION.md"
+    },
+    {
+      "path": "docs/code-review-fable/FINDINGS.md",
+      "bytes": 32835,
+      "lines": 199,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/docs/code-review-fable/FINDINGS.md",
+      "pagesUrl": "https://zsuperdemo.github.io/atoms-demos/code-review-fable/FINDINGS.md"
+    },
+    {
+      "path": "docs/code-review-fable/raw-01a-runner-core.md",
+      "bytes": 14933,
+      "lines": 200,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/docs/code-review-fable/raw-01a-runner-core.md",
+      "pagesUrl": "https://zsuperdemo.github.io/atoms-demos/code-review-fable/raw-01a-runner-core.md"
+    },
+    {
+      "path": "docs/code-review-fable/raw-01a-runner-core.meta.json",
+      "bytes": 298,
+      "lines": 14,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/docs/code-review-fable/raw-01a-runner-core.meta.json",
+      "pagesUrl": "https://zsuperdemo.github.io/atoms-demos/code-review-fable/raw-01a-runner-core.meta.json"
+    },
+    {
+      "path": "docs/code-review-fable/raw-01b-events-qa.md",
+      "bytes": 13132,
+      "lines": 191,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/docs/code-review-fable/raw-01b-events-qa.md",
+      "pagesUrl": "https://zsuperdemo.github.io/atoms-demos/code-review-fable/raw-01b-events-qa.md"
+    },
+    {
+      "path": "docs/code-review-fable/raw-01b-events-qa.meta.json",
+      "bytes": 287,
+      "lines": 14,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/docs/code-review-fable/raw-01b-events-qa.meta.json",
+      "pagesUrl": "https://zsuperdemo.github.io/atoms-demos/code-review-fable/raw-01b-events-qa.meta.json"
+    },
+    {
+      "path": "docs/code-review-fable/raw-02-data.md",
+      "bytes": 13469,
+      "lines": 204,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/docs/code-review-fable/raw-02-data.md",
+      "pagesUrl": "https://zsuperdemo.github.io/atoms-demos/code-review-fable/raw-02-data.md"
+    },
+    {
+      "path": "docs/code-review-fable/raw-02-data.meta.json",
+      "bytes": 290,
+      "lines": 14,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/docs/code-review-fable/raw-02-data.meta.json",
+      "pagesUrl": "https://zsuperdemo.github.io/atoms-demos/code-review-fable/raw-02-data.meta.json"
+    },
+    {
+      "path": "docs/code-review-fable/raw-03-sandbox.appendix.txt",
+      "bytes": 1297,
+      "lines": 16,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/docs/code-review-fable/raw-03-sandbox.appendix.txt",
+      "pagesUrl": "https://zsuperdemo.github.io/atoms-demos/code-review-fable/raw-03-sandbox.appendix.txt"
+    },
+    {
+      "path": "docs/code-review-fable/raw-03-sandbox.md",
+      "bytes": 19355,
+      "lines": 282,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/docs/code-review-fable/raw-03-sandbox.md",
+      "pagesUrl": "https://zsuperdemo.github.io/atoms-demos/code-review-fable/raw-03-sandbox.md"
+    },
+    {
+      "path": "docs/code-review-fable/raw-03-sandbox.meta.json",
+      "bytes": 167,
+      "lines": 10,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/docs/code-review-fable/raw-03-sandbox.meta.json",
+      "pagesUrl": "https://zsuperdemo.github.io/atoms-demos/code-review-fable/raw-03-sandbox.meta.json"
+    },
+    {
+      "path": "docs/code-review-fable/raw-04-api-contract.md",
+      "bytes": 14855,
+      "lines": 188,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/docs/code-review-fable/raw-04-api-contract.md",
+      "pagesUrl": "https://zsuperdemo.github.io/atoms-demos/code-review-fable/raw-04-api-contract.md"
+    },
+    {
+      "path": "docs/code-review-fable/raw-04-api-contract.meta.json",
+      "bytes": 289,
+      "lines": 14,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/docs/code-review-fable/raw-04-api-contract.meta.json",
+      "pagesUrl": "https://zsuperdemo.github.io/atoms-demos/code-review-fable/raw-04-api-contract.meta.json"
+    },
+    {
+      "path": "docs/code-review-fable/raw-05-frontend.md",
+      "bytes": 13105,
+      "lines": 209,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/docs/code-review-fable/raw-05-frontend.md",
+      "pagesUrl": "https://zsuperdemo.github.io/atoms-demos/code-review-fable/raw-05-frontend.md"
+    },
+    {
+      "path": "docs/code-review-fable/raw-05-frontend.meta.json",
+      "bytes": 294,
+      "lines": 14,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/docs/code-review-fable/raw-05-frontend.meta.json",
+      "pagesUrl": "https://zsuperdemo.github.io/atoms-demos/code-review-fable/raw-05-frontend.meta.json"
+    },
+    {
+      "path": "docs/code-review-fable/raw-06-config-security.md",
+      "bytes": 15519,
+      "lines": 193,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/docs/code-review-fable/raw-06-config-security.md",
+      "pagesUrl": "https://zsuperdemo.github.io/atoms-demos/code-review-fable/raw-06-config-security.md"
+    },
+    {
+      "path": "docs/code-review-fable/raw-06-config-security.meta.json",
+      "bytes": 291,
+      "lines": 14,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/docs/code-review-fable/raw-06-config-security.meta.json",
+      "pagesUrl": "https://zsuperdemo.github.io/atoms-demos/code-review-fable/raw-06-config-security.meta.json"
+    },
+    {
+      "path": "docs/entropy/ADR-LOG.md",
+      "bytes": 6168,
+      "lines": 94,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/docs/entropy/ADR-LOG.md",
+      "pagesUrl": "https://zsuperdemo.github.io/atoms-demos/entropy/ADR-LOG.md"
+    },
+    {
+      "path": "docs/entropy/MAP.md",
+      "bytes": 3719,
+      "lines": 58,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/docs/entropy/MAP.md",
+      "pagesUrl": "https://zsuperdemo.github.io/atoms-demos/entropy/MAP.md"
+    },
+    {
+      "path": "docs/entropy/PROGRESS.md",
+      "bytes": 12645,
+      "lines": 207,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/docs/entropy/PROGRESS.md",
+      "pagesUrl": "https://zsuperdemo.github.io/atoms-demos/entropy/PROGRESS.md"
+    },
+    {
+      "path": "docs/entropy/TASK-POOL.md",
+      "bytes": 11021,
+      "lines": 158,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/docs/entropy/TASK-POOL.md",
+      "pagesUrl": "https://zsuperdemo.github.io/atoms-demos/entropy/TASK-POOL.md"
+    },
+    {
+      "path": "docs/extreme/CODE-AUDIT.md",
+      "bytes": 6083,
+      "lines": 77,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/docs/extreme/CODE-AUDIT.md",
+      "pagesUrl": "https://zsuperdemo.github.io/atoms-demos/extreme/CODE-AUDIT.md"
+    },
+    {
+      "path": "docs/extreme/IMPLEMENTATION.md",
+      "bytes": 11932,
+      "lines": 163,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/docs/extreme/IMPLEMENTATION.md",
+      "pagesUrl": "https://zsuperdemo.github.io/atoms-demos/extreme/IMPLEMENTATION.md"
+    },
+    {
+      "path": "docs/extreme/PERF-BASELINE.md",
+      "bytes": 5098,
+      "lines": 92,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/docs/extreme/PERF-BASELINE.md",
+      "pagesUrl": "https://zsuperdemo.github.io/atoms-demos/extreme/PERF-BASELINE.md"
+    },
+    {
+      "path": "docs/extreme/REDESIGN.md",
+      "bytes": 6099,
+      "lines": 75,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/docs/extreme/REDESIGN.md",
+      "pagesUrl": "https://zsuperdemo.github.io/atoms-demos/extreme/REDESIGN.md"
+    },
+    {
+      "path": "docs/extreme/VERDICT.md",
+      "bytes": 10332,
+      "lines": 134,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/docs/extreme/VERDICT.md",
+      "pagesUrl": "https://zsuperdemo.github.io/atoms-demos/extreme/VERDICT.md"
+    },
+    {
+      "path": "docs/extreme/raw/perf-fake.json",
+      "bytes": 34289,
+      "lines": 1515,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/docs/extreme/raw/perf-fake.json",
+      "pagesUrl": "https://zsuperdemo.github.io/atoms-demos/extreme/raw/perf-fake.json"
+    },
+    {
+      "path": "docs/extreme/raw/perf-fastcode.json",
+      "bytes": 9389,
+      "lines": 482,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/docs/extreme/raw/perf-fastcode.json",
+      "pagesUrl": "https://zsuperdemo.github.io/atoms-demos/extreme/raw/perf-fastcode.json"
+    },
+    {
+      "path": "docs/extreme/raw/perf-web.json",
+      "bytes": 3307,
+      "lines": 206,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/docs/extreme/raw/perf-web.json",
+      "pagesUrl": "https://zsuperdemo.github.io/atoms-demos/extreme/raw/perf-web.json"
+    },
+    {
+      "path": "docs/extreme/scripts/web.bench.mjs",
+      "bytes": 11040,
+      "lines": 195,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/docs/extreme/scripts/web.bench.mjs",
+      "pagesUrl": "https://zsuperdemo.github.io/atoms-demos/extreme/scripts/web.bench.mjs"
+    },
+    {
+      "path": "docs/full-audit-20261215/anyone-feishu-atoms-alignment.md",
+      "bytes": 22666,
+      "lines": 153,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/docs/full-audit-20261215/anyone-feishu-atoms-alignment.md",
+      "pagesUrl": "https://zsuperdemo.github.io/atoms-demos/full-audit-20261215/anyone-feishu-atoms-alignment.md"
+    },
+    {
+      "path": "docs/full-audit-20261215/audit-code.md",
+      "bytes": 15669,
+      "lines": 227,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/docs/full-audit-20261215/audit-code.md",
+      "pagesUrl": "https://zsuperdemo.github.io/atoms-demos/full-audit-20261215/audit-code.md"
+    },
+    {
+      "path": "docs/full-audit-20261215/audit-goals.md",
+      "bytes": 13472,
+      "lines": 102,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/docs/full-audit-20261215/audit-goals.md",
+      "pagesUrl": "https://zsuperdemo.github.io/atoms-demos/full-audit-20261215/audit-goals.md"
+    },
+    {
+      "path": "docs/full-audit-20261215/audit-ui.md",
+      "bytes": 25726,
+      "lines": 232,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/docs/full-audit-20261215/audit-ui.md",
+      "pagesUrl": "https://zsuperdemo.github.io/atoms-demos/full-audit-20261215/audit-ui.md"
+    },
+    {
+      "path": "docs/full-audit-20261215/fastcode-paid-smoke-20261215.log",
+      "bytes": 7465,
+      "lines": 118,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/docs/full-audit-20261215/fastcode-paid-smoke-20261215.log",
+      "pagesUrl": "https://zsuperdemo.github.io/atoms-demos/full-audit-20261215/fastcode-paid-smoke-20261215.log"
+    },
+    {
+      "path": "docs/full-audit-20261215/master-register.md",
+      "bytes": 33372,
+      "lines": 304,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/docs/full-audit-20261215/master-register.md",
+      "pagesUrl": "https://zsuperdemo.github.io/atoms-demos/full-audit-20261215/master-register.md"
+    },
+    {
+      "path": "docs/full-audit-20261215/prod-smoke-106-20261215.log",
+      "bytes": 3250,
+      "lines": 45,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/docs/full-audit-20261215/prod-smoke-106-20261215.log",
+      "pagesUrl": "https://zsuperdemo.github.io/atoms-demos/full-audit-20261215/prod-smoke-106-20261215.log"
+    },
+    {
+      "path": "docs/full-audit-20261215/research-industry.md",
+      "bytes": 113607,
+      "lines": 765,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/docs/full-audit-20261215/research-industry.md",
+      "pagesUrl": "https://zsuperdemo.github.io/atoms-demos/full-audit-20261215/research-industry.md"
+    },
+    {
+      "path": "docs/full-audit-20261215/testall-macos-20261215.log",
+      "bytes": 3185,
+      "lines": 65,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/docs/full-audit-20261215/testall-macos-20261215.log",
+      "pagesUrl": "https://zsuperdemo.github.io/atoms-demos/full-audit-20261215/testall-macos-20261215.log"
+    },
+    {
+      "path": "docs/full-audit-20261215/testall-macos-v2-20261215.log",
+      "bytes": 3283,
+      "lines": 67,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/docs/full-audit-20261215/testall-macos-v2-20261215.log",
+      "pagesUrl": "https://zsuperdemo.github.io/atoms-demos/full-audit-20261215/testall-macos-v2-20261215.log"
+    },
+    {
+      "path": "docs/full-audit-20261215/testall-macos-v3-20261215.log",
+      "bytes": 3293,
+      "lines": 67,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/docs/full-audit-20261215/testall-macos-v3-20261215.log",
+      "pagesUrl": "https://zsuperdemo.github.io/atoms-demos/full-audit-20261215/testall-macos-v3-20261215.log"
+    },
+    {
+      "path": "docs/full-audit-20261215/testall-preview-proxy-round.txt",
+      "bytes": 2995,
+      "lines": 59,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/docs/full-audit-20261215/testall-preview-proxy-round.txt",
+      "pagesUrl": "https://zsuperdemo.github.io/atoms-demos/full-audit-20261215/testall-preview-proxy-round.txt"
+    },
+    {
+      "path": "docs/full-audit-20261215/testall-rerun-20261215.log",
+      "bytes": 2497,
+      "lines": 56,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/docs/full-audit-20261215/testall-rerun-20261215.log",
+      "pagesUrl": "https://zsuperdemo.github.io/atoms-demos/full-audit-20261215/testall-rerun-20261215.log"
+    },
+    {
+      "path": "docs/index.html",
+      "bytes": 17045,
+      "lines": 509,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/docs/index.html",
+      "pagesUrl": "https://zsuperdemo.github.io/atoms-demos/index.html"
+    },
+    {
+      "path": "docs/state-machine.md",
+      "bytes": 12921,
+      "lines": 142,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/docs/state-machine.md",
+      "pagesUrl": "https://zsuperdemo.github.io/atoms-demos/state-machine.md"
+    },
+    {
+      "path": "docs/submission-video/README.md",
+      "bytes": 10093,
+      "lines": 82,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/docs/submission-video/README.md",
+      "pagesUrl": "https://zsuperdemo.github.io/atoms-demos/submission-video/README.md"
+    },
+    {
+      "path": "docs/submission-video/atoms-demo-intro.vtt",
+      "bytes": 2948,
+      "lines": 79,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/docs/submission-video/atoms-demo-intro.vtt",
+      "pagesUrl": "https://zsuperdemo.github.io/atoms-demos/submission-video/atoms-demo-intro.vtt"
+    },
+    {
+      "path": "docs/submission-video/atoms-demo-poster.png",
+      "bytes": 154459,
+      "lines": null,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/docs/submission-video/atoms-demo-poster.png",
+      "pagesUrl": "https://zsuperdemo.github.io/atoms-demos/submission-video/atoms-demo-poster.png"
+    },
+    {
+      "path": "docs/submission-video/watch.html",
+      "bytes": 19711,
+      "lines": 617,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/docs/submission-video/watch.html",
+      "pagesUrl": "https://zsuperdemo.github.io/atoms-demos/submission-video/watch.html"
+    },
+    {
+      "path": "docs/todo.html",
+      "bytes": 30090,
+      "lines": 952,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/docs/todo.html",
+      "pagesUrl": "https://zsuperdemo.github.io/atoms-demos/todo.html"
+    },
+    {
+      "path": "docs/ui-check/01-project-list.txt",
+      "bytes": 540,
+      "lines": 24,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/docs/ui-check/01-project-list.txt",
+      "pagesUrl": "https://zsuperdemo.github.io/atoms-demos/ui-check/01-project-list.txt"
+    },
+    {
+      "path": "docs/ui-check/02-workspace-initial.txt",
+      "bytes": 1682,
+      "lines": 91,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/docs/ui-check/02-workspace-initial.txt",
+      "pagesUrl": "https://zsuperdemo.github.io/atoms-demos/ui-check/02-workspace-initial.txt"
+    },
+    {
+      "path": "docs/ui-check/03-workspace-done.txt",
+      "bytes": 2869,
+      "lines": 179,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/docs/ui-check/03-workspace-done.txt",
+      "pagesUrl": "https://zsuperdemo.github.io/atoms-demos/ui-check/03-workspace-done.txt"
+    },
+    {
+      "path": "docs/ui-check/04-version-card.txt",
+      "bytes": 3049,
+      "lines": 187,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/docs/ui-check/04-version-card.txt",
+      "pagesUrl": "https://zsuperdemo.github.io/atoms-demos/ui-check/04-version-card.txt"
+    },
+    {
+      "path": "docs/ui-check/05-published.txt",
+      "bytes": 3107,
+      "lines": 191,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/docs/ui-check/05-published.txt",
+      "pagesUrl": "https://zsuperdemo.github.io/atoms-demos/ui-check/05-published.txt"
+    },
+    {
+      "path": "docs/ui-fullchain/FEATURE-MATRIX.md",
+      "bytes": 7432,
+      "lines": 112,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/docs/ui-fullchain/FEATURE-MATRIX.md",
+      "pagesUrl": "https://zsuperdemo.github.io/atoms-demos/ui-fullchain/FEATURE-MATRIX.md"
+    },
+    {
+      "path": "docs/ui-fullchain/REPORT.md",
+      "bytes": 13276,
+      "lines": 128,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/docs/ui-fullchain/REPORT.md",
+      "pagesUrl": "https://zsuperdemo.github.io/atoms-demos/ui-fullchain/REPORT.md"
+    },
+    {
+      "path": "docs/ui-fullchain/results.json",
+      "bytes": 8918,
+      "lines": 371,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/docs/ui-fullchain/results.json",
+      "pagesUrl": "https://zsuperdemo.github.io/atoms-demos/ui-fullchain/results.json"
+    },
+    {
+      "path": "docs/ui-fullchain2/FEATURE-MATRIX.md",
+      "bytes": 19073,
+      "lines": 208,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/docs/ui-fullchain2/FEATURE-MATRIX.md",
+      "pagesUrl": "https://zsuperdemo.github.io/atoms-demos/ui-fullchain2/FEATURE-MATRIX.md"
+    },
+    {
+      "path": "docs/ui-fullchain2/REPORT.md",
+      "bytes": 8419,
+      "lines": 104,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/docs/ui-fullchain2/REPORT.md",
+      "pagesUrl": "https://zsuperdemo.github.io/atoms-demos/ui-fullchain2/REPORT.md"
+    },
+    {
+      "path": "docs/ui-fullchain2/results.json",
+      "bytes": 16006,
+      "lines": 564,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/docs/ui-fullchain2/results.json",
+      "pagesUrl": "https://zsuperdemo.github.io/atoms-demos/ui-fullchain2/results.json"
+    },
+    {
+      "path": "docs/ui-fullchain2/smoke-timings.json",
+      "bytes": 180,
+      "lines": 10,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/docs/ui-fullchain2/smoke-timings.json",
+      "pagesUrl": "https://zsuperdemo.github.io/atoms-demos/ui-fullchain2/smoke-timings.json"
+    },
+    {
+      "path": "docs/ui-motion/DISTILL.md",
+      "bytes": 13853,
+      "lines": 118,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/docs/ui-motion/DISTILL.md",
+      "pagesUrl": "https://zsuperdemo.github.io/atoms-demos/ui-motion/DISTILL.md"
+    },
+    {
+      "path": "docs/ui-motion/shots/INDEX.md",
+      "bytes": 2760,
+      "lines": 31,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/docs/ui-motion/shots/INDEX.md",
+      "pagesUrl": "https://zsuperdemo.github.io/atoms-demos/ui-motion/shots/INDEX.md"
+    },
+    {
+      "path": "docs/ui-shots/INDEX.md",
+      "bytes": 3268,
+      "lines": 30,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/docs/ui-shots/INDEX.md",
+      "pagesUrl": "https://zsuperdemo.github.io/atoms-demos/ui-shots/INDEX.md"
+    },
+    {
+      "path": "package.json",
+      "bytes": 1120,
+      "lines": 35,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/package.json"
+    },
+    {
+      "path": "packages/shared/package.json",
+      "bytes": 561,
+      "lines": 28,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/packages/shared/package.json"
+    },
+    {
+      "path": "packages/shared/src/agents.ts",
+      "bytes": 6198,
+      "lines": 153,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/packages/shared/src/agents.ts"
+    },
+    {
+      "path": "packages/shared/src/api.ts",
+      "bytes": 1362,
+      "lines": 34,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/packages/shared/src/api.ts"
+    },
+    {
+      "path": "packages/shared/src/errors.ts",
+      "bytes": 1818,
+      "lines": 45,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/packages/shared/src/errors.ts"
+    },
+    {
+      "path": "packages/shared/src/events.ts",
+      "bytes": 1860,
+      "lines": 72,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/packages/shared/src/events.ts"
+    },
+    {
+      "path": "packages/shared/src/index.ts",
+      "bytes": 141,
+      "lines": 5,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/packages/shared/src/index.ts"
+    },
+    {
+      "path": "packages/shared/src/types.ts",
+      "bytes": 8535,
+      "lines": 257,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/packages/shared/src/types.ts"
+    },
+    {
+      "path": "packages/shared/tsconfig.json",
+      "bytes": 216,
+      "lines": 6,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/packages/shared/tsconfig.json"
+    },
+    {
+      "path": "pnpm-lock.yaml",
+      "bytes": 56511,
+      "lines": 1758,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/pnpm-lock.yaml"
+    },
+    {
+      "path": "pnpm-workspace.yaml",
+      "bytes": 36,
+      "lines": 3,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/pnpm-workspace.yaml"
+    },
+    {
+      "path": "scripts/lib/pg-local.d.mts",
+      "bytes": 681,
+      "lines": 23,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/scripts/lib/pg-local.d.mts"
+    },
+    {
+      "path": "scripts/lib/pg-local.mjs",
+      "bytes": 7153,
+      "lines": 147,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/scripts/lib/pg-local.mjs"
+    },
+    {
+      "path": "scripts/start-local.mjs",
+      "bytes": 8465,
+      "lines": 199,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/scripts/start-local.mjs"
+    },
+    {
+      "path": "scripts/test-all.mjs",
+      "bytes": 7916,
+      "lines": 184,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/scripts/test-all.mjs"
+    },
+    {
+      "path": "template/DESIGN.md",
+      "bytes": 9060,
+      "lines": 181,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/template/DESIGN.md"
+    },
+    {
+      "path": "template/README.md",
+      "bytes": 1124,
+      "lines": 19,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/template/README.md"
+    },
+    {
+      "path": "template/app/server.mjs",
+      "bytes": 7034,
+      "lines": 173,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/template/app/server.mjs"
+    },
+    {
+      "path": "tsconfig.base.json",
+      "bytes": 355,
+      "lines": 15,
+      "rawUrl": "https://raw.githubusercontent.com/zsuperdemo/atoms-demos/main/tsconfig.base.json"
+    }
+  ]
+}

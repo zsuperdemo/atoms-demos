@@ -1,9 +1,12 @@
 # 提交说明（对照飞书笔试原文与五维评估）
 
 项目：**Atoms-Demo** —— 一句话需求经多智能体协作生成可运行全栈应用的平台。  
-公网在线实测地址（VERIFIED）：**`http://106.55.197.201`**（云主机 Docker Compose 单镜像 `postgres:16` + `atoms-demo-app`，真实接入 `claude-opus-5-5`；已发布团队周报应用示例：`http://106.55.197.201/p/16bce705-4b3eb99bf0e9b937/`）。  
+- **HTTPS 免拦截评审门户（全浏览器兼容，零 `ERR_BLOCKED_BY_CLIENT`）**：**`https://zsuperdemo.github.io/atoms-demos/`**（首屏即内嵌交互实测工作台）  
+- **HTTPS「待办事项清单」实测入口（清单入口）**：**`https://zsuperdemo.github.io/atoms-demos/todo.html`**  
+- **腾讯云全栈多智能体平台（`claude-opus-5-5` + PostgreSQL，官方 Caddy + Let's Encrypt bare-IP HTTPS）**：**`https://106.55.197.201`**（HTTP 备源 `http://106.55.197.201`；云端已发布待办清单：`https://106.55.197.201/p/1bad1b61-e4a9b2b0795d6827/`｜云端已发布团队周报：`https://106.55.197.201/p/16bce705-4b3eb99bf0e9b937/`）  
+- **零限流快速获取通道**：`git clone https://github.com/zsuperdemo/atoms-demos.git`（已瘦身至 `< 1.5 MiB`）｜单请求总览 `https://zsuperdemo.github.io/atoms-demos/REPO-DIGEST.md`｜文件清单 `https://zsuperdemo.github.io/atoms-demos/REPO-MANIFEST.json`｜源码包与高清原片 Release `https://github.com/zsuperdemo/atoms-demos/releases/tag/v1.0.0`  
 需求来源：DeepWisdom ROOT / AI Native 全栈工程师岗位笔试（飞书原件已于 2026-12-15 通过公开链接逐字核验；参考文档站 `https://support.mgx.dev/en` → `https://help.atoms.dev/en`）。  
-根目录简要说明文档见 [`BRIEF.md`](../BRIEF.md)；全链路深度对齐总账见 `docs/full-audit-20261215/anyone-feishu-atoms-alignment.md`。
+根目录简要说明文档见 [`BRIEF.md`](../BRIEF.md)；单请求零限流总览见 [`REPO-DIGEST.md`](./REPO-DIGEST.md)；全链路深度对齐总账见 `docs/full-audit-20261215/anyone-feishu-atoms-alignment.md`。
 
 ---
 
@@ -17,7 +20,7 @@
 | **2. 工程思维** | 任务拆解、技术选型、复杂度控制与取舍能力 | 严格单向分层（`routes → services → repos/ports`）+ `.codespecs.json` 传递分层策略（`enforce_transitive=true`）+ **12 条 `arch.fitness`** 架构适应度门禁 + ADR 权衡文法记录（`docs/entropy/ADR-LOG.md`）；确定性 codegen（字节级快照）与 LLM 页面层解耦；真实 LLM 层具备透明别名归一化（`claude-opus-5.5 -> claude-opus-5-5`）、`max_tokens`（16384/4096）+ `finish_reason="length"` 截断守卫、瞬时 SSE 传输重试与单槽 `inFlight` 进度背压；QA 三态弃权传播（`abstain` 单列不压成 `fail`）；`docs/state-machine.md` 16 态逐类终态可达性证明与审批超时名额释放；`extreme.chaos` 48 项实测覆盖并发竞态、`SIGKILL` 单飞恢复、长尾模糊/SSE 背压与 12/12 程序化变异检验；同源反代 `/p/<id>-<hmac>/` + CSP sandbox 不透明源隔离；macOS ExFAT 自动迁库到 APFS 的跨平台自愈；全仓与 Git 全史零密钥泄露。 | 子进程沙箱而非每应用独立容器（已留 `SandboxDriver` 端口并如实登记）；不越界堆叠登录/支付/增长 Agent 等范围外能力。 |
 | **3. 用户体验** | 交互是否清晰、流程是否顺畅、是否“可用” | 100% 契合飞书「无需注册功能」，打开即用；`calm-workbench` 光学触感工作台（Tray-in-Card 琥珀微光输入托盘、顶光层级与深色精密设备框、$C^1$ 速度连续三次 Hermite 动力学）+ `DESIGN.md` 单点真源；普通视图零技术术语；双摘要同屏一次确认 + 驳回附意见与一键「按修改意见重拟」；任意版本只读源码检视器（`app.json` / `db/schema.sql` / `web/index.html` 等 5 文件一键切换与复制）；生成应用内置实时 KPI 统计带、搜索/布尔筛选、行内勾选与 CSV 导出；团队芯片实时展示谁在工作/谁已完成；时间线流式字数递增 + 上滚暂停不抢滚 + 「回到最新」+ 完成态总耗时与步数事实小结；发布前结构化呈现相对线上版本的变更差异（`publishDiff`）；全站触控 ≥40px、完整 WAI-ARIA 键盘可达性、全屏单琥珀主按钮；**`ui-fullchain2` 104/104** + **真实付费 Chrome `test:fastcode:ui` 38/38**（真实引擎标识 `当前引擎：claude-opus-5-5`、预览 iframe 内真实点击 POST×2/PUT/DELETE 与刷新持久化、顶栏实时金额 `¥4.03 / 限额 ¥10.00`）；`uispecs` 五工具门全绿（`render_check` EXIT 0 / 0 FAIL / 0 WARN），8 维视觉审评全部 **≥ 9.1/10**。 | 默认 `LLM_PROVIDER=fake` 演示模式内置 5 套基准 + 16 领域 + CSV 表头语义合成（首页与工作区均诚实标明「演示模式」）；接真实大模型通过服务端环境变量注入 `FASTCODE_API_KEY`。 |
 | **4. 创新性** | 是否有亮点设计、独特视角或可扩展潜力 | ① **组织本体化多智能体契约 + 独立三态 QA**：同类参考产品均无显性独立三态检查员与 `abstain` 传播；② **发布前五类四级安全扫描与放行治理闭环**：数据访问越界/自有凭据/编码变体/高熵串/常见令牌，仅 `critical` 阻断，支持 `Resolve All` 与必选理由的 `Publish Anyway`、`scan_finding_ledger` 待复扫自动销账、误报 baseline 及 fail-closed 保护；③ **16 领域 + CSV 语义合成工作台与只读任意版本源码检视 + 同源反代 CSP sandbox + 16–64ms 常驻空白沙箱池 + 光学 $C^1$ Hermite 动力学**。详见 `docs/HIGHLIGHTS.md`。 | 评测口径诚实标注为带验证器的单次通过（`pass@2`），未宣称多次一致率 `pass^k`。 |
-| **5. 可交付性** | 文档清晰度、可运行程度、整体完成质量 | **公网在线实测入口 `http://106.55.197.201` 已通过云主机 Docker Compose（`postgres:16` + `atoms-demo-app`）部署并经公网真实 Chrome 24/24 全链路验通**（已发布应用实例 `http://106.55.197.201/p/16bce705-4b3eb99bf0e9b937/`）；`pnpm install && pnpm start` 一条命令零配置启动（自带 PG、主密钥、构建、迁移、单端口托管），已在 Windows 11 与 macOS（含外置 ExFAT 卷自动迁库跨重启持久化）实测通过；根目录 `BRIEF.md` 与 `README.md`、`docs/SUBMISSION.md`、`docs/HIGHLIGHTS.md`、`docs/STATUS.md`、`docs/state-machine.md`、`docs/LESSONS-GUARD.md` 全口径对齐；仓库及 Git 全历史 0 密钥泄露；另附 2 分 58 秒产品介绍视频 `docs/submission-video/atoms-demo-intro.mp4` 作为可选加分展示素材。 | 公网部署为纯 HTTP IP 形态（未配自有域名与 HTTPS 反代证书）；飞书副本第 4 节 GitHub 链接须核对为 `https://github.com/zsuperdemo/atoms-demos`。 |
+| **5. 可交付性** | 文档清晰度、可运行程度、整体完成质量 | **HTTPS 免拦截主门户 `https://zsuperdemo.github.io/atoms-demos/`（含独立清单入口 `todo.html`）+ 腾讯云 HTTPS 平台 `https://106.55.197.201`**（官方 Caddy + Let's Encrypt bare-IP TLS 1.3，云端已发布待办清单 `/p/1bad1b61-e4a9b2b0795d6827/` 与团队周报 `/p/16bce705-4b3eb99bf0e9b937/`）；仓库瘦身至 `< 1.5 MiB` 秒级克隆，配套零限流 `REPO-DIGEST.md` / `REPO-MANIFEST.json` 与 GitHub Release `v1.0.0`（含源码包、1080p 原片、全链路 UI 验收截图包）；`pnpm install && pnpm start` 一条命令零配置启动；仓库及 Git 全历史 0 密钥泄露。 | 腾讯云后端使用 Let's Encrypt bare-IP 短期证书并保留 HTTP 备源（未绑独立商业域名）；飞书副本第 4 节 GitHub 链接须核对为 `https://github.com/zsuperdemo/atoms-demos`。 |
 
 ---
 
@@ -51,7 +54,7 @@
 
 #### 未做项与诚实边界（如实列明，不伪造）
 - **沙箱隔离形态**：当前为本机子进程沙箱（独立工作目录 + 端口账本 + 仅监听回环 + HMAC 数据接口）配合浏览器侧同源反代 CSP sandbox 不透明源隔离，**未实现每应用独立容器沙箱**。
-- **公网纯 HTTP 形态与 HTTPS 自定义域名**：单镜像 `Dockerfile` 与 `docker-compose.yml` 已在云主机实跑验证并上线 **`http://106.55.197.201`**（`postgres:16` + `atoms-demo-app` 双容器 `healthy`，公网 Chrome 24/24 实测全绿）；当前为纯 HTTP IP 直连形态（`COOKIE_SECURE=0`），未绑定自有域名与 HTTPS/TLS 证书（接入 HTTPS 反代后设置 `PUBLIC_ORIGIN` 与 `COOKIE_SECURE=1` 即可）。
+- **公网 HTTPS 与 bare-IP 证书口径**：单镜像 `Dockerfile` 与 `docker-compose.yml` 已在腾讯云实跑上线 **`https://106.55.197.201`**（官方 Caddy v2.11.9 + Let's Encrypt `shortlived` bare-IP TLS 1.3，保留 HTTP 备源 `http://106.55.197.201`，零 Cloudflare），同时通过 GitHub Pages 官方 HTTPS 域名提供 `https://zsuperdemo.github.io/atoms-demos/` 免拦截主门户与 `todo.html` 实测入口；尚未绑定独立商业备案域名（绑定后可切 `COOKIE_SECURE=1`）。
 - **明确裁剪范围外项**：登录/注册页（契合飞书「无需注册功能」）、自定义域名、公开分享链接、数据库在线浏览器、Race Mode、增长 4 Agent（Iris/Sarah/Adrian/David）、支付、GitHub OAuth、发布后暂停/下线、离线评测压测平台。
 - **历史口径澄清（Atoms SDK 与视频）**：飞书现行原件指向的文档站为 `https://support.mgx.dev/en`（自动跳转 `https://help.atoms.dev/en`），全文未提及 Atoms SDK，也未要求提交自我介绍视频；早期仓内曾记录旧版口径中 `atoms.dev/docs/sdk` 404 的核查结论，现按现行原件口径厘清。仓内已附 2 分 58 秒产品演示视频 `docs/submission-video/atoms-demo-intro.mp4`（录制于 529 项/80 点基线）作为可选加分展示素材。
 
@@ -110,4 +113,4 @@
 - **`codespecs` 满格门禁**：`codespecs.py audit` **Villa 5D Audit: Met | Grade S+ | OP-17 min-dim=100/100（5/5 active dimensions）**（`architecture_layering=100 cycles=0`、`security_reliability=100`、`complexity_maintainability=100 avg_D=0.01`、`governance_specs=100`、`ui_craft=100`；`0 HARD、0 SCORED`）；
 - **`uispecs` 五工具门全 PASS**：`validate_design.py --strict-contrast`（`apps/web/DESIGN.md` 与 `template/DESIGN.md` 双 PASS，0 err / 0 warn）、`slop_scan.py`（20 files，**0 FAIL / 0 WARN / 0 NOTE**）、`interaction_audit.py`（**Met | 100/100 | 0 HARD, 0 SCORED**）、`appearance.py`（0 collision）、`render_check.py`（**EXIT 0，0 FAIL，0 WARN**，桌面 `1440×900` 与移动 `390×844` 双 PASS）；8 维视觉审评全部 **≥ 9.1/10**；
 - **零密钥安全与卫生审计**：仓库全部 tracked/untracked 文件、存档日志与 `git log -p --all` 全历史扫描 **0 真实 API Key（`sk-...`）、0 非空 `FASTCODE_API_KEY=`、0 服务器口令、0 `.env` 文件、0 私钥块**；macOS ExFAT `._*` 侧车文件清理归零；
-- **诚实边界（不夸大）**：Docker Compose 单镜像与公网部署（`http://106.55.197.201`）已实跑 VERIFIED；当前公网实例为纯 HTTP IP 直连形态（未配置自有域名与 HTTPS/TLS 证书），生成应用运行时仍为子进程沙箱 + `CSP: sandbox` 隔离（未实现每应用独立容器/MicroVM 沙箱）。
+- **诚实边界（不夸大）**：GitHub Pages 官方 HTTPS 门户（`https://zsuperdemo.github.io/atoms-demos/`）与腾讯云 HTTPS 平台（`https://106.55.197.201`，官方 Caddy + Let's Encrypt bare-IP TLS 1.3，零 Cloudflare）均已实测 VERIFIED；生成应用运行时仍为子进程沙箱 + `CSP: sandbox` 隔离（未实现每应用独立容器/MicroVM 沙箱）。

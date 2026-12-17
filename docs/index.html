@@ -1,0 +1,509 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Atoms-Demo · HTTPS 在线评审与实测主门户</title>
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%2313524E'/%3E%3Ccircle cx='16' cy='16' r='6' fill='%23E6891D'/%3E%3C/svg%3E">
+<style>
+  :root {
+    --bg: #F6F2EA;
+    --surface: #FBF9F4;
+    --raised: #FFFFFF;
+    --sunken: #EFEADE;
+    --teal: #13524E;
+    --teal-dark: #0D3532;
+    --teal-soft: #DCEBE8;
+    --teal-ink: #0E3B37;
+    --amber: #E6891D;
+    --amber-deep: #9B5A0E;
+    --amber-ink: #2A1703;
+    --ink: #1C2422;
+    --ink-2: #43514D;
+    --muted: #5C665F;
+    --outline: #C9C2B2;
+    --outline-soft: #E3DDCF;
+    --on-dark: #EAF3F0;
+    --on-dark-muted: #B8D0C9;
+    --dark-divider: color-mix(in srgb, #FFFFFF 8%, transparent);
+    --dark-pill-edge: color-mix(in srgb, #FFFFFF 14%, transparent);
+    --dark-btn-edge: color-mix(in srgb, #FFFFFF 24%, transparent);
+    --dark-btn-edge-hover: color-mix(in srgb, #FFFFFF 42%, transparent);
+    --sh-dot: 0 0 0 4px color-mix(in srgb, #13524E 85%, transparent);
+    --sh-btn-primary: inset 0 1px 0 color-mix(in srgb, #FFFFFF 42%, transparent), 0 4px 12px color-mix(in srgb, #000000 18%, transparent);
+    --sh-card: inset 0 1px 0 color-mix(in srgb, #FFFFFF 85%, transparent), 0 1px 2px color-mix(in srgb, #133C37 5%, transparent), 0 8px 22px color-mix(in srgb, #133C37 6%, transparent);
+    --sh-device: 0 18px 42px color-mix(in srgb, #0D3532 16%, transparent), 0 2px 6px color-mix(in srgb, #0D3532 8%, transparent);
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    min-height: 100%;
+    background: var(--bg);
+    color: var(--ink);
+    font-family: "IBM Plex Sans", "Noto Sans SC", system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
+    -webkit-font-smoothing: antialiased;
+    line-height: 1.6;
+  }
+  .hero {
+    background: var(--teal-dark);
+    color: var(--on-dark);
+    padding: 28px 20px 30px;
+    border-bottom: 1px solid var(--dark-divider);
+  }
+  .hero-inner {
+    max-width: 1120px;
+    margin: 0 auto;
+    display: flex;
+    flex-direction: column;
+    gap: 18px;
+  }
+  .hero-top {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 16px;
+    flex-wrap: wrap;
+  }
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+  .brand-dot {
+    width: 12px;
+    height: 12px;
+    border-radius: 9999px;
+    background: var(--amber);
+    box-shadow: var(--sh-dot);
+    flex-shrink: 0;
+  }
+  .brand h1 {
+    margin: 0;
+    font-size: 1.5rem;
+    font-weight: 650;
+    letter-spacing: 0.01em;
+    color: #FFFFFF;
+  }
+  .brand-sub {
+    margin: 4px 0 0;
+    font-size: 0.9rem;
+    color: var(--on-dark-muted);
+    max-width: 720px;
+  }
+  .hero-actions {
+    display: flex;
+    gap: 10px;
+    flex-wrap: wrap;
+    align-items: center;
+  }
+  .btn-primary {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    min-height: 44px;
+    padding: 0 20px;
+    border-radius: 12px;
+    background: var(--amber);
+    color: var(--amber-ink);
+    font-size: 0.94rem;
+    font-weight: 650;
+    text-decoration: none;
+    box-shadow: var(--sh-btn-primary);
+    transition: background-color 140ms ease, color 140ms ease, transform 120ms ease;
+  }
+  .btn-primary:hover {
+    background: var(--amber-deep);
+    color: #FFFFFF;
+    transform: translateY(-1px);
+  }
+  .btn-primary:active, .btn-ghost:active, .entry-link:active {
+    transform: translateY(1px);
+  }
+  .btn-ghost {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    min-height: 44px;
+    padding: 0 16px;
+    border-radius: 12px;
+    border: 1px solid var(--dark-btn-edge);
+    background: color-mix(in srgb, #FFFFFF 7%, transparent);
+    color: #FFFFFF;
+    font-size: 0.9rem;
+    font-weight: 550;
+    text-decoration: none;
+    transition: background-color 140ms ease, border-color 140ms ease, transform 120ms ease;
+  }
+  .btn-ghost:hover {
+    background: color-mix(in srgb, #FFFFFF 15%, transparent);
+    border-color: var(--dark-btn-edge-hover);
+  }
+  .btn-primary:focus-visible, .btn-ghost:focus-visible, .entry-link:focus-visible {
+    outline: 2px solid var(--amber);
+    outline-offset: 2px;
+  }
+  .metrics {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+  .metric-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 5px 12px;
+    border-radius: 999px;
+    background: color-mix(in srgb, #FFFFFF 8%, transparent);
+    border: 1px solid var(--dark-pill-edge);
+    color: var(--on-dark);
+    font-size: 0.82rem;
+    font-variant-numeric: tabular-nums;
+  }
+  .metric-pill strong { color: #FFB340; font-weight: 650; }
+  .page {
+    max-width: 1120px;
+    margin: 0 auto;
+    padding: 24px 20px 56px;
+    display: flex;
+    flex-direction: column;
+    gap: 24px;
+  }
+  .section-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 12px;
+    flex-wrap: wrap;
+    margin-bottom: 12px;
+  }
+  .section-head h2 {
+    margin: 0;
+    font-size: 1.18rem;
+    font-weight: 650;
+    color: var(--ink);
+  }
+  .section-head p {
+    margin: 0;
+    font-size: 0.86rem;
+    color: var(--muted);
+  }
+  .device-frame {
+    background: var(--raised);
+    border: 2px solid var(--teal-dark);
+    border-radius: 18px;
+    overflow: hidden;
+    box-shadow: var(--sh-device);
+  }
+  .device-bar {
+    background: var(--teal-dark);
+    color: var(--on-dark);
+    padding: 10px 16px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+  }
+  .device-dots {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 0.84rem;
+    font-weight: 600;
+  }
+  .device-url {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    font-size: 0.8rem;
+    color: var(--on-dark-muted);
+    background: rgba(255, 255, 255, 0.08);
+    padding: 3px 10px;
+    border-radius: 999px;
+  }
+  .device-open {
+    color: #FFB340;
+    text-decoration: none;
+    font-size: 0.84rem;
+    font-weight: 600;
+  }
+  .device-open:hover { text-decoration: underline; }
+  .live-iframe {
+    display: block;
+    width: 100%;
+    height: 760px;
+    border: 0;
+    background: #F7F4EE;
+  }
+  .grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(290px, 1fr));
+    gap: 16px;
+  }
+  .card {
+    background: var(--raised);
+    border: 1px solid var(--outline-soft);
+    border-radius: 16px;
+    padding: 20px;
+    box-shadow: var(--sh-card);
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .card-tag {
+    display: inline-flex;
+    align-self: flex-start;
+    padding: 3px 10px;
+    border-radius: 999px;
+    background: var(--teal-soft);
+    color: var(--teal-ink);
+    font-size: 0.76rem;
+    font-weight: 650;
+  }
+  .card h3 {
+    margin: 0;
+    font-size: 1.02rem;
+    font-weight: 650;
+    color: var(--ink);
+  }
+  .card p {
+    margin: 0;
+    font-size: 0.88rem;
+    color: var(--ink-2);
+  }
+  .link-list {
+    margin: 4px 0 0;
+    padding: 0;
+    list-style: none;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .entry-link {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 10px;
+    min-height: 40px;
+    padding: 8px 12px;
+    border-radius: 10px;
+    border: 1px solid var(--outline-soft);
+    background: var(--surface);
+    color: var(--teal);
+    font-size: 0.88rem;
+    font-weight: 600;
+    text-decoration: none;
+    transition: background-color 140ms ease, border-color 140ms ease;
+  }
+  .entry-link:hover {
+    background: var(--teal-soft);
+    border-color: var(--teal);
+  }
+  .entry-meta {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    font-size: 0.76rem;
+    color: var(--muted);
+    font-weight: 500;
+  }
+  .cmd-box {
+    margin: 4px 0 0;
+    padding: 10px 12px;
+    border-radius: 10px;
+    background: var(--sunken);
+    border: 1px solid var(--outline-soft);
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    font-size: 0.8rem;
+    color: var(--ink);
+    overflow-x: auto;
+  }
+  .foot {
+    border-top: 1px solid var(--outline-soft);
+    padding-top: 18px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+    flex-wrap: wrap;
+    font-size: 0.84rem;
+    color: var(--muted);
+  }
+  .foot a { color: var(--teal); text-decoration: none; font-weight: 600; }
+  .foot a:hover { text-decoration: underline; }
+  @media (max-width: 640px) {
+    .live-iframe { height: 840px; }
+    .hero { padding: 20px 14px 24px; }
+    .page { padding: 18px 14px 44px; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    * { transition: none !important; animation: none !important; }
+  }
+</style>
+</head>
+<body>
+<header class="hero">
+  <div class="hero-inner">
+    <div class="hero-top">
+      <div class="brand">
+        <span class="brand-dot" aria-hidden="true"></span>
+        <div>
+          <h1>Atoms-Demo · HTTPS 在线评审与实测主门户</h1>
+          <p class="brand-sub">一句话需求驱动 5 智能体（Mike / Emma / Bob / Alex / 独立三态 QA）协作生成可运行 React + Hono + PostgreSQL 全栈应用。本页托管于 GitHub Pages 官方 HTTPS 域名，全浏览器零拦截直开即测。</p>
+        </div>
+      </div>
+      <div class="hero-actions">
+        <a class="btn-primary" href="./todo.html">全屏打开「待办事项清单」入口</a>
+        <a class="btn-ghost" href="https://106.55.197.201" target="_blank" rel="noopener noreferrer">腾讯云多智能体平台 (HTTPS)</a>
+        <a class="btn-ghost" href="./submission-video/watch.html">播放 1080p 演示视频 (02:58)</a>
+      </div>
+    </div>
+    <div class="metrics" aria-label="核心实测指标">
+      <span class="metric-pill"><strong>Villa 5D S+</strong> 100/100 (0 HARD / 0 SCORED)</span>
+      <span class="metric-pill"><strong>27 门/套件</strong> 835+ 项回归全绿</span>
+      <span class="metric-pill"><strong>claude-opus-5-5</strong> 真实付费 E2E + 公网云端 24/24 PASS</span>
+      <span class="metric-pill"><strong>&lt; 1.5 MiB</strong> 瘦身仓库快速克隆</span>
+      <span class="metric-pill"><strong>零限流</strong> 静态总览 &amp; Release v1.0.0</span>
+    </div>
+  </div>
+</header>
+
+<main class="page">
+  <section aria-label="HTTPS 内嵌实测工作台">
+    <div class="section-head">
+      <h2>即开即测：待办事项清单交互工作台（HTTPS 同源内嵌）</h2>
+      <p>与生成应用模板同源契约：实时 KPI 统计带、新增/编辑/删除、一键切换状态、筛选排序、UTF-8 BOM CSV 导出与刷新持久化。</p>
+    </div>
+    <div class="device-frame">
+      <div class="device-bar">
+        <span class="device-dots">
+          <span>待办事项清单 · 清单入口</span>
+          <span class="device-url">https://zsuperdemo.github.io/atoms-demos/todo.html</span>
+        </span>
+        <a class="device-open" href="./todo.html">在新窗口全屏打开</a>
+      </div>
+      <iframe
+        class="live-iframe"
+        src="./todo.html"
+        title="Atoms-Demo 待办事项清单交互实测工作台"
+        loading="eager"
+      ></iframe>
+    </div>
+  </section>
+
+  <section aria-label="全部核验与下载通道">
+    <div class="section-head">
+      <h2>全链路评审入口与零限流获取通道</h2>
+      <p>所有入口均提供 HTTPS 可信访问，无需 Cloudflare、无需 GitHub API 配额。</p>
+    </div>
+    <div class="grid">
+      <article class="card">
+        <span class="card-tag">通道一 · 腾讯云全栈平台</span>
+        <h3>真实 <code>claude-opus-5-5</code> + PostgreSQL 在线工作台</h3>
+        <p>腾讯云单镜像 Docker Compose 实跑，配备官方 Caddy + Let's Encrypt <code>shortlived</code> bare-IP HTTPS 证书（TLS 1.3），同时保留 HTTP 备源。</p>
+        <ul class="link-list">
+          <li>
+            <a class="entry-link" href="https://106.55.197.201" target="_blank" rel="noopener noreferrer">
+              <span>打开多智能体在线工作台</span>
+              <span class="entry-meta">HTTPS :443</span>
+            </a>
+          </li>
+          <li>
+            <a class="entry-link" href="https://106.55.197.201/p/1bad1b61-e4a9b2b0795d6827/" target="_blank" rel="noopener noreferrer">
+              <span>云端已发布：待办事项清单 (PG)</span>
+              <span class="entry-meta">/p/1bad1b61…</span>
+            </a>
+          </li>
+          <li>
+            <a class="entry-link" href="https://106.55.197.201/p/16bce705-4b3eb99bf0e9b937/" target="_blank" rel="noopener noreferrer">
+              <span>云端已发布：团队周报收集 (PG)</span>
+              <span class="entry-meta">/p/16bce705…</span>
+            </a>
+          </li>
+          <li>
+            <a class="entry-link" href="http://106.55.197.201" target="_blank" rel="noopener noreferrer">
+              <span>HTTP 直连备源</span>
+              <span class="entry-meta">HTTP :80</span>
+            </a>
+          </li>
+        </ul>
+      </article>
+
+      <article class="card">
+        <span class="card-tag">通道二 · 零限流静态评审文档</span>
+        <h3>单请求读全仓（零 <code>api.github.com</code> 限流）</h3>
+        <p>针对评审自动化工具 60 req/hr 限流痛点，提供静态合并总览与全仓文件清单，单次 HTTPS 请求即可掌握全部架构、状态机与实测收据。</p>
+        <ul class="link-list">
+          <li>
+            <a class="entry-link" href="./REPO-DIGEST.md">
+              <span>单请求项目总览 REPO-DIGEST.md</span>
+              <span class="entry-meta">HTTPS 静态</span>
+            </a>
+          </li>
+          <li>
+            <a class="entry-link" href="./REPO-MANIFEST.json">
+              <span>全仓文件与直链清单 REPO-MANIFEST.json</span>
+              <span class="entry-meta">JSON 清单</span>
+            </a>
+          </li>
+          <li>
+            <a class="entry-link" href="./todo.html">
+              <span>待办事项清单独立实测入口</span>
+              <span class="entry-meta">todo.html</span>
+            </a>
+          </li>
+          <li>
+            <a class="entry-link" href="./submission-video/watch.html">
+              <span>1080p 产品演示视频（2 分 58 秒）</span>
+              <span class="entry-meta">含中文字幕</span>
+            </a>
+          </li>
+        </ul>
+      </article>
+
+      <article class="card">
+        <span class="card-tag">通道三 · 极速源码与 Release v1.0.0</span>
+        <h3>瘦身仓库（&lt; 1.5 MiB）与大文件 Release 归档</h3>
+        <p>已剥离 49.5 MiB 历史视频与截图包至 GitHub Release <code>v1.0.0</code>，<code>git clone</code> 秒级完成且零断流。</p>
+        <div class="cmd-box">git clone https://github.com/zsuperdemo/atoms-demos.git</div>
+        <ul class="link-list">
+          <li>
+            <a class="entry-link" href="https://github.com/zsuperdemo/atoms-demos/releases/tag/v1.0.0" target="_blank" rel="noopener noreferrer">
+              <span>GitHub Release v1.0.0 总览</span>
+              <span class="entry-meta">3 个归档资产</span>
+            </a>
+          </li>
+          <li>
+            <a class="entry-link" href="https://github.com/zsuperdemo/atoms-demos/releases/download/v1.0.0/atoms-demos-source.tar.gz" target="_blank" rel="noopener noreferrer">
+              <span>完整源码压缩包 (.tar.gz)</span>
+              <span class="entry-meta">直链下载</span>
+            </a>
+          </li>
+          <li>
+            <a class="entry-link" href="https://github.com/zsuperdemo/atoms-demos/releases/download/v1.0.0/atoms-demo-intro.mp4" target="_blank" rel="noopener noreferrer">
+              <span>1080p 产品演示原片 (.mp4)</span>
+              <span class="entry-meta">8.7 MiB / 206</span>
+            </a>
+          </li>
+          <li>
+            <a class="entry-link" href="https://github.com/zsuperdemo/atoms-demos/releases/download/v1.0.0/ui-verification-screenshots.zip" target="_blank" rel="noopener noreferrer">
+              <span>全链路 UI 验收截图包 (.zip)</span>
+              <span class="entry-meta">完整留痕</span>
+            </a>
+          </li>
+        </ul>
+      </article>
+    </div>
+  </section>
+
+  <footer class="foot">
+    <span>Atoms-Demo（零注册直开，5 智能体协作全栈应用生成平台）</span>
+    <span>
+      <a href="https://github.com/zsuperdemo/atoms-demos" target="_blank" rel="noopener noreferrer">GitHub 源码仓库</a>
+      &nbsp;|&nbsp;
+      <a href="./REPO-DIGEST.md">REPO-DIGEST.md</a>
+      &nbsp;|&nbsp;
+      <a href="./REPO-MANIFEST.json">REPO-MANIFEST.json</a>
+    </span>
+  </footer>
+</main>
+</body>
+</html>
